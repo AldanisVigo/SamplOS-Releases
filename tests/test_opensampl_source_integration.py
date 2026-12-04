@@ -1,0 +1,47 @@
+"""Source-level regression checks; not a substitute for compiling the C++ app."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+CPP = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
+HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
+
+class OpenSamplSourceIntegration(unittest.TestCase):
+    def test_pitch_applies_to_playback_and_is_bounded(self):
+        self.assertIn('std::exp2((double(sound ? sound->pitch : slots[pad].pitch.load', CPP)
+        self.assertIn('sl.pitch.store(std::clamp(sl.pitch.load()+delta,-24,24))', CPP)
+        self.assertIn('std::atomic<int> pitch {0}', HEADER)
+
+    def test_pitch_round_trip_in_current_project(self):
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
+        self.assertIn('slot.pitch.load()', CPP)
+        self.assertIn('slot.pitch.store(row.pitch)', CPP)
+        self.assertIn('version < 7 || version > 57', CPP)
+        self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
+
+    def test_browser_rescan_and_recording_visibility(self):
+        self.assertIn('if (action == "os-rescan")', CPP)
+        self.assertIn('if (out.good()) {', CPP)
+        self.assertIn('scanBrowser(); notice.store(1);', CPP)
+        self.assertIn('playlist.add(std::move(clip))', CPP)
+        self.assertIn('browserDirectory.findChildFiles', CPP)
+        self.assertIn('juce::File root("/media/OpenSamplOS")', CPP)
+        self.assertIn('juce::File fatRoot("/media/OPENSAMPLOS")', CPP)
+        self.assertIn('sdRoot().getChildFile("OpenSampl/Recordings")', CPP)
+
+if __name__ == '__main__': unittest.main()
+
+class OpenSamplV5SourceIntegration(unittest.TestCase):
+    def test_reverse_loop_saved_and_loaded(self):
+        self.assertIn('slot.reverse.load()', CPP)
+        self.assertIn('slot.loop.load()', CPP)
+        self.assertIn('slot.reverse.store(row.reverse != 0)', CPP)
+        self.assertIn('slot.loop.store(row.loop != 0)', CPP)
+        self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
+
+    def test_reverse_loop_audio_and_commands(self):
+        self.assertIn('voice.position += voice.reverse ? -speed : speed', CPP)
+        self.assertIn('c.loop = slot.loop.load(std::memory_order_relaxed)', CPP)
+        self.assertIn('control.loop', CPP)
+        self.assertIn('if (action == "os-reverse" || action == "os-loop")', CPP)
+        self.assertIn('os-reverse os-loop', HEADER)

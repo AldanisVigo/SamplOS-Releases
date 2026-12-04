@@ -1,0 +1,1 @@
+OpenSampl 191: on initial and changed headphone jack events, set built-in speaker to inverse of headphone plugged state. Leaves headphone audio/master mix unchanged. Uses service-thread callback, existing mixer switch and codec hold. Hardware validation pending. FX consolidation remains incomplete.

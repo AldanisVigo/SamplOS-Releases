@@ -1,0 +1,16 @@
+import pathlib
+import unittest
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CPP = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
+class SequencePostDynamics(unittest.TestCase):
+    def test_voice_owns_dynamics_state(self):
+        for token in ("postLimiterEnvelope", "postPanPhase", "postGateState", "postDeEsserState"):
+            self.assertIn(token, HEADER)
+            self.assertIn("voice." + token, CPP)
+    def test_sequence_snapshot(self):
+        self.assertIn("if (voice.active && voice.insertKit)", CPP)
+        self.assertIn("const auto* saved = voice.insertKit ? &(*voice.insertKit)[pad][fx] : nullptr;", CPP)
+    def test_live_post_chain_retained(self):
+        self.assertIn("insertGateState[pad][slotIndex]", CPP)
+        self.assertIn("insertDeEsserState[pad][slotIndex]", CPP)

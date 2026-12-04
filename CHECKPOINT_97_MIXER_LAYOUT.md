@@ -1,0 +1,1 @@
+Checkpoint 97: Arranger Mixer and Inserts titles moved below soft buttons. Channel labels and meter heights adjusted to eliminate header overlap. No input mappings changed. Hardware build and device screen not yet verified.

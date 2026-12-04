@@ -1,0 +1,41 @@
+SamplOS {version} for Akai MPC Sample
+=======================================
+
+Requires MPC Sample firmware 1.3.0.12 or the 1.4.0.8 launch test and a
+microSD card with the volume name OpenSamplOS. SamplOS uses that name to find its project storage.
+To keep your existing card setup, use a separate card for this release.
+
+1. Extract the ZIP on your computer.
+2. Copy the entire autorun folder to the top level of the card. Verify that
+   autorun/autorun.sh, autorun/autorun.json, autorun/autorun.check and
+   autorun/sample-base/ are on the card. Keep their names and contents.
+3. Eject the card, insert it into the powered-off MPC Sample, then turn it
+   on. On 1.3.0.12 the stock app starts briefly before SamplOS.
+   On 1.4.0.8 also copy the separate autorun.sh to the card root. In the
+   stock app, open SHIFT + Pad 8 > Dev Enhancements (Beta) and enable
+   Developer Mode. Accept the stock prompt to run the script. If the app
+   does not start, check the card root and autorun folder for the boot log.
+   Hardware compatibility on 1.4.0.8 is still being tested.
+
+SamplOS loads from the card into RAM. The launcher keeps its service
+and recovery files in RAM too. SamplOS uses the card for project files,
+recordings and exports. No persistent internal installation is required.
+
+To boot only the stock app, power the MPC off, remove the card and power
+it back on. You can also remove this release's autorun folder and root script
+on your computer. Keep saved projects on the card when removing autorun.
+
+Optional sample separation
+--------------------------
+With the card attached to your computer, run the included helper:
+  python3 tools/install_stem_pack.py "/path/to/SampQOL-Stems-Grid64.zip" "/Volumes/OPENSAMPLOS"
+Use the path of the original SampQOL ZIP you already have and your card. This copies the standalone worker, model files and
+its library to OpenSampl/StemRuntime. Sample Edit > Stems uses those files
+locally and saves WAVs under OpenSampl/Stems.
+
+To return to the stock app from SamplOS, press SHIFT+Pad8 for Settings,
+then B3 (Stock). Confirm with B3 after saving any work.
+
+Version {version}
+Source commit {commit}
+See the companion source archive and the notices in licenses/.

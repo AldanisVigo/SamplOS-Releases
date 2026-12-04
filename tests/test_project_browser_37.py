@@ -1,0 +1,19 @@
+import pathlib, unittest
+CPP=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+HEADER=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.h').read_text()
+class ProjectBrowser37(unittest.TestCase):
+    def test_unlimited_named_format(self):
+        self.assertNotIn('projectSlot', CPP+HEADER)
+        self.assertIn('stem + ".osampl"', CPP)
+        self.assertIn('while (target.existsAsFile()', CPP)
+    def test_legacy_import_preserves_source(self):
+        self.assertIn('file.hasFileExtension("osproj")', CPP)
+        self.assertIn('if (!loadProjectFile(file)) return false', CPP)
+        self.assertIn('if (!saveProject()) return false', CPP)
+    def test_project_navigation(self):
+        for token in ('scanProjects()', 'projectEnter()', 'projectBack()', 'projectNameDraft', 'projectIndex'):
+            self.assertIn(token, CPP)
+    def test_preview_companion_only(self):
+        self.assertIn('projectPreviewAvailable()', CPP)
+        self.assertIn('getFileNameWithoutExtension()+".wav"', CPP)
+if __name__=='__main__': unittest.main()

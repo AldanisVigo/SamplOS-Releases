@@ -1,0 +1,1 @@
+Checkpoint 259: Merge sequence-owned voice FX types 1-12 and 15-17 into one insert-slot traversal. Types 13/14 (delay/reverb) remain unimplemented on sequence-owned buses. Mac ARM64 and hardware checks pending.

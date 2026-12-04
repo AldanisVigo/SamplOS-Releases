@@ -1,0 +1,27 @@
+from pathlib import Path
+import unittest
+
+CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+HDR = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
+
+class ProjectManager134(unittest.TestCase):
+    def test_controls_and_footer(self):
+        self.assertIn('controls[3] = "B1 BACK"', CPP)
+        self.assertIn('controls[4] = "B2 OPEN"', CPP)
+        self.assertIn('controls[5] = "B3 SAVE"', CPP)
+        self.assertIn('if (pg == 7 || pg == 4 ||', CPP)
+    def test_save_resolves_overwrite_target(self):
+        self.assertIn('projectOverwriteTarget = target;', CPP)
+    def test_confirmations(self):
+        for marker in ('projectLoadConfirm', 'projectNewConfirm', 'projectOverwriteConfirm', 'projectNewRequested'):
+            self.assertIn(marker, CPP)
+    def test_preview_default_and_scrolling(self):
+        self.assertIn('projectPreviewEnabled {true}', HDR)
+        self.assertIn('if (projectPreviewEnabled.load())', CPP)
+        self.assertIn('NO PREVIEW WAV', CPP)
+    def test_new_resets_content(self):
+        self.assertIn('bool OpenSamplApp::resetEmptyProject()', CPP)
+        self.assertIn('midiEditor.notes.clear();', CPP)
+        self.assertIn('playlist = opensampl_playlist::Playlist{};', CPP)
+
+if __name__ == '__main__': unittest.main()

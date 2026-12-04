@@ -1,0 +1,3 @@
+# Checkpoint 94 — Arranger Mixer Navigation and Input Inserts
+
+Fixes Arranger Mixer exit via B1 BACK, MUTE or SEQ. INSERTS (PadFx), including SHIFT+INSERTS, toggles an Arranger Inserts view rather than falling through to Pad Mixer. Input channel 33 (zero-based 32) shows four existing Input FX slots; main wheel selects a slot, K3 selects type, SHIFT+K3 adjusts amount, SHIFT+K2 adjusts wet/dry, wheel push toggles bypass, B1 returns to mixer. For track channels 1–32 and master, view explicitly says insert DSP is not implemented. Pad-to-track selection and LED states retained. Host Python unittest discovery: 197 tests, 13 skipped, 0 failures. ARM64 build and MPC Sample test not verified.

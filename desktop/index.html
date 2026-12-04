@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; media-src 'self' blob:; connect-src 'none'; img-src 'self' data:">
+  <title>SamplOS Remote</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./renderer.mjs"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <div><h1>SamplOS <span>Remote</span></h1><p>USB screen &amp; controls</p></div>
+    </div>
+    <div class="header-actions">
+      <button type="button" class="text-button" id="keyboard">Keyboard shortcuts</button>
+      <button type="button" class="text-button" id="connect">USB Camera</button>
+      <button type="button" class="primary" id="connect-network">USB Network</button>
+    </div>
+  </header>
+  <main>
+    <section class="display-panel" aria-labelledby="display-title">
+      <div class="panel-head">
+        <h2 id="display-title">MPC display</h2>
+        <span id="link-status" class="status" role="status">Disconnected</span>
+      </div>
+      <div class="screen" id="screen" aria-label="Mirrored MPC screen">
+        <video id="video" autoplay playsinline muted hidden></video>
+        <div class="empty" id="empty">
+          <div class="device-outline" aria-hidden="true"><i></i><i></i><i></i></div>
+          <h3 id="empty-title">Connect your MPC Sample</h3>
+          <p id="empty-detail">On the MPC, open Settings with SHIFT + Pad 8 and set USB Network Remote to View or Control.</p>
+        </div>
+      </div>
+      <div class="display-footer">
+        <p id="display-hint">Use a USB-C data cable.</p>
+        <label id="camera-picker" hidden>Screen <select id="camera" aria-label="USB screen"></select></label>
+      </div>
+      <div class="softkeys" aria-label="Screen buttons">
+        <button data-button="b1">B1 <kbd>F1</kbd></button>
+        <button data-button="b2">B2 <kbd>F2</kbd></button>
+        <button data-button="b3">B3 <kbd>F3</kbd></button>
+      </div>
+    </section>
+    <section class="surface" aria-label="MPC controls">
+      <div class="surface-section">
+        <div class="panel-head"><h2>Pads</h2><button class="shift" data-button="shift" type="button" aria-pressed="false">Shift</button></div>
+        <div id="pads" class="pads"></div>
+      </div>
+      <div class="surface-section encoder-section">
+        <h2>Encoder</h2>
+        <div class="encoder">
+          <button data-wheel="-1" aria-label="Encoder counterclockwise">−</button>
+          <button data-button="push">Push <kbd>↵</kbd></button>
+          <button data-wheel="1" aria-label="Encoder clockwise">+</button>
+        </div>
+      </div>
+      <div class="surface-section">
+        <h2>Transport</h2>
+        <div class="transport">
+          <button data-button="play">Play</button>
+          <button data-button="stop">Stop</button>
+          <button data-button="rec" class="record">Seq Rec</button>
+          <button data-button="sampleRec" class="record">Sample Rec</button>
+        </div>
+      </div>
+      <div class="surface-section">
+        <h2>Modes</h2>
+        <div class="modes" id="modes"></div>
+      </div>
+      <div class="surface-section knobs">
+        <h2>Knobs &amp; fader</h2>
+        <div id="knobs"></div>
+      </div>
+    </section>
+  </main>
+  <dialog id="keys-dialog">
+    <form method="dialog"><button aria-label="Close keyboard shortcuts" class="dialog-close">×</button></form>
+    <h2>Keyboard shortcuts</h2>
+    <dl>
+      <dt>Space / Esc</dt><dd>Play / Stop</dd>
+      <dt>Arrow keys / Enter</dt><dd>Turn / press the encoder</dd>
+      <dt>F1, F2, F3</dt><dd>B1, B2, B3</dd>
+      <dt>1–4, Q–R, A–F, Z–V</dt><dd>Play pads from top row to bottom row</dd>
+      <dt>Shift</dt><dd>Hold the MPC Shift button</dd>
+      <dt>− / +</dt><dd>MPC Minus / Plus</dd>
+      <dt>Delete / Backspace</dt><dd>Erase</dd>
+    </dl>
+  </dialog>
+</body>
+</html>

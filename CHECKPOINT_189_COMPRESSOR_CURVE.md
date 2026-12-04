@@ -1,0 +1,1 @@
+Checkpoint 189: Arranger compressor curve now calls the shared compressor transfer function (ratio and knee), rather than approximating it with a separate hard-knee curve. This is a partial UI consistency fix; FX editor and chains are not yet unified. Hardware not tested.

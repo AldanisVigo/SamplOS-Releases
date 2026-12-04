@@ -1,0 +1,629 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "opensampl/external_knob_fx.h"
+#include "opensampl/mpc_vst2_abi.h"
+#include "opensampl/plugin_insert_panel.h"
+#include "opensampl/plugin_editor_graphics.h"
+#include "opensampl/shared_fx_selection.h"
+#include <cstddef>
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+#if defined(__linux__)
+#include <cstdlib>
+#include <sys/statvfs.h>
+#endif
+
+namespace opensampl_knob_fx {
+namespace {
+struct HostContext {
+    int rate, blockSize;
+    VstTimeInfo time {};
+    bool rendering = false;
+};
+
+thread_local HostContext* host = nullptr;
+
+class HostCall {
+public:
+    explicit HostCall(HostContext& context) : previous(host) { host = &context; }
+    ~HostCall() { host = previous; }
+
+private:
+    HostContext* previous;
+};
+
+VstIntPtr callback(AEffect*, VstInt32 opcode, VstInt32, VstIntPtr, void* ptr, float) {
+    switch (opcode) {
+        case audioMasterVersion: return 2400;
+        case audioMasterGetSampleRate: return host ? host->rate : 0;
+        case audioMasterGetBlockSize: return host ? host->blockSize : 0;
+        case audioMasterGetCurrentProcessLevel: return host && host->rendering ? 2 : 1;
+        case audioMasterGetTime: return host ? reinterpret_cast<VstIntPtr>(&host->time) : 0;
+        case audioMasterGetVendorString:
+        case audioMasterGetProductString:
+            if (ptr) std::strcpy(static_cast<char*>(ptr), "SamplOS");
+            return ptr != nullptr;
+        case audioMasterCanDo:
+            return ptr && std::strcmp(static_cast<const char*>(ptr), "sendVstTimeInfo") == 0 ? 1 : 0;
+        default: return 0;
+    }
+}
+
+struct StagedBundle {
+    juce::File directory;
+
+    ~StagedBundle() {
+        if (directory.isDirectory()) directory.deleteRecursively();
+    }
+
+    juce::File executable(const juce::File& bundle, const juce::File& binary) {
+#if defined(__linux__)
+        struct statvfs mount {};
+        if (::statvfs(binary.getFullPathName().toRawUTF8(), &mount) == 0 && (mount.f_flag & ST_NOEXEC)) {
+            // The MPC mounts its card noexec. Map code from private RAM and keep the
+            // SDK's relative paths to the manifest and read-only resources intact.
+            char name[] = "/run/samplos-fx-XXXXXX";
+            if (!::mkdtemp(name)) return {};
+            directory = juce::File(name);
+            const auto stagedBundle = directory.getChildFile(bundle.getFileName());
+            const auto stagedBinary = stagedBundle.getChildFile(binary.getRelativePathFrom(bundle));
+            if (!stagedBinary.getParentDirectory().createDirectory().wasOk() || !binary.copyFileTo(stagedBinary))
+                return {};
+            for (auto source = binary, staged = stagedBinary; source != bundle;
+                 source = source.getParentDirectory(), staged = staged.getParentDirectory()) {
+                for (const auto& asset : source.getParentDirectory().findChildFiles(
+                         juce::File::findFilesAndDirectories, false)) {
+                    if (asset != source && !asset.isSymbolicLink() &&
+                        !asset.createSymbolicLink(staged.getSiblingFile(asset.getFileName()), false)) return {};
+                }
+            }
+            return stagedBinary;
+        }
+#else
+        (void) bundle;
+#endif
+        return binary;
+    }
+};
+
+}
+
+struct ExternalFx::Plugin {
+    using Entry = AEffect* (*)(audioMasterCallback);
+    struct Instance {
+        AEffect* effect = nullptr;
+        HostContext context {};
+        bool prepared = false;
+        float wet = 0.f;
+        std::vector<float> left, right;
+
+        ~Instance() {
+            if (!effect) return;
+            HostCall call(context);
+            if (prepared) {
+                dispatch(effStopProcess);
+                dispatch(effMainsChanged, 0);
+            }
+            dispatch(effClose);
+        }
+
+        void dispatch(int opcode, VstIntPtr value = 0, float option = 0.f) {
+            effect->dispatcher(effect, opcode, 0, value, nullptr, option);
+        }
+
+        bool open(AEffect* (*entry)(audioMasterCallback), uint32_t uid, int rate, int frames, bool synth = false) {
+            context = {rate, frames};
+            context.time.sampleRate = rate;
+            HostCall call(context);
+            auto* candidate = entry(callback);
+            if (!candidate || candidate->magic != kEffectMagic || !candidate->dispatcher) return false;
+            effect = candidate;
+            if (uint32_t(effect->uniqueID) != uid || !effect->processReplacing ||
+                bool(effect->flags & effFlagsIsSynth) != synth || effect->numInputs != (synth ? 0 : 2) ||
+                (effect->numOutputs != 1 && effect->numOutputs != 2)) return false;
+            dispatch(effSetSampleRate, 0, float(rate));
+            dispatch(effSetBlockSize, frames);
+            dispatch(effOpen);
+            if (effect->numPrograms > 0) dispatch(effSetProgram, 0);
+            left.resize(size_t(frames));
+            right.resize(size_t(frames));
+            dispatch(effMainsChanged, 1);
+            dispatch(effStartProcess);
+            prepared = true;
+            return true;
+        }
+
+        void render(float* dryL, float* dryR, int frames, float amount, float tempo, bool playing) noexcept {
+            if (frames <= 0 || frames > context.blockSize || (amount == 0.f && wet == 0.f)) return;
+            std::copy_n(dryL, frames, left.data());
+            std::copy_n(dryR, frames, right.data());
+            float* audio[] {left.data(), right.data()};
+            context.time.tempo = tempo;
+            context.time.flags = kVstTempoValid | (playing ? kVstTransportPlaying : 0);
+            {
+                HostCall call(context);
+                context.rendering = true;
+                effect->processReplacing(effect, audio, audio, frames);
+                context.rendering = false;
+            }
+            context.time.samplePos += frames;
+            const float slew = 200.f / float(context.rate);
+            for (int frame = 0; frame < frames; ++frame) {
+                wet += (amount - wet) * slew;
+                const float l = left[size_t(frame)];
+                const float r = (effect->numOutputs == 1 ? left : right)[size_t(frame)];
+                if (std::isfinite(l) && std::isfinite(r)) {
+                    dryL[frame] += (std::clamp(l, -8.f, 8.f) - dryL[frame]) * wet;
+                    dryR[frame] += (std::clamp(r, -8.f, 8.f) - dryR[frame]) * wet;
+                }
+            }
+            if (amount == 0.f && wet < 0.0001f) wet = 0.f;
+        }
+    };
+
+    int64_t id = 0;
+    struct InstrumentPreset {
+        juce::String name;
+        std::array<float, instrumentParameters> values {};
+    };
+    std::vector<juce::String> parameters;
+    std::vector<InstrumentPreset> presets;
+    juce::String name, shortName;
+    PluginInsertPanel panel;
+    StagedBundle staged;
+    juce::DynamicLibrary library;
+    Entry entry = nullptr;
+    const SamplOSEditorV1* editor = nullptr;
+    mutable std::array<Instance, knobCount + opensampl_input_fx::inputSlots> instances;
+    mutable std::array<std::unique_ptr<InstrumentVoice>, 12> voices;
+    mutable std::mutex editorMutex;
+    mutable std::unique_ptr<InstrumentVoice> instrumentEditor;
+};
+
+struct ExternalFx::InstrumentVoice : Plugin::Instance {
+    bool busy = false, released = false;
+    int note = 0, quiet = 0, releaseFrames = 0;
+
+    void midi(int status, int key, int velocity) noexcept {
+        VstMidiEvent event {};
+        event.type = kVstMidiType;
+        event.byteSize = sizeof event;
+        event.midiData[0] = char(status);
+        event.midiData[1] = char(key);
+        event.midiData[2] = char(velocity);
+        VstEvents events {};
+        events.numEvents = 1;
+        events.events[0] = reinterpret_cast<VstEvent*>(&event);
+        HostCall call(context);
+        effect->dispatcher(effect, effProcessEvents, 0, 0, &events, 0.f);
+    }
+};
+
+struct ExternalFx::RackState {
+    RackTypes types {};
+    std::array<std::array<std::shared_ptr<Plugin::Instance>, opensampl_input_fx::inputSlots>, rackCount> instances;
+};
+
+ExternalFx::ExternalFx() = default;
+ExternalFx::~ExternalFx() = default;
+
+void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
+    sampleRate = rate;
+    blockSize = frames;
+    const auto root = storageRoot.getChildFile("VST2 Plugins");
+    if (!root.isDirectory() || root.isSymbolicLink()) return;
+    auto folders = root.findChildFiles(juce::File::findDirectories, false);
+    std::sort(folders.begin(), folders.end(), [](const auto& a, const auto& b) {
+        return a.getFileName() < b.getFileName();
+    });
+    constexpr size_t maxPlugins = 64;
+    for (const auto& folder : folders) {
+
+        const auto manifest = folder.getChildFile("plugin.json");
+        if (folder.isSymbolicLink() || manifest.isSymbolicLink() || !manifest.existsAsFile() ||
+            manifest.getSize() > 65536) continue;
+        const auto json = juce::JSON::parse(manifest);
+        if (!json.isObject()) continue;
+        const auto kind = json.getProperty("kind", {}).toString();
+        const bool synth = kind == "instrument";
+        if (!synth && kind != "effect") continue;
+        auto& catalog = synth ? instruments : plugins;
+        if (catalog.size() >= (synth ? 16 : maxPlugins)) continue;
+        const auto uidText = json.getProperty("uid", {}).toString().toStdString();
+        if (uidText.size() != 4 || !std::all_of(uidText.begin(), uidText.end(), [](unsigned char ch) {
+            return ch >= 33 && ch <= 126;
+        })) continue;
+        uint32_t uid = 0;
+        for (unsigned char ch : uidText) uid = (uid << 8) | ch;
+        const int64_t id = externalBase + uid;
+        if (synth ? findInstrument(uid) != nullptr : find(id) != nullptr) continue;
+        const auto name = json.getProperty("name", {}).toString().trim();
+        const auto path = json.getProperty("file64", {}).toString();
+        if (name.isEmpty() || path.isEmpty() || juce::File::isAbsolutePath(path)) continue;
+        const auto binary = folder.getChildFile(path);
+        if (!binary.isAChildOf(folder) || !binary.existsAsFile()) continue;
+        bool linked = false;
+        for (auto part = binary; part != folder; part = part.getParentDirectory())
+            linked |= part.isSymbolicLink();
+        if (linked) continue;
+
+        auto plugin = std::make_unique<Plugin>();
+        plugin->id = id;
+        plugin->name = name;
+        plugin->shortName = json.getProperty("shortName", {}).toString().trim().substring(0, 12);
+        if (plugin->shortName.isEmpty()) plugin->shortName = name.substring(0, 12);
+        const auto executable = plugin->staged.executable(folder, binary);
+        if (!executable.existsAsFile() || !plugin->library.open(executable.getFullPathName())) {
+            std::fprintf(stderr, "SamplOS FX: could not open %s\n", name.toRawUTF8());
+            continue;
+        }
+        plugin->entry = reinterpret_cast<Plugin::Entry>(plugin->library.getFunction("VSTPluginMain"));
+        if (const auto query = reinterpret_cast<SamplOSQueryEditor>(
+                plugin->library.getFunction(SAMPLOS_EDITOR_QUERY_SYMBOL))) {
+            const auto* editor = query(SAMPLOS_EDITOR_API_V1);
+            if (editor && editor->size >= offsetof(SamplOSEditorV1, control) &&
+                editor->version == SAMPLOS_EDITOR_API_V1 && editor->render)
+                plugin->editor = editor;
+        }
+        if (synth) {
+            if (!plugin->entry || !std::all_of(plugin->voices.begin(), plugin->voices.end(), [&](auto& voice) {
+                voice = std::make_unique<InstrumentVoice>();
+                return voice->open(plugin->entry, uid, rate, frames, true);
+            })) continue;
+            auto* effect = plugin->voices.front()->effect;
+            const int params = effect->getParameter && effect->setParameter
+                ? std::clamp(effect->numParams, 0, int(instrumentParameters)) : 0;
+            HostCall call(plugin->voices.front()->context);
+            for (int index = 0; index < params; ++index) {
+                char label[256] {};
+                effect->dispatcher(effect, effGetParamName, index, 0, label, 0.f);
+                label[sizeof(label) - 1] = 0;
+                plugin->parameters.emplace_back(juce::String::fromUTF8(label));
+            }
+            const int count = std::clamp(effect->numPrograms, 1, 128);
+            for (int index = 0; index < count; ++index) {
+                auto& preset = plugin->presets.emplace_back();
+                char label[256] {};
+                if (effect->numPrograms > 0) {
+                    effect->dispatcher(effect, effSetProgram, 0, index, nullptr, 0.f);
+                    effect->dispatcher(effect, effGetProgramName, 0, 0, label, 0.f);
+                }
+                label[sizeof(label) - 1] = 0;
+                preset.name = *label ? juce::String::fromUTF8(label) : "Preset " + juce::String(index + 1);
+                for (int param = 0; param < params; ++param) {
+                    const float value = effect->getParameter(effect, param);
+                    preset.values[size_t(param)] = std::isfinite(value) ? std::clamp(value, 0.f, 1.f) : 0.f;
+                }
+            }
+            if (effect->numPrograms > 0) effect->dispatcher(effect, effSetProgram, 0, 0, nullptr, 0.f);
+            if (plugin->editor) {
+                auto editor = std::make_unique<InstrumentVoice>();
+                if (editor->open(plugin->entry, uid, rate, frames, true))
+                    plugin->instrumentEditor = std::move(editor);
+            }
+            std::fprintf(stderr, "SamplOS instrument: loaded %s\n", name.toRawUTF8());
+            catalog.push_back(std::move(plugin));
+            continue;
+        }
+        if (!plugin->entry || !std::all_of(plugin->instances.begin(), plugin->instances.end(), [&](auto& instance) {
+            return instance.open(plugin->entry, uid, rate, frames);
+        })) {
+            std::fprintf(stderr, "SamplOS FX: incompatible effect %s\n", name.toRawUTF8());
+            continue;
+        }
+        plugin->panel = PluginInsertPanel::load(folder);
+        std::fprintf(stderr, "SamplOS FX: loaded %s\n", name.toRawUTF8());
+        plugins.push_back(std::move(plugin));
+    }
+    const auto byName = [](const auto& a, const auto& b) {
+        return a->name.compareIgnoreCase(b->name) < 0;
+    };
+    std::stable_sort(plugins.begin(), plugins.end(), byName);
+    std::stable_sort(instruments.begin(), instruments.end(), byName);
+}
+
+const ExternalFx::Plugin* ExternalFx::find(int64_t effect) const noexcept {
+    if (effect < externalBase) return nullptr;
+    for (const auto& plugin : plugins)
+        if (plugin->id == effect) return plugin.get();
+    return nullptr;
+}
+
+int64_t ExternalFx::step(int64_t effect, int delta) const {
+    const int count = Count + int(plugins.size());
+    int index = effect < Count ? int(effect) : Off;
+    for (size_t i = 0; i < plugins.size(); ++i)
+        if (plugins[i]->id == effect) index = Count + int(i);
+    index = (index + delta % count + count) % count;
+    return index < Count ? index : plugins[size_t(index - Count)]->id;
+}
+
+juce::String ExternalFx::name(int64_t effect) const {
+    if (effect >= Off && effect < Count) return names[effect];
+    if (const auto* plugin = find(effect)) return plugin->shortName;
+    return "Missing FX";
+}
+
+bool ExternalFx::active(const std::array<Setting, knobCount>& settings) const noexcept {
+    return std::any_of(settings.begin(), settings.end(), [&](const auto& setting) {
+        return setting.target == master && find(setting.effect);
+    });
+}
+
+void ExternalFx::process(const std::array<Setting, knobCount>& settings, float* left, float* right,
+                         int frames, float tempo, bool playing) noexcept {
+    for (size_t i = 0; i < settings.size(); ++i)
+        if (settings[i].target == master)
+            if (const auto* plugin = find(settings[i].effect))
+                plugin->instances[i].render(left, right, frames, settings[i].amount / 127.f, tempo, playing);
+}
+
+void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
+    // Reclaim snapshots on the service thread after all audio callbacks have released them.
+    retiredRacks.erase(std::remove_if(retiredRacks.begin(), retiredRacks.end(), [](const auto& retired) {
+        return retired.use_count() == 1;
+    }), retiredRacks.end());
+    const auto previous = std::atomic_load(&publishedRacks);
+    const bool reset = preparedStopGeneration != stopGeneration;
+    if (previous && previous->types == types && !reset) return;
+    preparedStopGeneration = stopGeneration;
+    auto next = std::make_shared<RackState>();
+    next->types = types;
+    for (size_t track = 0; track < types.size(); ++track)
+        for (size_t slot = 0; slot < types[track].size(); ++slot) {
+            const int type = types[track][slot];
+            if (!type) continue;
+            auto& instance = next->instances[track][slot];
+            if (!reset && previous && previous->types[track][slot] == type) {
+                instance = previous->instances[track][slot];
+            } else if (const auto* plugin = find(externalBase + type)) {
+                auto prepared = std::make_shared<Plugin::Instance>();
+                if (prepared->open(plugin->entry, uint32_t(type), sampleRate, blockSize))
+                    instance = std::move(prepared);
+            }
+        }
+    if (previous) retiredRacks.push_back(previous);
+    std::atomic_store(&publishedRacks, std::shared_ptr<const RackState>(std::move(next)));
+}
+
+std::shared_ptr<const ExternalFx::RackState> ExternalFx::rackState() const {
+    return std::atomic_load(&publishedRacks);
+}
+
+opensampl_input_fx::ExternalFrameInsert ExternalFx::rackInsert(
+    const RackState* state, size_t track, size_t slot, int type) const noexcept {
+    if (!state || !type || type != state->types[track][slot] || !state->instances[track][slot]) return {};
+    return {state->instances[track][slot].get(),
+        [](void* context, float& left, float& right, float mix, float tempo, bool playing) noexcept {
+            static_cast<Plugin::Instance*>(context)->render(&left, &right, 1, mix, tempo, playing);
+        }};
+}
+
+int ExternalFx::stepInsert(int type, int delta, int builtIns) const {
+    const int count = builtIns + int(plugins.size());
+    int index = externalInsertType(type) ? 0 : std::clamp(type, 0, builtIns - 1);
+    if (externalInsertType(type))
+        for (size_t i = 0; i < plugins.size(); ++i)
+            if (plugins[i]->id == externalBase + type) index = builtIns + int(i);
+    index = (index + delta % count + count) % count;
+    return index < builtIns ? index : int(plugins[size_t(index - builtIns)]->id - externalBase);
+}
+
+int ExternalFx::insertAtPosition(int position) const {
+    constexpr int builtIns = opensampl_fx::arrangerEffectCount;
+    const int index = std::clamp(position, 0, 127) * (builtIns + int(plugins.size()) - 1) / 127;
+    return index < builtIns ? index : int(plugins[size_t(index - builtIns)]->id - externalBase);
+}
+
+juce::String ExternalFx::insertName(int type) const {
+    if (const auto* plugin = find(externalBase + type)) return plugin->name;
+    return "Missing FX";
+}
+
+bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, int tempo, bool bypassed, size_t rack, size_t slot) const {
+    const auto* plugin = find(externalBase + type);
+    if (plugin && plugin->editor) {
+        const auto state = rack < rackCount ? rackState() : nullptr;
+        auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
+        if (effect) {
+            juce::Graphics::ScopedSaveState saved(g);
+            g.reduceClipRegion(0, 73, 320, 135);
+            PluginEditorGraphics graphics(g);
+            const SamplOSEditorFrameV1 frame {sizeof(SamplOSEditorFrameV1), bypassed, mix, float(tempo), {}, 0, 0};
+            plugin->editor->render(effect, &graphics.table, &frame);
+            return true;
+        }
+    }
+    return plugin && plugin->panel.draw(g, mix, tempo, bypassed);
+}
+
+AEffect* ExternalFx::editorEffect(const Plugin& plugin, const RackState* state,
+                                  int type, size_t rack, size_t slot) {
+    if (slot >= opensampl_input_fx::inputSlots) return nullptr;
+    if (rack == rackCount) return plugin.instances[knobCount + slot].effect;
+    if (!state || state->types[rack][slot] != type) return nullptr;
+    const auto& instance = state->instances[rack][slot];
+    return instance ? instance->effect : nullptr;
+}
+
+bool ExternalFx::handleEditorControl(int type, size_t rack, size_t slot,
+                                     const SurfaceInput& input, bool shift) const {
+    uint32_t control = 0;
+    if (is_control(input, SurfaceControl::K1)) control = SAMPLOS_CONTROL_K1;
+    else if (is_control(input, SurfaceControl::K3)) control = SAMPLOS_CONTROL_K3;
+    else if (is_control(input, SurfaceControl::Fader)) control = SAMPLOS_CONTROL_FADER;
+    else if (is_control(input, SurfaceControl::Wheel) && input.delta != 0) control = SAMPLOS_CONTROL_ENCODER;
+    else if (is_button(input, SurfaceButton::TopMiddle)) control = SAMPLOS_CONTROL_B2;
+    if (!control) return false;
+
+    const auto* plugin = find(externalBase + type);
+    if (!plugin || !plugin->editor || plugin->editor->size < sizeof(SamplOSEditorV1) ||
+        !plugin->editor->control) return false;
+    const auto state = rack < rackCount ? rackState() : nullptr;
+    auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
+    if (!effect) return false;
+    const SamplOSControlEventV1 event {
+        sizeof(SamplOSControlEventV1), control, shift, input.pressed, input.value / 127.f, input.delta
+    };
+    return plugin->editor->control(effect, &event) != 0;
+}
+
+bool ExternalFx::drawInstrumentPanel(juce::Graphics& g, uint32_t uid, const float* values,
+                                     const SamplOSEditorFrameV1& frame) const {
+    const auto* plugin = findInstrument(uid);
+    if (!plugin || !plugin->instrumentEditor) return false;
+    // The editor uses a dedicated instance so display updates never touch audio voices.
+    std::lock_guard<std::mutex> lock(plugin->editorMutex);
+    auto* voice = plugin->instrumentEditor.get();
+    syncInstrument(voice, nullptr, values);
+    juce::Graphics::ScopedSaveState saved(g);
+    g.reduceClipRegion(0, 39, 320, 169);
+    PluginEditorGraphics graphics(g);
+    plugin->editor->render(voice->effect, &graphics.table, &frame);
+    return true;
+}
+
+size_t ExternalFx::instrumentCount() const noexcept { return instruments.size(); }
+
+uint32_t ExternalFx::instrumentId(size_t index) const noexcept {
+    return index < instruments.size() ? uint32_t(instruments[index]->id - externalBase) : 0;
+}
+
+int ExternalFx::instrumentIndex(uint32_t uid) const noexcept {
+    for (size_t index = 0; index < instruments.size(); ++index)
+        if (instrumentId(index) == uid) return int(index);
+    return -1;
+}
+
+const ExternalFx::Plugin* ExternalFx::findInstrument(uint32_t uid) const noexcept {
+    const int index = instrumentIndex(uid);
+    return index < 0 ? nullptr : instruments[size_t(index)].get();
+}
+
+juce::String ExternalFx::instrumentName(uint32_t uid) const {
+    if (const auto* plugin = findInstrument(uid)) return plugin->name;
+    return "Missing instrument";
+}
+
+size_t ExternalFx::instrumentParameterCount(uint32_t uid) const noexcept {
+    if (const auto* plugin = findInstrument(uid)) return plugin->parameters.size();
+    return 0;
+}
+
+juce::String ExternalFx::instrumentParameterName(uint32_t uid, size_t index) const {
+    if (const auto* plugin = findInstrument(uid); plugin && index < plugin->parameters.size())
+        return plugin->parameters[index];
+    return {};
+}
+
+int ExternalFx::instrumentPresetCount(uint32_t uid) const noexcept {
+    if (const auto* plugin = findInstrument(uid)) return int(plugin->presets.size());
+    return 0;
+}
+
+juce::String ExternalFx::instrumentPresetName(uint32_t uid, int preset) const {
+    if (const auto* plugin = findInstrument(uid); plugin && preset >= 0 && size_t(preset) < plugin->presets.size())
+        return plugin->presets[size_t(preset)].name;
+    return {};
+}
+
+void ExternalFx::instrumentDefaults(uint32_t uid, int preset, float* values) const noexcept {
+    if (const auto* plugin = findInstrument(uid); plugin && preset >= 0 && size_t(preset) < plugin->presets.size())
+        std::copy_n(plugin->presets[size_t(preset)].values.begin(), plugin->parameters.size(), values);
+}
+
+std::shared_ptr<ExternalFx::InstrumentVoice> ExternalFx::makeInstrumentPreview(
+        uint32_t uid, const float* values) const {
+    const auto* plugin = findInstrument(uid);
+    if (!plugin) return {};
+    auto voice = std::make_shared<InstrumentVoice>();
+    if (!voice->open(plugin->entry, uid, sampleRate, blockSize, true)) return {};
+    syncInstrument(voice.get(), nullptr, values);
+    return voice;
+}
+
+void ExternalFx::previewInstrumentNote(InstrumentVoice& voice, int note, int velocity) noexcept {
+    voice.midi(velocity ? 0x90 : 0x80, note, velocity);
+}
+
+ExternalFx::InstrumentVoice* ExternalFx::startInstrument(uint32_t uid, int note, int velocity,
+                                                         const float* values) noexcept {
+    const auto* plugin = findInstrument(uid);
+    if (!plugin) return nullptr;
+    for (const auto& slot : plugin->voices) {
+        auto& voice = *slot;
+        if (voice.busy) continue;
+        voice.busy = true;
+        voice.released = false;
+        voice.note = note;
+        voice.quiet = voice.releaseFrames = 0;
+        voice.context.time.samplePos = 0;
+        syncInstrument(&voice, nullptr, values);
+        voice.midi(0x90, note, velocity);
+        return &voice;
+    }
+    return nullptr;
+}
+
+void ExternalFx::syncInstrument(InstrumentVoice* voice, const float* previous, const float* values) noexcept {
+    if (!voice || !voice->effect->getParameter || !voice->effect->setParameter) return;
+    HostCall call(voice->context);
+    const int count = std::clamp(voice->effect->numParams, 0, int(instrumentParameters));
+    for (int index = 0; index < count; ++index)
+        if (!previous || previous[index] != values[index])
+            voice->effect->setParameter(voice->effect, index, values[index]);
+}
+
+void ExternalFx::releaseInstrument(InstrumentVoice* voice) noexcept {
+    if (!voice || voice->released) return;
+    voice->released = true;
+    voice->midi(0x80, voice->note, 0);
+}
+
+void ExternalFx::stopInstrument(InstrumentVoice*& voice) noexcept {
+    if (!voice) return;
+    releaseInstrument(voice);
+    voice->midi(0xb0, 120, 0);
+    float left = 0.f, right = 0.f;
+    renderInstrument(voice, left, right, float(voice->context.time.tempo), false);
+    voice->busy = false;
+    voice = nullptr;
+}
+
+bool ExternalFx::renderInstrument(InstrumentVoice* voice, float& l, float& r, float tempo, bool playing) noexcept {
+    if (!voice) return false;
+    float audio[2] {};
+    float* outputs[] {&audio[0], &audio[1]};
+    auto& context = voice->context;
+    context.time.tempo = tempo;
+    context.time.flags = kVstTempoValid | (playing ? kVstTransportPlaying : 0);
+    {
+        HostCall call(context);
+        context.rendering = true;
+        voice->effect->processReplacing(voice->effect, nullptr, outputs, 1);
+        context.rendering = false;
+    }
+    ++context.time.samplePos;
+    l = std::isfinite(audio[0]) ? std::clamp(audio[0], -8.f, 8.f) : 0.f;
+    const float right = voice->effect->numOutputs == 1 ? audio[0] : audio[1];
+    r = std::isfinite(right) ? std::clamp(right, -8.f, 8.f) : 0.f;
+    if (!voice->released) return true;
+    voice->quiet = std::max(std::abs(l), std::abs(r)) < .00001f ? voice->quiet + 1 : 0;
+    return ++voice->releaseFrames < context.rate * 10 && voice->quiet < context.rate / 20;
+}
+
+bool ExternalFx::active(const Inserts& inserts) const noexcept {
+    return std::any_of(inserts.begin(), inserts.end(), [&](const auto& insert) {
+        return externalInsertType(insert.type) && find(externalBase + insert.type);
+    });
+}
+
+void ExternalFx::process(const Inserts& inserts, float* left, float* right,
+                         int frames, float tempo, bool playing) noexcept {
+    for (size_t i = 0; i < inserts.size(); ++i)
+        if (externalInsertType(inserts[i].type))
+            if (const auto* plugin = find(externalBase + inserts[i].type))
+                plugin->instances[knobCount + i].render(left, right, frames, inserts[i].mix, tempo, playing);
+}
+
+} // namespace opensampl_knob_fx

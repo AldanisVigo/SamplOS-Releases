@@ -1,0 +1,1 @@
+Checkpoint 172: Arranger footer removed, loaded/assigned toast suppressed in arranger, timeline expanded to screen bottom, fader controls 2/4/6/8 visible tracks. Host Python tests run; ARM64/device validation pending.

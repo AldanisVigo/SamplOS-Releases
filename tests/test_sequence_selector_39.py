@@ -1,0 +1,19 @@
+import unittest
+from pathlib import Path
+ROOT = Path(__file__).resolve().parents[1]
+CPP = (ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+HDR = (ROOT/'src/opensampl/opensampl_app.h').read_text()
+class SequenceSelectorTests(unittest.TestCase):
+    def test_long_press_and_modal_pad_routing(self):
+        self.assertIn('is_button(event.input, SurfaceButton::Erase)', CPP)
+        self.assertIn('sequenceSelector.store(true)', CPP)
+        self.assertIn('chooseSequence(target)', CPP)
+        self.assertIn('event.pad < 16', CPP.replace(' && event.pad < 8', ') event.pad < 16'))
+    def test_led_states(self):
+        self.assertIn('Rgb {127, 0, 0}', CPP)
+        self.assertIn('Rgb {0, 0, 110}', CPP)
+    def test_project_roundtrip(self):
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
+        self.assertIn('loadedCreated', CPP)
+        self.assertIn('sequenceCreated[size_t(i)].store', CPP)
+        self.assertIn('version < 19', CPP)

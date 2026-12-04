@@ -1,0 +1,20 @@
+"""Regression: live chop audition must not replace the source pattern's drum kit."""
+from pathlib import Path
+import unittest
+SRC = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+
+TOOLS = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tools.cpp").read_text()
+
+class ChopSequenceSourceIsolation(unittest.TestCase):
+    def test_chop_entry_snapshots_before_audition(self):
+        entry = TOOLS.split('void OpenSamplApp::openSampleEditTool(', 1)[1].split('bool OpenSamplApp::sampleEditToolsSurface', 1)[0]
+        self.assertLess(entry.index('captureSoundKit(activePattern.load'), entry.index('manualChopMode.store(true)'))
+    def test_b3_restores_source_instead_of_recapturing_audition_pads(self):
+        body = SRC.split('void OpenSamplApp::assignManualChopsToNewSequence()', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
+        self.assertNotIn('captureSoundKit(current);', body)
+        self.assertLess(body.index('restoreSoundKit(current);'), body.index('restoreSoundKit(next);'))
+        self.assertIn('captureSoundKit(next);', body)
+    def test_arranger_voices_resolve_source_sequence(self):
+        self.assertIn("triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)", SRC)
+        self.assertIn("note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan);", SRC)
+        self.assertIn('playbackSoundKits[size_t(soundSequence)]', SRC)

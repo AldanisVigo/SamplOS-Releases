@@ -1,0 +1,1 @@
+v327: Projects B2 and encoder push now initiate a selected .osampl/.osproj load immediately instead of entering a second-press confirmation modal. The existing progress/error overlay is retained. No asynchronous loader or hardware build verification is claimed.

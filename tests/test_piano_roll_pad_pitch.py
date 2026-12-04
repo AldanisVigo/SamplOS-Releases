@@ -1,0 +1,24 @@
+"""Source contracts for drum-key/piano-roll mapping."""
+import pathlib
+import unittest
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+CPP=(ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+GRID=(ROOT/'src/opensampl/midi_grid.h').read_text()
+HEADER=(ROOT/'src/opensampl/opensampl_app.h').read_text()
+class PianoRollPitchMapping(unittest.TestCase):
+    def test_distinct_pad_keys(self):
+        self.assertIn('48 + (pad % 16)',GRID)
+        self.assertIn('gridPitchTop {63}',HEADER)
+    def test_all_note_creation_paths(self):
+        self.assertIn('usesInstrument ? instrumentPadPitch(pad) : midi_grid::drum_key_for_pad(int(pad))',CPP)
+        self.assertIn('midiEditor.add(int(pad), notePitch',CPP)
+        self.assertIn('midiEditor.add(lane, midi_grid::drum_key_for_pad(lane)',CPP)
+        self.assertIn('instrumentNote >= 0 ? instrumentNote : midi_grid::drum_key_for_pad(int(pad))',CPP)
+        self.assertIn('midiEditor.add(event.pad, event.pitch',CPP)
+    def test_sequencer_uses_transposed_key_without_changing_pad_tuning(self):
+        trigger = CPP.split('const auto triggerMidiNotes =', 1)[1].split('const auto stepAtTick =', 1)[0]
+        self.assertIn('midi_grid::sampler_pitch_for_note(note.lane, note.pitch)', trigger)
+        self.assertIn('triggerMidiNotes(pattern, sourceTick, -1, 0, renderedTick)', CPP)
+        self.assertIn('triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)', CPP)
+        self.assertIn('60 + notePitch - drum_key_for_pad(pad)',GRID)
+if __name__=='__main__': unittest.main()

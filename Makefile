@@ -1,0 +1,64 @@
+# The base and its bundled apps: every source under src/, at any depth up to
+# src/a/b/. The build itself is in base.mk, which an app in its own
+# repository includes too.
+APP_SOURCES := $(wildcard src/*.cpp src/*/*.cpp src/*/*/*.cpp)
+include base.mk
+
+# The MPC binary carries its MP3 encoder and pitch FFT implementation.
+LDLIBS += -Wl,-Bstatic -lmp3lame -Wl,-Bdynamic
+
+# Compile the manual and screen captures into the application for offline help.
+MANUAL_SOURCE := docs/OPENSAMPL-MANUAL.md
+MANUAL_IMAGES := $(wildcard docs/manual-images/*.png)
+build/opensampl-manual.h: $(MANUAL_SOURCE) $(MANUAL_IMAGES) tools/build_manual.py
+	python3 tools/build_manual.py $(MANUAL_SOURCE) $@
+build/obj/opensampl/opensampl_manual.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_manual.o: build/opensampl-manual.h
+
+# Compile the curated catalog into immutable lookup tables for real-time playback.
+build/opensampl-harmony-data.h: data/opensampl-harmony.json tools/build_harmony.py
+	python3 tools/build_harmony.py $< $@
+build/obj/opensampl/opensampl_app.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_app.o: build/opensampl-harmony-data.h
+
+build/vigobeatz-logo.h: docs/images/vigobeatz-logo.jpg
+	@mkdir -p $(@D)
+	python3 -c 'import sys; from pathlib import Path; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char vigoBeatzLogo[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/opensampl_about.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_about.o: build/vigobeatz-logo.h
+
+build/mother-ducky-art.h: docs/images/mother-ducky-mascot.png
+	@mkdir -p $(@D)
+	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char motherDuckyArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/opensampl_arranger_routing.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_arranger_routing.o: build/mother-ducky-art.h
+
+build/amp-cabinets-art.h: docs/images/amp-cabinets.jpg
+	@mkdir -p $(@D)
+	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char ampCabinetsArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/analog_insert_panel.o: build/amp-cabinets-art.h
+build/rotary-cabinet-art.h: docs/images/rotary-cabinet.jpg
+	@mkdir -p $(@D)
+	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char rotaryCabinetArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/opensampl_app.o: build/rotary-cabinet-art.h
+build/rotary-backplate-art.h: docs/images/rotary-backplate.jpg
+	@mkdir -p $(@D)
+	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char rotaryBackplateArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/opensampl_app.o: build/rotary-backplate-art.h
+
+# Exercises the original App against an SD directory supplied by the host.
+build/obj/desktop/native-session-smoke.o: desktop/native/native-session-smoke.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
+
+build/native-session-smoke: build/obj/desktop/native-session-smoke.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/desktop/native-session-smoke.d
+
+# Reference artwork supplied for the SamplOS effect rack.
+build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
+	@mkdir -p $(@D)
+	python3 -c 'import sys; from pathlib import Path; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+32]) for i in range(0,len(data),32)); Path(sys.argv[2]).write_text("static constexpr unsigned char samplosFxFaceplates[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
+build/obj/opensampl/analog_insert_panel.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/analog_insert_panel.o: build/samplos-fx-faceplates.h

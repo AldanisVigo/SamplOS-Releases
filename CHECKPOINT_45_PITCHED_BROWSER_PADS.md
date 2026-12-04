@@ -1,0 +1,1 @@
+Checkpoint 45: Browser pads play selected WAV chromatically: pad 1 -7 semitones, pad 8 original, pad 16 +8. Automatic K1 scroll preview stays original pitch. K3 controls both. Pads do not assign samples. Audio-thread resampling uses per-audition pitch multiplier. Host tests only; hardware ARM64 build pending.

@@ -1,0 +1,1 @@
+Checkpoint 96: SHIFT+B1 toggles the Inserts view for the currently selected Arranger Mixer channel; B1 alone closes Inserts, or exits the mixer. Main encoder track scrolling and pad selection remain unchanged. Existing Inserts view provides functional Input FX; regular track/Master insert chains are not implemented. ARM64/hardware validation pending.

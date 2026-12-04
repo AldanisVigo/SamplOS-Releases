@@ -1,0 +1,23 @@
+import pathlib, unittest
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+S = (ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+H = (ROOT/'src/opensampl/opensampl_app.h').read_text()
+class LayeredRatchet(unittest.TestCase):
+    def test_independent_pad_clocks(self):
+        self.assertIn('std::array<double, 16> ratchetPadFramesLeft', H)
+        self.assertIn('std::array<bool, 16> ratchetPadArmed', H)
+        self.assertIn('for (int key = 0; key < 16; ++key)', S[S.index('// Momentary ratchet:'):])
+    def test_base_and_overlaid_rolls(self):
+        part = S[S.index('// Momentary ratchet:'):S.index('// 16 Levels note repeat')]
+        self.assertIn('key == 0 ? 1 : divisions[key]', part)
+        self.assertIn('std::min(128, selectedRepeat * multiplier)', part)
+        self.assertIn('levelsPadHeld[pad].load', part)
+        self.assertIn('ratchetPadArmed[pad] = false', part)
+    def test_pad_specific_velocity_and_independent_audio_voices(self):
+        part = S[S.index('// Momentary ratchet:'):S.index('// 16 Levels note repeat')]
+        self.assertIn('levelsPadVelocity[pad].load', part)
+        self.assertIn('std::max(1,4096/count/2),false', part)
+        self.assertIn('levelHitMask |= uint64_t(1) << index;', part)
+    def test_stop_clears_holds(self):
+        self.assertIn('for (auto& heldPad : levelsPadHeld) heldPad.store(false', S)
+if __name__=='__main__': unittest.main()

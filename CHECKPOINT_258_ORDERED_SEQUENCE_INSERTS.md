@@ -1,0 +1,1 @@
+Checkpoint 258: Process sequence-owned post-voice limiter, auto-pan, EQ6, gate and de-esser in insert slot order rather than moving EQ6 to the end. Delay/reverb tails remain outstanding. ARM64 build and hardware validation required.

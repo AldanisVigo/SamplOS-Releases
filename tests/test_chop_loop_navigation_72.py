@@ -1,0 +1,25 @@
+import pathlib
+import unittest
+
+SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+
+TOOLS = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tools.cpp").read_text()
+
+class SampleEditNavigation(unittest.TestCase):
+    def test_chop_opens_chop_tab(self):
+        self.assertIn('else if (is_button(event.input, SurfaceButton::Chop)) {', SOURCE)
+        self.assertIn('openSampleEditTool(1);', SOURCE)
+        self.assertIn('editTab.store(tab);', TOOLS)
+        self.assertIn('manualChopMode.store(true);', TOOLS)
+        self.assertIn('manualSliceCount.store(0);', TOOLS)
+    def test_loop_opens_loop_tab(self):
+        self.assertIn('is_button(event.input, SurfaceButton::Loop)) {', SOURCE)
+        self.assertIn('else { page.store(1); editTab.store(8); editControl.store(0); }', SOURCE)
+    def test_pad_playback_mode_is_editable(self):
+        self.assertIn('sl.gated.store(delta > 0);', SOURCE)
+        self.assertIn('captureSoundKitPad(activePattern.load(std::memory_order_relaxed), unsigned(pad));', SOURCE)
+        self.assertIn('slot.gated.load()?"PAD HOLD":"ONE SHOT"', SOURCE)
+    def test_tab_indices(self):
+        self.assertIn('"TRIM","CHOP","PAD","TUNE","ENV","EQ","MOD","STRETCH","LOOP"', SOURCE)
+
+if __name__ == "__main__": unittest.main()

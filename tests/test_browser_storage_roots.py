@@ -1,0 +1,28 @@
+"""Source integration guards for confirmed MPC Sample storage locations."""
+from pathlib import Path
+import unittest
+
+SRC = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+
+class BrowserStorageRoots(unittest.TestCase):
+    def test_verified_roots(self):
+        for root in ('/content/Samples', '/data/UserContent/Samples/User', '/media/OpenSamplOS'):
+            self.assertIn(root, SRC)
+    def test_folder_navigation_and_containment(self):
+        for token in ('browserEnter()', 'browserBack()', 'browserWithin(', 'isSymbolicLink()', 'findFilesAndDirectories'):
+            self.assertIn(token, SRC)
+    def test_assign_only_audio(self):
+        start = SRC.index("void OpenSamplApp::browserOpenOrLoad()")
+        end = SRC.index("bool OpenSamplApp::browserBack()", start)
+        handler = SRC[start:end]
+        guard = handler.index("if (!browserWav(file) || !browserWithin(file, browserRoot)) return;")
+        self.assertLess(guard, handler.index("browserAssignments.push_back"))
+        self.assertIn('pad > 16 || !browserSelectedAudio()', SRC)
+
+    def test_back_from_sources_returns_to_the_browser_origin(self):
+        self.assertIn("if (previousPage != 5) browserReturnPage = previousPage;", SRC)
+        back = SRC.split("bool OpenSamplApp::browserBack()", 1)[1]
+        self.assertIn("page.store(browserReturnPage);", back.split("namespace {", 1)[0])
+        self.assertIn('browserDirectory == juce::File() ? "B1 EXIT" : "B1 BACK"', SRC)
+
+if __name__ == '__main__': unittest.main()

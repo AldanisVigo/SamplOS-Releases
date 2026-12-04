@@ -1,0 +1,1 @@
+OpenSampl 271: sequenced note-off applies only to PAD HOLD, resolved from the source sequence sound kit. ONE SHOT ignores MIDI note duration. Legacy step grid supplies a 1/16 note gate for PAD HOLD. Hardware verification pending.

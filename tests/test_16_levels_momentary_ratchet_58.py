@@ -1,0 +1,17 @@
+import pathlib, unittest
+S=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+H=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.h').read_text()
+class MomentaryRatchet(unittest.TestCase):
+    def test_press_and_release_publish_held_state(self):
+        self.assertIn('levelsHeldRatchet.store(mode == 2 ? event.pad : -1', S)
+        self.assertIn('levelsHeldRatchet.store(-1, std::memory_order_release)', S)
+    def test_ratchet_not_prescheduled_on_press(self):
+        start=S.index('else if (mode == 2) {')
+        end=S.index('} else if (mode == 3)',start)
+        self.assertNotIn('schedule(',S[start:end])
+    def test_audio_schedules_before_transport_and_checks_held(self):
+        start=S.index('// Momentary ratchet:')
+        self.assertLess(start,S.index('if (running) {',start))
+        self.assertIn('levelsPadHeld[pad].load(std::memory_order_acquire)',S[start:S.index('// 16 Levels note repeat',start)])
+        self.assertIn('ratchetPadFramesLeft',H)
+if __name__=='__main__': unittest.main()
