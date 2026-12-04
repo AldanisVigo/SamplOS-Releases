@@ -12,6 +12,7 @@
 #include <vector>
 
 struct SamplOSEditorFrameV1;
+struct SamplOSArrangementFrameV2;
 namespace juce { class Graphics; }
 struct AEffect;
 struct SamplOSPerformanceV1;
@@ -40,7 +41,8 @@ public:
     static constexpr size_t firstPad = trackCount;
     static constexpr size_t looperInput = firstPad + 128;
     static constexpr size_t looperPlayback = looperInput + 1;
-    static constexpr size_t rackCount = looperPlayback + 1;
+    static constexpr size_t masterRack = looperPlayback + 1;
+    static constexpr size_t rackCount = masterRack + 1;
     using RackTypes = std::array<std::array<int, opensampl_input_fx::inputSlots>, rackCount>;
     struct RackState;
     struct SavedChunk {
@@ -48,7 +50,7 @@ public:
         int type = 0;
         std::vector<uint8_t> bytes;
     };
-    void writePerformanceState(std::ostream&);
+    bool writePerformanceState(std::ostream&);
     static bool readPerformanceState(std::istream&, std::vector<SavedChunk>&);
     void restorePerformanceState(std::vector<SavedChunk>);
     void prepareRacks(const RackTypes& types, unsigned stopGeneration);
@@ -60,7 +62,9 @@ public:
     int stepInsert(int type, int delta, int builtIns = opensampl_fx::arrangerEffectCount) const;
     int insertAtPosition(int position) const;
     juce::String insertName(int type) const;
-    bool drawInsertPanel(juce::Graphics&, int type, float mix, int tempo, bool bypassed, size_t rack = rackCount, size_t slot = 0) const;
+    bool drawInsertPanel(juce::Graphics&, int type, float mix, int tempo, bool bypassed,
+                         size_t rack = rackCount, size_t slot = 0,
+                         const SamplOSArrangementFrameV2* arrangement = nullptr) const;
     bool handleEditorControl(int type, size_t rack, size_t slot, const SurfaceInput&, bool shift) const;
     bool handlePerformance(int type, size_t rack, size_t slot, const SurfaceEvent&, bool shift);
     bool consumeCapturedPadRelease(const SurfaceEvent&);
@@ -91,6 +95,8 @@ public:
         bool looping = false;
         double ppq = 0, tempo = 120, barStart = 0, loopStart = 0, loopEnd = 0;
         int numerator = 4, denominator = 4;
+        int64_t arrangementEnd = -1;
+        int64_t arrangerCursor = 0;
     };
     // Published by the render thread immediately before insert processing.
     static void setEffectTransport(const EffectTransport&) noexcept;

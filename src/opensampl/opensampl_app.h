@@ -144,6 +144,7 @@ private:
     EditState takeHistoryBefore;
     EditState savedProjectState;
     void markProjectClean();
+    SamplOSArrangementFrameV2 performanceEditorFrame() const;
     bool projectHasUnsavedChanges();
     using LegacySteps = std::array<std::array<uint8_t, 16>, 128>;
     std::array<std::shared_ptr<const LegacySteps>, 128> historySteps {};

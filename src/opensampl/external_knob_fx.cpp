@@ -20,7 +20,8 @@
 
 namespace opensampl_knob_fx {
 namespace {
-constexpr size_t maxChunkBytes = 4096;
+constexpr size_t maxChunkBytes = SAMPLOS_MAX_PERFORMANCE_CHUNK_BYTES;
+constexpr size_t maxProjectChunkBytes = 32u * 1024u * 1024u;
 
 std::vector<uint8_t> copyChunk(AEffect* effect) {
     if (!effect || !(effect->flags & effFlagsProgramChunks)) return {};
@@ -49,13 +50,23 @@ private:
     HostContext* previous;
 };
 
-VstIntPtr callback(AEffect*, VstInt32 opcode, VstInt32, VstIntPtr, void* ptr, float) {
+VstIntPtr callback(AEffect*, VstInt32 opcode, VstInt32 index, VstIntPtr value, void* ptr, float) {
     switch (opcode) {
         case audioMasterVersion: return 2400;
         case audioMasterGetSampleRate: return host ? host->rate : 0;
         case audioMasterGetBlockSize: return host ? host->blockSize : 0;
         case audioMasterGetCurrentProcessLevel: return host && host->rendering ? 2 : 1;
         case audioMasterGetTime: return host ? reinterpret_cast<VstIntPtr>(&host->time) : 0;
+        case audioMasterVendorSpecific:
+            if (uint32_t(index) == SAMPLOS_ARRANGEMENT_QUERY && ptr &&
+                value >= VstIntPtr(sizeof(SamplOSArrangementV2)) && host && host->rendering &&
+                effectTransport.arrangementEnd >= 0) {
+                const SamplOSArrangementV2 info {sizeof(info), SAMPLOS_ARRANGEMENT_API_V2, 1024, 1,
+                    effectTransport.arrangementEnd, effectTransport.arrangerCursor};
+                std::memcpy(ptr, &info, sizeof(info));
+                return 1;
+            }
+            return 0;
         case audioMasterGetVendorString:
         case audioMasterGetProductString:
             if (ptr) std::strcpy(static_cast<char*>(ptr), "SamplOS");
@@ -420,7 +431,8 @@ void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
             auto& instance = next->instances[track][slot];
             const auto* plugin = find(externalBase + type);
             if (!plugin) continue;
-            if (!reset && previous && previous->types[track][slot] == type) {
+            if ((!reset || (plugin->performance && !replaceChunks)) &&
+                previous && previous->types[track][slot] == type && previous->instances[track][slot]) {
                 instance = previous->instances[track][slot];
             } else {
                 auto prepared = std::make_shared<Plugin::Instance>();
@@ -448,13 +460,13 @@ void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
     std::atomic_store(&publishedRacks, std::shared_ptr<const RackState>(std::move(next)));
 }
 
-void ExternalFx::writePerformanceState(std::ostream& out) {
+bool ExternalFx::writePerformanceState(std::ostream& out) {
     const std::lock_guard<std::mutex> lock(chunkMutex);
     std::vector<SavedChunk> chunks;
     if (replaceChunks) {
         chunks = pendingChunks;
     } else if (const auto state = rackState()) {
-        for (size_t rack = 0; rack < looperInput; ++rack)
+        for (size_t rack = 0; rack < rackCount; ++rack)
             for (size_t slot = 0; slot < state->types[rack].size(); ++slot) {
                 const int type = state->types[rack][slot];
                 const auto* plugin = find(externalBase + type);
@@ -464,7 +476,10 @@ void ExternalFx::writePerformanceState(std::ostream& out) {
                 if (!bytes.empty()) chunks.push_back({rack, slot, type, std::move(bytes)});
             }
     }
-    if (chunks.empty()) return;
+    size_t totalBytes=0;
+    for (const auto& chunk : chunks)
+        if ((totalBytes+=chunk.bytes.size())>maxProjectChunkBytes) return false;
+    if (chunks.empty()) return true;
     constexpr char hex[] = "0123456789abcdef";
     out << "PERFORMANCE_INSERTS_V1 " << chunks.size() << '\n';
     for (const auto& chunk : chunks) {
@@ -472,20 +487,23 @@ void ExternalFx::writePerformanceState(std::ostream& out) {
         for (const uint8_t byte : chunk.bytes) out << hex[byte >> 4] << hex[byte & 15];
         out << '\n';
     }
+    return bool(out);
 }
 
 bool ExternalFx::readPerformanceState(std::istream& in, std::vector<SavedChunk>& chunks) {
     constexpr auto slots = opensampl_input_fx::inputSlots;
-    std::array<std::array<bool, slots>, looperInput> seen {};
-    size_t count = 0;
-    if (!(in >> count) || count > looperInput * slots) return false;
+    std::array<std::array<bool, slots>, rackCount> seen {};
+    size_t count = 0, totalBytes = 0;
+    if (!(in >> count) || count > rackCount * slots) return false;
     for (size_t i = 0; i < count; ++i) {
         SavedChunk chunk;
         std::string hex;
         if (!(in >> chunk.rack >> chunk.slot >> chunk.type >> std::setw(maxChunkBytes * 2 + 1) >> hex) ||
-            chunk.rack >= looperInput || chunk.slot >= slots ||
+            chunk.rack >= rackCount || chunk.slot >= slots ||
             !externalInsertType(chunk.type) || seen[chunk.rack][chunk.slot] ||
             hex.empty() || hex.size() > maxChunkBytes * 2 || hex.size() % 2 != 0) return false;
+        totalBytes += hex.size() / 2;
+        if (totalBytes > maxProjectChunkBytes) return false;
         for (size_t j = 0; j < hex.size(); j += 2) {
             const auto digit = [](char c) -> int {
                 if (c >= '0' && c <= '9') return c - '0';
@@ -546,17 +564,23 @@ juce::String ExternalFx::insertName(int type) const {
     return "Missing FX";
 }
 
-bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, int tempo, bool bypassed, size_t rack, size_t slot) const {
+bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, int tempo, bool bypassed,
+                                 size_t rack, size_t slot, const SamplOSArrangementFrameV2* arrangement) const {
     const auto* plugin = find(externalBase + type);
     if (plugin && plugin->editor) {
-        const auto state = rack < rackCount ? rackState() : nullptr;
+        const auto state = rackState();
         auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
         if (effect) {
             juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(0, 73, 320, 135);
             PluginEditorGraphics graphics(g);
             const SamplOSEditorFrameV1 frame {sizeof(SamplOSEditorFrameV1), bypassed, mix, float(tempo), {}, 0, 0};
-            plugin->editor->render(effect, &graphics.table, &frame);
+            if (plugin->performance && arrangement) {
+                auto extended = *arrangement;
+                extended.base = frame;
+                extended.base.size = sizeof(extended);
+                plugin->editor->render(effect, &graphics.table, &extended.base);
+            } else plugin->editor->render(effect, &graphics.table, &frame);
             return true;
         }
     }
@@ -566,7 +590,10 @@ bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, int tem
 AEffect* ExternalFx::editorEffect(const Plugin& plugin, const RackState* state,
                                   int type, size_t rack, size_t slot) {
     if (slot >= opensampl_input_fx::inputSlots) return nullptr;
-    if (rack == rackCount) return plugin.instances[knobCount + slot].effect;
+    if (rack == rackCount) {
+        if (!plugin.performance) return plugin.instances[knobCount + slot].effect;
+        rack = masterRack;
+    }
     if (!state || state->types[rack][slot] != type) return nullptr;
     const auto& instance = state->instances[rack][slot];
     return instance ? instance->effect : nullptr;
@@ -585,7 +612,7 @@ bool ExternalFx::handleEditorControl(int type, size_t rack, size_t slot,
     const auto* plugin = find(externalBase + type);
     if (!plugin || !plugin->editor || plugin->editor->size < sizeof(SamplOSEditorV1) ||
         !plugin->editor->control) return false;
-    const auto state = rack < rackCount ? rackState() : nullptr;
+    const auto state = rackState();
     auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
     if (!effect) return false;
     const SamplOSControlEventV1 event {
@@ -625,7 +652,7 @@ bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
                                    const SurfaceEvent& input, bool shift) {
     if (input.syncing) return false;
     const auto* plugin = find(externalBase + type);
-    const auto state = rack < rackCount ? rackState() : nullptr;
+    const auto state = rackState();
     auto* effect = plugin && plugin->performance
         ? editorEffect(*plugin, state.get(), type, rack, slot) : nullptr;
     if (effect != performanceEffect) {
@@ -634,6 +661,8 @@ bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
             performanceRack = state;
             performanceEffect = effect;
             performanceApi = plugin->performance;
+            const SamplOSPerformanceEventV1 opened {sizeof(opened), SAMPLOS_PERF_FOCUS_OPEN, 0, 0, 0, 0};
+            performanceApi->event(effect, &opened);
         }
     }
     if (!effect) return false;
@@ -651,7 +680,9 @@ bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
     } else if (is_button(input.input, SurfaceButton::SampleRecord)) control = SAMPLOS_PERF_SAMPLE_RECORD;
     else if (is_button(input.input, SurfaceButton::WheelPush)) control = SAMPLOS_PERF_ENCODER_PRESS;
     else if (is_button(input.input, SurfaceButton::Erase)) control = SAMPLOS_PERF_ERASE;
-    else if (is_control(input.input, SurfaceControl::K2)) control = SAMPLOS_PERF_K2;
+    else if (is_control(input.input, SurfaceControl::K2) && !shift) control = SAMPLOS_PERF_K2;
+    else if (is_button(input.input, SurfaceButton::Minus)) control = SAMPLOS_PERF_MINUS;
+    else if (is_button(input.input, SurfaceButton::Plus)) control = SAMPLOS_PERF_PLUS;
     if (!control) return false;
     const SamplOSPerformanceEventV1 event {
         sizeof(event), control, pressed, shift, pad ? uint32_t(input.pad) : 0u, value
@@ -821,10 +852,20 @@ bool ExternalFx::active(const Inserts& inserts) const noexcept {
 
 void ExternalFx::process(const Inserts& inserts, float* left, float* right,
                          int frames, float tempo, bool playing) noexcept {
-    for (size_t i = 0; i < inserts.size(); ++i)
-        if (externalInsertType(inserts[i].type))
-            if (const auto* plugin = find(externalBase + inserts[i].type))
-                plugin->instances[knobCount + i].render(left, right, frames, inserts[i].mix, tempo, playing);
+    std::shared_ptr<const RackState> state;
+    for (size_t i = 0; i < inserts.size(); ++i) {
+        if (!externalInsertType(inserts[i].type)) continue;
+        const auto* plugin = find(externalBase + inserts[i].type);
+        if (!plugin) continue;
+        if (!plugin->performance) {
+            plugin->instances[knobCount+i].render(left, right, frames, inserts[i].mix, tempo, playing);
+            continue;
+        }
+        if (!state) state = rackState();
+        if (state && state->types[masterRack][i] == inserts[i].type)
+            if (const auto& instance = state->instances[masterRack][i])
+                instance->render(left, right, frames, inserts[i].mix, tempo, playing);
+    }
 }
 
 } // namespace opensampl_knob_fx

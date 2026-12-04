@@ -57,10 +57,14 @@ struct PlaybackIndex {
         int64_t first, end;
     };
     std::vector<Clip> clips;
+    int64_t endTick = 0;
 
     explicit PlaybackIndex(std::vector<Clip> source = {}) : clips(std::move(source)) {
         for (size_t i = 0; i < clips.size(); ++i) {
             const auto& clip = clips[i];
+            if (clip.position >= 0 && clip.length > 0)
+                endTick = std::max(endTick, clip.position + std::min(clip.length,
+                    std::numeric_limits<int64_t>::max() - clip.position));
             if (clip.kind != Kind::Pattern) continue;
             const int sequence = sequenceIndex(clip.source);
             if (sequence >= 0)

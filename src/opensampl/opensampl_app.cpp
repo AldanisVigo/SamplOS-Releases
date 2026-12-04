@@ -11,6 +11,7 @@
 #include "opensampl/shared_fx_drive.h"
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_app.h"
+#include "opensampl/samplos_performance_api.h"
 #include "opensampl/arranger_interaction.h"
 #include "opensampl/popup_style.h"
 #include <opensampl-harmony-data.h>
@@ -3145,6 +3146,10 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     std::array<bool, audio_frames> externalFrame {};
     const bool externalTimeline = playlistModeForBlock &&
         (externalMasterFx || external::ExternalFx::hasPerformanceRacks(externalTracks.get()));
+    const int64_t arrangementEnd = playback->endTick == 0 ? 0 :
+        ((playback->endTick-1) / std::max(1, barTicks)+1) * int64_t(std::max(1, barTicks));
+    const int64_t arrangerCursor = int64_t(playlistCursorBar.load(std::memory_order_relaxed)) *
+        projectBarTicks() + playlistFineOffset.load(std::memory_order_relaxed);
     const bool externalCycle = externalTimeline && !exportForBlock &&
         arrangerLoopEnabled.load(std::memory_order_relaxed);
     const double externalCycleStart = externalCycle ? arrangerLoopStartTick() / 1024.0 : 0;
@@ -3698,7 +3703,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             const external::ExternalFx::EffectTransport transport {
                 true, playing.load(std::memory_order_relaxed), externalCycle,
                 ppq, double(transportTempo), bar * std::floor(ppq / bar),
-                externalCycleStart, externalCycleEnd, meter.beats, meter.unit
+                externalCycleStart, externalCycleEnd, meter.beats, meter.unit,
+                arrangementEnd, arrangerCursor
             };
             external::ExternalFx::setEffectTransport(transport);
             if (frame == 0) externalBlockTransport = transport;
@@ -10524,8 +10530,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         // On the Arranger, SHIFT+PLAY starts from the selected cursor column
         // (or the live playhead if transport is already running).
-        const int64_t startTick = page.load() == 7 && shiftHeld.load()
-            ? (playing.load() ? midiAbsoluteTick.load() : int64_t(playlistCursorBar.load()) * projectBarTicks())
+        const bool editArrangerInsert = page.load() == 3 && arrangerMixerOpen.load() &&
+            mixerInsertEditorOpen() && arrangerFxDetailOpen.load();
+        const int64_t startTick = (page.load() == 7 || editArrangerInsert) && shiftHeld.load()
+            ? (playing.load() ? midiAbsoluteTick.load() : int64_t(playlistCursorBar.load()) * projectBarTicks() +
+                playlistFineOffset.load())
             : usesArrangerPlayback(page.load()) && arrangerLoopEnabled.load()
                 ? int64_t(arrangerLoopStartBar.load()) * projectBarTicks() : 0;
         playing.store(false);
@@ -13730,7 +13739,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             if (arrangerFxDetailOpen.load()) {
                 const int raw = input ? arrangerInputFxType[fx].load() : arrangerChannelFxType[channel][fx].load();
                 if ((selected < arrangerTrackCount || selected == 33) && opensampl_knob_fx::externalInsertType(raw)) {
-                    if (externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), arrangerChannelFxBypass[channel][fx].load(), selected == 33 ? opensampl_knob_fx::ExternalFx::rackCount : channel, fx)) {
+                    const auto arrangement = performanceEditorFrame();
+                    if (externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), arrangerChannelFxBypass[channel][fx].load(), selected == 33 ? opensampl_knob_fx::ExternalFx::rackCount : channel, fx, &arrangement)) {
                         drawTransportStrip(0, 2);
                         return;
                     }
@@ -14176,7 +14186,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     const auto name = externalKnobFx.insertName(raw);
                     const float mix = insertMix[size_t(pad)][size_t(slotIndex)].load();
                     const bool bypass = !insertEnabled[size_t(pad)][size_t(slotIndex)].load();
-                    if (!externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), bypass, opensampl_knob_fx::ExternalFx::firstPad + size_t(pad), size_t(slotIndex))) {
+                    const auto arrangement = performanceEditorFrame();
+                    if (!externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), bypass, opensampl_knob_fx::ExternalFx::firstPad + size_t(pad), size_t(slotIndex), &arrangement)) {
                         text(name, 21, 98, 270, 24, 16, fg);
                         text("K2 MIX  " + juce::String(juce::roundToInt(mix * 100.f)) + "%", 21, 134, 270, 18, 13, accent);
                         text(bypass ? "B3 ENABLE" : "B3 BYPASS", 21, 177, 270, 18, 11, dim);
@@ -15530,6 +15541,18 @@ std::shared_ptr<const std::vector<opensampl_playlist::Clip>> OpenSamplApp::publi
     return {snapshot, &snapshot->clips};
 }
 
+SamplOSArrangementFrameV2 OpenSamplApp::performanceEditorFrame() const {
+    const auto playback = std::atomic_load(&playlistPlayback);
+    const int64_t bar = projectBarTicks();
+    const int64_t last = playback->endTick > 0 ? ((playback->endTick - 1) / bar + 1) * bar : 0;
+    const int64_t cursor = int64_t(playlistCursorBar.load()) * bar + playlistFineOffset.load();
+    SamplOSArrangementFrameV2 frame {};
+    frame.arrangement = {sizeof(frame.arrangement), SAMPLOS_ARRANGEMENT_API_V2, 1024, 1, last, cursor};
+    frame.playing = playing.load();
+    frame.playhead_tick = frame.playing ? midiAbsoluteTick.load() : cursor;
+    return frame;
+}
+
 void OpenSamplApp::publishPlaylist() {
     auto snapshot = std::make_shared<const opensampl_playlist::PlaybackIndex>(playlist.clips());
     std::atomic_store(&playlistPlayback, std::move(snapshot));
@@ -16276,7 +16299,7 @@ bool OpenSamplApp::saveProject() {
             out << '\n';
         }
     }
-    externalKnobFx.writePerformanceState(out);
+    if (!externalKnobFx.writePerformanceState(out)) return false;
     {
         namespace kfx = opensampl_knob_fx;
         std::array<kfx::Setting, kfx::knobCount> settings {};
@@ -18398,6 +18421,10 @@ void OpenSamplApp::service(Hardware& hardware) {
     };
     collectLooper(ExternalFx::looperInput, looperInputRack);
     collectLooper(ExternalFx::looperPlayback, looperRack);
+    for (size_t slot = 0; slot < externalTypes[ExternalFx::masterRack].size(); ++slot) {
+        const int type = arrangerChannelFxType[32][slot].load(std::memory_order_relaxed);
+        if (opensampl_knob_fx::externalInsertType(type)) externalTypes[ExternalFx::masterRack][slot] = type;
+    }
     externalKnobFx.prepareRacks(externalTypes, stopGeneration.load(std::memory_order_acquire));
     // FFT plans and history buffers are prepared once, off the audio thread.
     for (size_t slot = 0; slot < arrangerInputFxType.size(); ++slot) {
