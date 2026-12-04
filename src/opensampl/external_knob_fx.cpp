@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/external_knob_fx.h"
+#include "opensampl/samplos_performance_api.h"
+#include "runtime/app.h"
 #include "opensampl/mpc_vst2_abi.h"
 #include "opensampl/plugin_insert_panel.h"
 #include "opensampl/plugin_editor_graphics.h"
@@ -7,7 +9,10 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <iomanip>
+#include <istream>
 #include <mutex>
+#include <ostream>
 #if defined(__linux__)
 #include <cstdlib>
 #include <sys/statvfs.h>
@@ -15,6 +20,17 @@
 
 namespace opensampl_knob_fx {
 namespace {
+constexpr size_t maxChunkBytes = 4096;
+
+std::vector<uint8_t> copyChunk(AEffect* effect) {
+    if (!effect || !(effect->flags & effFlagsProgramChunks)) return {};
+    void* data = nullptr;
+    const auto size = effect->dispatcher(effect, effGetChunk, 0, 0, &data, 0);
+    if (size <= 0 || size > VstIntPtr(maxChunkBytes) || !data) return {};
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    return {bytes, bytes + size};
+}
+
 struct HostContext {
     int rate, blockSize;
     VstTimeInfo time {};
@@ -22,6 +38,7 @@ struct HostContext {
 };
 
 thread_local HostContext* host = nullptr;
+thread_local ExternalFx::EffectTransport effectTransport;
 
 class HostCall {
 public:
@@ -140,6 +157,20 @@ struct ExternalFx::Plugin {
             float* audio[] {left.data(), right.data()};
             context.time.tempo = tempo;
             context.time.flags = kVstTempoValid | (playing ? kVstTransportPlaying : 0);
+            if (effectTransport.valid) {
+                context.time.tempo = effectTransport.tempo;
+                context.time.ppqPos = effectTransport.ppq;
+                context.time.barStartPos = effectTransport.barStart;
+                context.time.timeSigNumerator = effectTransport.numerator;
+                context.time.timeSigDenominator = effectTransport.denominator;
+                context.time.flags = kVstTempoValid | kVstPpqPosValid | kVstBarsValid | kVstTimeSigValid;
+                if (effectTransport.playing) context.time.flags |= kVstTransportPlaying;
+                if (effectTransport.looping) {
+                    context.time.cycleStartPos = effectTransport.loopStart;
+                    context.time.cycleEndPos = effectTransport.loopEnd;
+                    context.time.flags |= kVstCyclePosValid | kVstTransportCycleActive;
+                }
+            }
             {
                 HostCall call(context);
                 context.rendering = true;
@@ -174,6 +205,7 @@ struct ExternalFx::Plugin {
     juce::DynamicLibrary library;
     Entry entry = nullptr;
     const SamplOSEditorV1* editor = nullptr;
+    const SamplOSPerformanceV1* performance = nullptr;
     mutable std::array<Instance, knobCount + opensampl_input_fx::inputSlots> instances;
     mutable std::array<std::unique_ptr<InstrumentVoice>, 12> voices;
     mutable std::mutex editorMutex;
@@ -201,6 +233,7 @@ struct ExternalFx::InstrumentVoice : Plugin::Instance {
 
 struct ExternalFx::RackState {
     RackTypes types {};
+    bool hasPerformance = false;
     std::array<std::array<std::shared_ptr<Plugin::Instance>, opensampl_input_fx::inputSlots>, rackCount> instances;
 };
 
@@ -264,6 +297,16 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
             if (editor && editor->size >= offsetof(SamplOSEditorV1, control) &&
                 editor->version == SAMPLOS_EDITOR_API_V1 && editor->render)
                 plugin->editor = editor;
+        }
+        if (!synth) {
+            const auto query = reinterpret_cast<SamplOSQueryPerformance>(
+                plugin->library.getFunction(SAMPLOS_PERFORMANCE_QUERY_SYMBOL));
+            if (query) {
+                const auto* api = query(SAMPLOS_PERFORMANCE_API_V1);
+                if (api && api->size >= sizeof(*api) &&
+                    api->version == SAMPLOS_PERFORMANCE_API_V1 && api->event)
+                    plugin->performance = api;
+            }
         }
         if (synth) {
             if (!plugin->entry || !std::all_of(plugin->voices.begin(), plugin->voices.end(), [&](auto& voice) {
@@ -364,7 +407,8 @@ void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
         return retired.use_count() == 1;
     }), retiredRacks.end());
     const auto previous = std::atomic_load(&publishedRacks);
-    const bool reset = preparedStopGeneration != stopGeneration;
+    std::lock_guard<std::mutex> chunkLock(chunkMutex);
+    const bool reset = preparedStopGeneration != stopGeneration || replaceChunks;
     if (previous && previous->types == types && !reset) return;
     preparedStopGeneration = stopGeneration;
     auto next = std::make_shared<RackState>();
@@ -374,20 +418,102 @@ void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
             const int type = types[track][slot];
             if (!type) continue;
             auto& instance = next->instances[track][slot];
+            const auto* plugin = find(externalBase + type);
+            if (!plugin) continue;
             if (!reset && previous && previous->types[track][slot] == type) {
                 instance = previous->instances[track][slot];
-            } else if (const auto* plugin = find(externalBase + type)) {
+            } else {
                 auto prepared = std::make_shared<Plugin::Instance>();
-                if (prepared->open(plugin->entry, uint32_t(type), sampleRate, blockSize))
-                    instance = std::move(prepared);
+                if (!prepared->open(plugin->entry, uint32_t(type), sampleRate, blockSize)) continue;
+                if (plugin->performance) {
+                    std::vector<uint8_t> bytes;
+                    if (replaceChunks) {
+                        const auto found = std::find_if(pendingChunks.begin(), pendingChunks.end(),
+                            [&](const SavedChunk& c) { return c.rack == track && c.slot == slot && c.type == type; });
+                        if (found != pendingChunks.end()) bytes = found->bytes;
+                    } else if (previous && previous->types[track][slot] == type && previous->instances[track][slot]) {
+                        bytes = copyChunk(previous->instances[track][slot]->effect);
+                    }
+                    if (!bytes.empty())
+                        prepared->effect->dispatcher(prepared->effect, effSetChunk, 0,
+                                                     VstIntPtr(bytes.size()), bytes.data(), 0);
+                }
+                instance = std::move(prepared);
             }
+            next->hasPerformance |= instance && plugin->performance;
         }
+    replaceChunks = false;
+    pendingChunks.clear();
     if (previous) retiredRacks.push_back(previous);
     std::atomic_store(&publishedRacks, std::shared_ptr<const RackState>(std::move(next)));
 }
 
+void ExternalFx::writePerformanceState(std::ostream& out) {
+    const std::lock_guard<std::mutex> lock(chunkMutex);
+    std::vector<SavedChunk> chunks;
+    if (replaceChunks) {
+        chunks = pendingChunks;
+    } else if (const auto state = rackState()) {
+        for (size_t rack = 0; rack < looperInput; ++rack)
+            for (size_t slot = 0; slot < state->types[rack].size(); ++slot) {
+                const int type = state->types[rack][slot];
+                const auto* plugin = find(externalBase + type);
+                const auto& instance = state->instances[rack][slot];
+                if (!plugin || !plugin->performance || !instance) continue;
+                auto bytes = copyChunk(instance->effect);
+                if (!bytes.empty()) chunks.push_back({rack, slot, type, std::move(bytes)});
+            }
+    }
+    if (chunks.empty()) return;
+    constexpr char hex[] = "0123456789abcdef";
+    out << "PERFORMANCE_INSERTS_V1 " << chunks.size() << '\n';
+    for (const auto& chunk : chunks) {
+        out << chunk.rack << ' ' << chunk.slot << ' ' << chunk.type << ' ';
+        for (const uint8_t byte : chunk.bytes) out << hex[byte >> 4] << hex[byte & 15];
+        out << '\n';
+    }
+}
+
+bool ExternalFx::readPerformanceState(std::istream& in, std::vector<SavedChunk>& chunks) {
+    constexpr auto slots = opensampl_input_fx::inputSlots;
+    std::array<std::array<bool, slots>, looperInput> seen {};
+    size_t count = 0;
+    if (!(in >> count) || count > looperInput * slots) return false;
+    for (size_t i = 0; i < count; ++i) {
+        SavedChunk chunk;
+        std::string hex;
+        if (!(in >> chunk.rack >> chunk.slot >> chunk.type >> std::setw(maxChunkBytes * 2 + 1) >> hex) ||
+            chunk.rack >= looperInput || chunk.slot >= slots ||
+            !externalInsertType(chunk.type) || seen[chunk.rack][chunk.slot] ||
+            hex.empty() || hex.size() > maxChunkBytes * 2 || hex.size() % 2 != 0) return false;
+        for (size_t j = 0; j < hex.size(); j += 2) {
+            const auto digit = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+                return -1;
+            };
+            const int hi = digit(hex[j]), low = digit(hex[j + 1]);
+            if (hi < 0 || low < 0) return false;
+            chunk.bytes.push_back(uint8_t((hi << 4) | low));
+        }
+        seen[chunk.rack][chunk.slot] = true;
+        chunks.push_back(std::move(chunk));
+    }
+    return true;
+}
+
+void ExternalFx::restorePerformanceState(std::vector<SavedChunk> chunks) {
+    const std::lock_guard<std::mutex> lock(chunkMutex);
+    pendingChunks = std::move(chunks);
+    replaceChunks = true;
+}
+
 std::shared_ptr<const ExternalFx::RackState> ExternalFx::rackState() const {
     return std::atomic_load(&publishedRacks);
+}
+
+bool ExternalFx::hasPerformanceRacks(const RackState* state) noexcept {
+    return state && state->hasPerformance;
 }
 
 opensampl_input_fx::ExternalFrameInsert ExternalFx::rackInsert(
@@ -466,6 +592,77 @@ bool ExternalFx::handleEditorControl(int type, size_t rack, size_t slot,
         sizeof(SamplOSControlEventV1), control, shift, input.pressed, input.value / 127.f, input.delta
     };
     return plugin->editor->control(effect, &event) != 0;
+}
+
+void ExternalFx::clearPerformanceFocus() {
+    if (!performanceEffect) return;
+    const SamplOSPerformanceEventV1 event {sizeof(event), SAMPLOS_PERF_FOCUS_LOST, 0, 0, 0, 0};
+    performanceApi->event(performanceEffect, &event);
+    performanceEffect = nullptr;
+    performanceApi = nullptr;
+    performanceHeldPads = 0;
+    performanceRack.reset();
+}
+
+bool ExternalFx::consumeCapturedPadRelease(const SurfaceEvent& input) {
+    if (input.pad < 0 || input.pad >= 16) return false;
+    const auto kind = input.midi.status & 0xf0;
+    const bool release = kind == 0x80 || (kind == 0x90 && input.midi.value == 0);
+    const auto bit = uint16_t(1u << input.pad);
+    if (!release || !(capturedPads & bit)) return false;
+    capturedPads &= uint16_t(~bit);
+    if (performanceEffect && (performanceHeldPads & bit)) {
+        performanceHeldPads &= uint16_t(~bit);
+        const SamplOSPerformanceEventV1 event {
+            sizeof(event), SAMPLOS_PERF_PAD, 0, 0, uint32_t(input.pad), 0
+        };
+        performanceApi->event(performanceEffect, &event);
+    }
+    return true;
+}
+
+bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
+                                   const SurfaceEvent& input, bool shift) {
+    if (input.syncing) return false;
+    const auto* plugin = find(externalBase + type);
+    const auto state = rack < rackCount ? rackState() : nullptr;
+    auto* effect = plugin && plugin->performance
+        ? editorEffect(*plugin, state.get(), type, rack, slot) : nullptr;
+    if (effect != performanceEffect) {
+        clearPerformanceFocus();
+        if (effect) {
+            performanceRack = state;
+            performanceEffect = effect;
+            performanceApi = plugin->performance;
+        }
+    }
+    if (!effect) return false;
+
+    uint32_t control = 0;
+    bool pressed = input.input.pressed;
+    float value = input.input.value / 127.f;
+    const auto kind = input.midi.status & 0xf0;
+    const bool pad = input.pad >= 0 && input.pad < 16 && kind == 0x90 && input.midi.value;
+    if (pad) {
+        if (shift) return false;
+        control = SAMPLOS_PERF_PAD;
+        pressed = true;
+        value = input.midi.value / 127.f;
+    } else if (is_button(input.input, SurfaceButton::SampleRecord)) control = SAMPLOS_PERF_SAMPLE_RECORD;
+    else if (is_button(input.input, SurfaceButton::WheelPush)) control = SAMPLOS_PERF_ENCODER_PRESS;
+    else if (is_button(input.input, SurfaceButton::Erase)) control = SAMPLOS_PERF_ERASE;
+    else if (is_control(input.input, SurfaceControl::K2)) control = SAMPLOS_PERF_K2;
+    if (!control) return false;
+    const SamplOSPerformanceEventV1 event {
+        sizeof(event), control, pressed, shift, pad ? uint32_t(input.pad) : 0u, value
+    };
+    const bool consumed = performanceApi->event(effect, &event) != 0;
+    if (pad && consumed) {
+        const auto bit = uint16_t(1u << input.pad);
+        capturedPads |= bit;
+        performanceHeldPads |= bit;
+    }
+    return consumed;
 }
 
 bool ExternalFx::drawInstrumentPanel(juce::Graphics& g, uint32_t uid, const float* values,
@@ -610,6 +807,10 @@ bool ExternalFx::renderInstrument(InstrumentVoice* voice, float& l, float& r, fl
     if (!voice->released) return true;
     voice->quiet = std::max(std::abs(l), std::abs(r)) < .00001f ? voice->quiet + 1 : 0;
     return ++voice->releaseFrames < context.rate * 10 && voice->quiet < context.rate / 20;
+}
+
+void ExternalFx::setEffectTransport(const EffectTransport& transport) noexcept {
+    effectTransport = transport;
 }
 
 bool ExternalFx::active(const Inserts& inserts) const noexcept {

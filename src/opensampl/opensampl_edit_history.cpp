@@ -442,6 +442,9 @@ void OpenSamplApp::serviceEditHistory() {
 void OpenSamplApp::surface(const SurfaceEvent& event) {
     std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
     displayInputChanged.store(true, std::memory_order_release);
+    if (externalKnobFx.consumeCapturedPadRelease(event)) return;
+    if (event.input.pressed && (is_button(event.input, SurfaceButton::TopLeft) ||
+        is_button(event.input, SurfaceButton::Stop))) externalKnobFx.clearPerformanceFocus();
     if (!looperReplayPress && looperSurface(event)) return;
     if (studioMode.load(std::memory_order_acquire)) {
         using opensampl_controller::Op;
@@ -605,6 +608,10 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     EditHistoryScope history(*this, authoring, gesture);
     syncInstrumentInsertEditor();
     surfaceImpl(event);
+    const bool effectEditorOpen = page.load() == 3 &&
+        (arrangerMixerOpen.load() ? mixerInsertEditorOpen() && arrangerFxDetailOpen.load()
+                                 : mixerInserts.load() && insertDetail.load());
+    if (!effectEditorOpen) externalKnobFx.clearPerformanceFocus();
     publishInstrumentInsertEdits();
     syncInstrumentInsertEditor();
     const int nextPage = page.load();

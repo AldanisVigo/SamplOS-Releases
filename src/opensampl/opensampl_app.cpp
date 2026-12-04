@@ -1992,6 +1992,7 @@ void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
 }
 
 void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
+    opensampl_knob_fx::ExternalFx::setEffectTransport({});
     // Recursive filters and pitch detection can decay into subnormal floats.
     // Flush those inaudible values on the render thread to avoid CPU spikes.
     const dsp::ScopedFlushToZero noDenormals;
@@ -3142,6 +3143,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool externalMasterFx = !mixFxStopped && (externalMixerFx || externalKnobFx.active(knobFxForBlock));
     std::array<float, audio_frames> externalLeft {}, externalRight {}, externalClick;
     std::array<bool, audio_frames> externalFrame {};
+    const bool externalTimeline = playlistModeForBlock &&
+        (externalMasterFx || external::ExternalFx::hasPerformanceRacks(externalTracks.get()));
+    const bool externalCycle = externalTimeline && !exportForBlock &&
+        arrangerLoopEnabled.load(std::memory_order_relaxed);
+    const double externalCycleStart = externalCycle ? arrangerLoopStartTick() / 1024.0 : 0;
+    const double externalCycleEnd = externalCycle ? arrangerLoopEndTick() / 1024.0 : 0;
+    external::ExternalFx::EffectTransport externalBlockTransport;
     const auto writeMasterFrame = [&](unsigned frame, float left, float right, float loopClickSignal) {
         left *= masterGainForBlock;
         right *= masterGainForBlock;
@@ -3679,6 +3687,22 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             ? double(midiAbsoluteTick.load(std::memory_order_relaxed)) -
                   std::max(0.0, midiPhase) * audioClipTicksPerFrame
             : 0.0;
+        if (externalTimeline) {
+            // The MIDI counter points at the next tick while midiPhase counts down to it.
+            double tick = currentArrangerTick;
+            if (externalCycle && midiPhase > 0 && tick < externalCycleStart * 1024.0 &&
+                midiAbsoluteTick.load(std::memory_order_relaxed) == int64_t(externalCycleStart * 1024.0))
+                tick += (externalCycleEnd - externalCycleStart) * 1024.0;
+            const double ppq = std::max(0.0, tick / 1024.0);
+            const double bar = double(barTicks) / 1024.0;
+            const external::ExternalFx::EffectTransport transport {
+                true, playing.load(std::memory_order_relaxed), externalCycle,
+                ppq, double(transportTempo), bar * std::floor(ppq / bar),
+                externalCycleStart, externalCycleEnd, meter.beats, meter.unit
+            };
+            external::ExternalFx::setEffectTransport(transport);
+            if (frame == 0) externalBlockTransport = transport;
+        }
         const bool profileThisFrame = frame == profileFrame;
         auto mixStageStart = profileThisFrame ? ProfileClock::now() : ProfileClock::time_point {};
         const auto finishMixStage = [&](unsigned stage) {
@@ -4636,6 +4660,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
     }
     if (externalMasterFx) {
+        external::ExternalFx::setEffectTransport(externalBlockTransport);
         if (externalMixerFx)
             externalKnobFx.process(externalMasterInserts, externalLeft.data(), externalRight.data(),
                                    audio_frames, effectTempo, playing.load(std::memory_order_relaxed));
@@ -7750,18 +7775,24 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const auto channel = mixerInsertEditorIndex(selected);
                 const auto slot = size_t(std::clamp(arrangerChannelFxSlot.load(), 0, arrangerSlotCount(false) - 1));
                 const int type = arrangerChannelFxType[channel][slot].load();
-                if (opensampl_knob_fx::externalInsertType(type) &&
-                    externalKnobFx.handleEditorControl(type, selected == 33 ? ExternalFx::rackCount : channel,
-                                                       slot, event.input, shiftHeld.load())) return;
+                if (opensampl_knob_fx::externalInsertType(type)) {
+                    const auto rack = selected == 33 ? ExternalFx::rackCount : channel;
+                    const bool shift = shiftHeld.load();
+                    if (externalKnobFx.handlePerformance(type, rack, slot, event, shift) ||
+                        externalKnobFx.handleEditorControl(type, rack, slot, event.input, shift)) return;
+                }
             }
         } else if (!arrangerMixerOpen.load() && !instrumentInsertsVisible() &&
                    mixerInserts.load() && insertDetail.load()) {
             const auto pad = size_t(std::clamp(selectedPad.load(), 0, 127));
             const auto slot = size_t(std::clamp(insertSlot.load(), 0, padInsertSlots - 1));
             const int type = insertType[pad][slot].load();
-            if (opensampl_knob_fx::externalInsertType(type) &&
-                externalKnobFx.handleEditorControl(type, ExternalFx::firstPad + pad, slot,
-                                                   event.input, shiftHeld.load())) return;
+            if (opensampl_knob_fx::externalInsertType(type)) {
+                const auto rack = ExternalFx::firstPad + pad;
+                const bool shift = shiftHeld.load();
+                if (externalKnobFx.handlePerformance(type, rack, slot, event, shift) ||
+                    externalKnobFx.handleEditorControl(type, rack, slot, event.input, shift)) return;
+            }
         }
     }
     // Arranger mixer navigation must run before global page/mixer dispatch.
@@ -16245,6 +16276,7 @@ bool OpenSamplApp::saveProject() {
             out << '\n';
         }
     }
+    externalKnobFx.writePerformanceState(out);
     {
         namespace kfx = opensampl_knob_fx;
         std::array<kfx::Setting, kfx::knobCount> settings {};
@@ -16310,6 +16342,7 @@ void OpenSamplApp::resetInputInserts(bool useDefaults) {
 }
 
 bool OpenSamplApp::resetEmptyProject() {
+    externalKnobFx.restorePerformanceState({});
     manualArrangerRecordSequence = -1;
     xlandDiscard = true;
     resetMotherDucky();
@@ -17071,6 +17104,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::vector<FlexerTake> loadedFlexerTakes;
     std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount> loadedKnobSettings {};
     opensampl_knob_fx::Timeline loadedKnobTakes;
+    std::vector<opensampl_knob_fx::ExternalFx::SavedChunk> loadedPerformanceChunks;
     {
         std::string marker;
         if (in >> marker) {
@@ -17176,6 +17210,12 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                                             if (!(in >> value) || !std::isfinite(value) ||
                                                 value < 0.f || value > 1.f) return false;
                                     }
+                                    marker.clear();
+                                    in >> marker;
+                                }
+                                if (marker == "PERFORMANCE_INSERTS_V1") {
+                                    if (!opensampl_knob_fx::ExternalFx::readPerformanceState(in, loadedPerformanceChunks))
+                                        return false;
                                     marker.clear();
                                     in >> marker;
                                 }
@@ -17507,6 +17547,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     for (size_t i = 0; i < loadedKnobSettings.size(); ++i)
         knobFxSettings[i].store(loadedKnobSettings[i].packed());
     publishKnobFx(std::move(loadedKnobTakes));
+    externalKnobFx.restorePerformanceState(std::move(loadedPerformanceChunks));
     insertAutomationPoints = std::move(loadedAutomation);
     insertAutomationClips = std::move(loadedAutomationClips);
     nextInsertAutomationClipId = 1;

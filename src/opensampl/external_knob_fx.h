@@ -6,12 +6,16 @@
 #include "opensampl/shared_fx_selection.h"
 #include <juce_core/juce_core.h>
 #include "surface/controls.h"
+#include <iosfwd>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 struct SamplOSEditorFrameV1;
 namespace juce { class Graphics; }
 struct AEffect;
+struct SamplOSPerformanceV1;
+struct SurfaceEvent;
 
 namespace opensampl_knob_fx {
 
@@ -39,8 +43,17 @@ public:
     static constexpr size_t rackCount = looperPlayback + 1;
     using RackTypes = std::array<std::array<int, opensampl_input_fx::inputSlots>, rackCount>;
     struct RackState;
+    struct SavedChunk {
+        size_t rack = 0, slot = 0;
+        int type = 0;
+        std::vector<uint8_t> bytes;
+    };
+    void writePerformanceState(std::ostream&);
+    static bool readPerformanceState(std::istream&, std::vector<SavedChunk>&);
+    void restorePerformanceState(std::vector<SavedChunk>);
     void prepareRacks(const RackTypes& types, unsigned stopGeneration);
     std::shared_ptr<const RackState> rackState() const;
+    static bool hasPerformanceRacks(const RackState*) noexcept;
     opensampl_input_fx::ExternalFrameInsert rackInsert(
         const RackState* state, size_t track, size_t slot, int type) const noexcept;
 
@@ -49,6 +62,9 @@ public:
     juce::String insertName(int type) const;
     bool drawInsertPanel(juce::Graphics&, int type, float mix, int tempo, bool bypassed, size_t rack = rackCount, size_t slot = 0) const;
     bool handleEditorControl(int type, size_t rack, size_t slot, const SurfaceInput&, bool shift) const;
+    bool handlePerformance(int type, size_t rack, size_t slot, const SurfaceEvent&, bool shift);
+    bool consumeCapturedPadRelease(const SurfaceEvent&);
+    void clearPerformanceFocus();
     static constexpr size_t instrumentParameters = 35;
     struct InstrumentVoice;
     bool drawInstrumentPanel(juce::Graphics&, uint32_t uid, const float* values, const SamplOSEditorFrameV1&) const;
@@ -69,6 +85,16 @@ public:
     static void stopInstrument(InstrumentVoice*&) noexcept;
     static bool renderInstrument(InstrumentVoice*, float& l, float& r, float tempo, bool playing) noexcept;
 
+    struct EffectTransport {
+        bool valid = false;
+        bool playing = false;
+        bool looping = false;
+        double ppq = 0, tempo = 120, barStart = 0, loopStart = 0, loopEnd = 0;
+        int numerator = 4, denominator = 4;
+    };
+    // Published by the render thread immediately before insert processing.
+    static void setEffectTransport(const EffectTransport&) noexcept;
+
     bool active(const Inserts&) const noexcept;
     void process(const Inserts&, float* left, float* right, int frames, float tempo, bool playing) noexcept;
 
@@ -84,6 +110,13 @@ private:
     std::vector<std::unique_ptr<Plugin>> plugins, instruments;
     std::shared_ptr<const RackState> publishedRacks;
     std::vector<std::shared_ptr<const RackState>> retiredRacks;
+    std::mutex chunkMutex;
+    bool replaceChunks = false;
+    std::vector<SavedChunk> pendingChunks;
+    std::shared_ptr<const RackState> performanceRack;
+    AEffect* performanceEffect = nullptr;
+    const SamplOSPerformanceV1* performanceApi = nullptr;
+    uint16_t capturedPads = 0, performanceHeldPads = 0;
     int sampleRate = 0, blockSize = 0;
     unsigned preparedStopGeneration = 0;
 };
