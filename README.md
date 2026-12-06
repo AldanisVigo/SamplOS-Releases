@@ -2,7 +2,7 @@
 
 SamplOS is a standalone sampling, sequencing, and arranging environment for the Akai MPC Sample. It boots from microSD and runs in RAM.
 
-[GitHub releases](https://github.com/AldanisVigo/SamplOS-Releases/releases) · [SamplOS downloads](https://mpcpluginlab.com/samplos) · [Plugin SDK](https://mpcpluginlab.com/plugin-sdk)
+[Latest GitHub release](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest) · [SamplOS installer](https://mpcpluginlab.com/samplos) · [Plugin SDK ZIP](sdk/samplos-plugin-sdk-1.0%2Be80fbf2e.zip)
 
 ## Getting started
 
