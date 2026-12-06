@@ -43,7 +43,7 @@ SHIFT + Pad 1 toggles Full Level. SHIFT + Pad 4 toggles Count-in. SHIFT + Pad 5 
 SHIFT + Pad 10 toggles Record Quantize. SHIFT + Pad 11 opens Rolling Capture. SHIFT + Pad 12 opens Arranger. SHIFT + Pad 13 commits a trim on Main. SHIFT + Pad 14 toggles TC. SHIFT + Pad 15 opens Stretch. SHIFT + Pad 16 opens Projects.
 
 ### Navigation and history
-SAMPLE opens Main. SHIFT + SAMPLE opens the Sample Edit tool grid. SEQ opens the grid. SHIFT + SEQ opens the sequence selector. SHIFT + MUTE in Arranger opens its mixer. SHIFT + PAD FX in Arranger opens Flexer.
+SAMPLE opens Main. SHIFT + SAMPLE opens the Sample Edit tool grid. SEQ opens the grid. SHIFT + SEQ opens the sequence selector. SHIFT + MUTE in Arranger opens its mixer. SHIFT + PAD FX in Arranger opens Flexer. Hold LOOP to open the Looper.
 
 SHIFT + Minus undoes edits and SHIFT + Plus redoes them. In Manual Chop, the same shortcuts undo and redo marker edits. SHIFT + TAP TEMPO toggles the metronome.
 
@@ -300,12 +300,12 @@ Use B3 in the grid to pick the time-correction division. SHIFT + B3 or SHIFT + P
 ![Drum grid rows represent pad lanes. The focused cell shows where the encoder will act.](manual-images/drum-grid.png)
 
 ### Move around the grid
-Press SEQ to open the sequencer. SHIFT + B1 switches between Drum Grid (pad lanes) and Piano Roll (pitches). Both views edit the same sequence. The wheel moves the cursor in time. SHIFT + wheel moves through rows when notes are unselected, or while Cut or Draw is active.
+Press SEQ to open the sequencer. SHIFT + B1 switches between Drum Grid (pad lanes) and Piano Roll (pitches). Both views edit the same sequence. Turn the wheel to move the cursor in time. Hold SHIFT and turn to move through rows. The Move and Note Length tools provide dedicated controls for changing selected notes.
 
 B2 cycles time zoom. SHIFT + fader changes time zoom directly. With no notes selected, the fader changes the number of visible rows.
 
 ### Enter and label drum hits
-In Drum Grid, push the encoder in an empty cell to add a hit. Push on an existing hit to select it, then push again to deselect it. SHIFT + push removes hits that start in the focused cell. If Cut is active, choose another tool before entering hits.
+In Drum Grid, push the encoder in an empty cell to add a hit. Push on an existing hit to select it, then push again to deselect it. Hold SHIFT and push to add or remove a hit from the selection. Press ERASE to delete selected hits. Choose a tool such as Copy to enter hits in empty cells.
 
 SHIFT + B2 swaps the visible pad lanes. SHIFT + PAD FX opens the row icon picker. Tap a pad to choose a row, turn the encoder to choose an icon and press B2 or push to apply. B1 cancels.
 
@@ -318,9 +318,14 @@ In Piano Roll, hold SHIFT and turn K1 until the header says DRAW. SHIFT + Pad 13
 To draw a longer note, hold the encoder down while turning it, then release. B2 zooms the grid for finer placement. The note plays the selected pad or the sequence's instrument.
 
 ### Select one or several notes
-In Piano Roll, select COPY or another tool besides Draw and Cut to use the selection gestures. Place the cursor on a note and push. Push again to deselect it. To select individual notes on different rows, hold SHIFT and push on each note to add or remove it.
+Choose a tool such as Copy. In either view, place the cursor on a note and push the wheel to select it. Push again to deselect it. Hold SHIFT and push to add or remove notes individually. Press SHIFT + ERASE to clear the selection.
 
-To box-select a chord or phrase, press and hold the encoder at one corner. Turn to extend the box in time. While still holding the encoder, hold SHIFT and turn to extend across pitches. Release to keep the selection.
+To box-select a phrase, hold the wheel down at one corner and turn to extend the box in time. While holding the wheel down, hold SHIFT and turn to extend across pitches or drum lanes. Release the wheel to keep the selection. Start the gesture with SHIFT held to add the box to an existing selection. In Drum Grid, start from an occupied cell, use SHIFT on an empty cell, or choose Move before starting the box.
+
+### Move or resize selected notes
+Hold SHIFT and turn K1 fully clockwise to choose **Move**. Turn the wheel or press Minus or Plus to move the selection. With Record Quantize enabled and a TC division selected, the first note snaps to that grid and the other notes keep their spacing. With quantize off, a step follows the visible grid. Hold SHIFT while turning the wheel to move by one microtick per detent. K1 also makes fine timing adjustments. B1 clears the selection.
+
+Choose **Note Length** with SHIFT + K1, then hold SHIFT and turn the wheel to resize the selected notes. Press SHIFT + Minus to undo an edit.
 
 ### Apply a tool to the selection
 Hold SHIFT and turn K1 until the desired tool appears at the top, then press B1 to apply it. Changing tools keeps the selection. SELECT REGION adds notes that overlap the cursor's small time window on the focused pitch or drum lane. Move the cursor and apply it again to add another group. Do this in Drum Grid to build a selection across lanes.
@@ -346,12 +351,12 @@ Choose CUT AT PLAYHEAD in either grid. With transport stopped, place the cursor 
 
 In the Drum Grid or Piano Roll, hold **SHIFT** and turn **K1** to choose **Select All**, then press **B1**. This selects every note in the current sequence across all bars and rows, including notes outside the visible grid. Press **ERASE** to delete the selection, or use another tool on it. Press **SHIFT + −** to undo the deletion and **SHIFT + +** to redo it.
 
-To snap existing notes to the grid, select them and press **SHIFT + Pad 14**. Press **B1 Apply** to Time Correct their starts or **B3 Cancel**. If TC is off, the prompt uses the last enabled division. Pitch, velocity and duration stay as recorded. With TC enabled, the first recorded Note Repeat hit snaps to the selected division even for faster rolls.
+To snap existing notes to the grid, select them and press **SHIFT + Pad 14**. Press **B1 Apply** to Time Correct their starts or **B3 Cancel**. If TC is off, the prompt uses the last enabled division. Pitch, velocity and duration stay as recorded. Note Repeat records at its own division and applies real-time swing during playback.
 
 
 ### Pan selected notes
 
-Select the notes in Piano Roll or Drum Grid, then use SHIFT + K1 to choose Pan. Press B1 to open the tool, choose a left or right offset with K1 or the encoder, then press B3 to apply or B1 to cancel. The note offset works with the pad and mixer pan settings. New notes can be as short as 1/128. When you open Piano Roll, it jumps to the earliest bar with notes and centers on the pitch range with the most notes in that bar.
+Select the notes in Piano Roll or Drum Grid, then use SHIFT + K1 to choose **Pan**. Turn K1 to set an absolute pan or turn the wheel to adjust the selected notes relative to their current positions. The grid shows the selected pan or **Mixed**. For a value you can confirm before applying, press B1 to open the pan dialog, then use B3 to apply or B1 to cancel. The note offset works with the pad and mixer pan settings. New notes can be as short as 1/128. When you open Piano Roll, it jumps to the earliest bar with notes and centers on the pitch range with the most notes in that bar.
 
 ### Select a range, shape velocity, or apply legato
 
@@ -371,17 +376,17 @@ K1 sets how far notes may move early or late, up to 20 ms at the sequence tempo.
 Press B3 to apply the changes or B1 to cancel. SHIFT + Minus undoes the whole pass, and SHIFT + Plus redoes it. Save the project to keep the edited notes.
 
 ### Randomize or delete selected notes
-RANDOM varies pitch, velocity and timing within the selection. Try it on a copied phrase to make a variation. With TC enabled, the timing changes snap to its division. Press ERASE to delete selected notes in the current Piano Roll or Drum Grid. SHIFT + Minus undoes the deletion, and SHIFT + Plus redoes it. You can also use the DELETE tool with B1. For a single drum cell, use SHIFT + push.
+RANDOM varies pitch, velocity and timing within the selection. Try it on a copied phrase to make a variation. With TC enabled, the timing changes snap to its division. Press ERASE to delete selected notes in the current Piano Roll or Drum Grid. SHIFT + Minus undoes the deletion, and SHIFT + Plus redoes it. You can also use the DELETE tool with B1. To delete a single hit, select it and press ERASE.
 
 ### Nudge, transpose, resize and change velocity
-With notes selected, K1 nudges timing in fine steps. Minus and Plus move selected notes left or right by one grid step. SHIFT + wheel resizes selected notes when Draw and Cut are inactive. The fader adjusts selected-note velocity together while preserving relative differences within the velocity range.
+With notes selected, K1 nudges timing in fine steps. Minus and Plus move selected notes left or right. In the Move tool they follow the selected quantize division when Record Quantize is on. In the Note Length tool, SHIFT + wheel resizes selected notes. The fader adjusts selected-note velocity together while preserving relative differences within the velocity range.
 
 In Piano Roll, K2 transposes the selection and SHIFT + B2 duplicates it one octave up. With no selection, K2 changes sequence tempo. K3 changes sequence length.
 
 ### Record, quantize and undo
 New projects start at **130 BPM**, with **TC Off**, **record quantize Off**, and **Swing 50%**. Sequences inherit the project tempo until you assign a sequence tempo. Saved projects restore their own settings.
 
-Press SEQ REC to arm, PLAY to run the sequence and STOP when finished. B3 cycles TC through 1/4, 1/8, 1/16, 1/32, 1/64 and Off. SHIFT + B3 toggles record quantize. Choose a division and turn record quantize on to snap incoming hits. Changing the division leaves recorded notes in place.
+Press SEQ REC to arm, PLAY to run the sequence and STOP when finished. B3 cycles TC through 1/4, 1/8, 1/16, 1/32, 1/64, 1/128 and Off. SHIFT + B3 toggles record quantize. Choose a division and turn record quantize on to snap incoming hits. Changing the division leaves recorded notes in place.
 
 Use SHIFT + Minus to undo an edit and SHIFT + Plus to redo it. For example, undo a strum to compare it with the original chord.
 
@@ -391,9 +396,22 @@ Use SHIFT + Minus to undo an edit and SHIFT + Plus to redo it. For example, undo
 ![Pitch mode presents the pad pitches and shows the active root and octave.](manual-images/levels.png)
 
 ### Performance modes
-Select a sound pad, then press SHIFT + 16 LEVELS to enter the performance page. Repeat SHIFT + 16 LEVELS to cycle modes. Unshifted 16 LEVELS exits. In Pitch at octave zero, Pad 4 plays the source at its original pitch. Pads below and above it shift by one semitone per pad. Velocity assigns progressively stronger strikes from Pad 1 to Pad 16. In Pitch and Velocity, One Shot plays the full sample and Pad Hold follows the played pad. Full Level fixes Pitch strike strength at maximum while Velocity mode still uses each pad’s assigned level. Ratchet plays repeats. Scales, Chords, Progressions and Patterns offer more playing layouts.
+Select a sound pad, then press SHIFT + 16 LEVELS to enter the performance page. Repeat SHIFT + 16 LEVELS to cycle modes. Unshifted 16 LEVELS exits. In Pitch at octave zero, Pad 4 plays the source at its original pitch. Pads below and above it shift by one semitone per pad. Velocity assigns progressively stronger strikes from Pad 1 to Pad 16. In Pitch and Velocity, One Shot plays the full sample and Pad Hold follows the played pad. Full Level fixes Pitch strike strength at maximum while Velocity mode still uses each pad’s assigned level. Ratchet plays repeats. Scales, Chords, Progressions, Patterns and Arpeggiator offer more playing layouts.
 
-Use the on-screen knobs for root, scale, octave or genre. In Scales, K1 sets the key, K2 selects the scale, and K3 shifts the octave. Turn the wheel to step through scales or hold SHIFT and turn it to step through keys. Pad 1 always plays the root of the current key. Hold NOTE REPEAT and press B1/B2/B3 to choose a division. Add SHIFT for shorter divisions. The rate stays selected, and Note Repeat only runs while you hold its button. Ratchet and Patterns retain their own pad gestures.
+In Scales, K1 sets the key, K2 selects the scale, and K3 shifts the octave. Turn the wheel to step through scales or hold SHIFT and turn it to step through keys. Pad 1 plays the root.
+
+### Note Repeat and triplets
+Tap NOTE REPEAT to latch it. Tap again to turn it off. Hold NOTE REPEAT for momentary use. With Note Repeat active, hold a pad to repeat it. Rolls follow the transport and swing during playback. When recording, individual hits land on the repeat subdivision.
+
+Press SHIFT + NOTE REPEAT to turn on triplet timing at the corresponding rate. B1–B3 select the displayed rates. Turn the wheel to cycle through straight and triplet rates from 1/8 to 1/64. A T next to the rate marks a triplet.
+
+### Ratchet with Note Repeat
+In 16 Levels, cycle to Ratchet and enable Note Repeat. With the transport running, Pad 1 uses the selected repeat rate. Higher pads add faster subdivisions. A pad pressed mid-beat joins the shared grid, and rolls follow swing. Release the pad to stop adding hits. Recorded hits keep the same timing.
+
+### Arpeggiator
+Press SHIFT + 16 LEVELS until **Arpeggiator** appears. Hold several pads to cycle through their scale notes from low to high. K1 sets the root, K2 selects the scale, and K3 sets the octave. Turn the wheel to choose a straight or triplet rate.
+
+Start playback to follow the transport and swing. Arm sequence recording to capture each arpeggio note on the grid. Release the pads to stop adding notes.
 
 ### Instrument browser
 ![The instrument browser lists the built-in synths. Presets and parameters are inside each instrument.](manual-images/instruments.png)
@@ -1229,6 +1247,22 @@ Stop on Arranger and press SHIFT + B3. SamplOS renders a stereo WAV and a 320 kb
 
 STOP cancels export in progress. Play the exported file from the computer to check the mix before publishing.
 
+## Looper
+
+### Record a loop
+Hold LOOP for about a second to open the Looper. Before the first take, use K2 to choose the length in bars and K3 to choose the input. B2 toggles hardware-input monitoring. Press SAMPLE REC to record. If count-in is enabled, play on the first beat after the count. A completed take plays back automatically.
+
+### Play along with the Arranger
+Cue the Arranger cursor where you want the loop to begin. In the Looper, press SHIFT + B2 until **ARRANGER ON** appears, then press SAMPLE REC. The backing and the take start together after the count-in if it is enabled. The take keeps its original Arranger start position for export.
+
+### Resample and overdub instruments
+With an instrument selected, turn K3 to **RESAMPLE ACTIVE INSTRUMENT** before recording. Play the pads and press SAMPLE REC to start the take. The Looper captures the instrument you play before its mixer inserts. The Looper input rack can print effects into the take.
+
+When the take finishes, press B1 to leave the Looper and select another instrument. Hold LOOP to return, then press SAMPLE REC to queue an overdub for the next loop boundary. K1 enables automatic overdub. SHIFT + Minus undoes the last overdub.
+
+### Export a loop
+After recording a complete loop, press STOP, then press SHIFT + B3. Choose **Arranger** to place the WAV on an audio track. When you recorded with Arranger backing, the clip starts at the original take position. The clip contains the Looper recording, and the arrangement remains on its own tracks. The export menu can also save a WAV to the SD card or load a short loop onto a pad.
+
 ## Settings and SD Card Access
 
 ### Settings
@@ -1240,6 +1274,9 @@ Hold SHIFT and press Pad 8 to open Settings. Scroll to Text Size and press B2 or
 
 ### Find the settings
 Press SHIFT + Pad 8. Turn the wheel or use minus and plus to move. B2 or push changes a setting or opens its page. Count-in, metronome, Record Quantize and Full Level update immediately. B1 goes back.
+
+### Open the built-in manual
+Press SHIFT + Pad 8, select **User Manual**, then press B2 or push the wheel. Turn the wheel to choose a chapter and push to open it. Turn the wheel or use B2 and B3 to move between pages. Press B1 to go back.
 
 ### Find About and the build version
 Scroll to the bottom of Settings, just past USB Interface Playback. Select About and press B2 or push the encoder to see the SamplOS version, the VigoBeatz logo and the website. Press B1 to return to Settings.

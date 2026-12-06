@@ -9,8 +9,8 @@ class MomentaryRatchet(unittest.TestCase):
         start=S.index('else if (mode == 2) {')
         end=S.index('} else if (mode == 3)',start)
         self.assertNotIn('schedule(',S[start:end])
-    def test_audio_schedules_before_transport_and_checks_held(self):
-        start=S.index('// Momentary ratchet:')
+    def test_free_running_ratchet_checks_held_pads(self):
+        start=S.index('if (ratchetMode && !syncedRatchet) {')
         self.assertLess(start,S.index('if (running) {',start))
         self.assertIn('levelsPadHeld[pad].load(std::memory_order_acquire)',S[start:S.index('// 16 Levels note repeat',start)])
         self.assertIn('ratchetPadFramesLeft',H)

@@ -24,6 +24,26 @@ constexpr int swing_phase(int phase, int percent) {
         (swing_pair_microticks - offbeat) / sixteenth_microticks;
 }
 
+struct RepeatHit { int tick = -1; int duration = 0; };
+
+// Compute each subdivision from its index so triplet rounding cannot drift.
+// Return the straight onset for storage and test the swung onset for playback.
+constexpr RepeatHit repeatHitAt(int tick, int division, int swing, int gateQuarters = 3) {
+    if (tick < 0 || division <= 0) return {};
+    const int pair = tick - tick % swing_pair_microticks;
+    const auto onset = [division](int64_t index) {
+        return int((index * microticks_per_bar + division / 2) / division);
+    };
+    for (int64_t index = int64_t(pair) * division / microticks_per_bar; ; ++index) {
+        const int start = onset(index);
+        if (start >= pair + swing_pair_microticks) return {};
+        if (start < pair) continue;
+        const int playback = pair + swing_phase(start - pair, swing);
+        if (playback > tick) return {};
+        if (playback == tick) return {start, (onset(index + 1) - start) * gateQuarters / 4};
+    }
+}
+
 constexpr int max_record_microticks = 256 * (microticks_per_bar * 3 / 2);
 
 struct RecordOnset { int tick; int forward; };
@@ -151,16 +171,34 @@ public:
         return true;
     }
     void nudge(int ticks,int semitones=0) { checkpoint(); for(auto& n:notes) if(n.selected) {const int t=std::max(0,(n.start+ticks)*16+n.fine); n.start=t/16; n.fine=t%16; n.pitch=std::clamp(n.pitch+semitones,0,127);} }
-    // K1 microtiming: 16 substeps per 1/64 note, independent of quantization.
-    void nudgeFine(int substeps) {
-        if (!substeps) return;
-        bool any=false; for(const auto& n:notes) if(n.selected) {any=true;break;}
-        if(!any) return;
-        checkpoint();
-        for(auto& n:notes) if(n.selected) {
-            const int absolute=std::clamp(n.start*16+n.fine+substeps,0,ticks_per_bar*16*16-1);
-            n.start=absolute/16; n.fine=absolute%16;
+    // The earliest note anchors the group. A snapped move lands on the next
+    // grid line in its direction without changing the spacing between notes.
+    int moveSelected(int microsteps, int pattern, int sequenceEnd, int grid = 0) {
+        if (!microsteps) return -1;
+        const auto selected = [pattern](const Note& note) { return note.selected && note.pattern == pattern; };
+        int first = -1, last = 0;
+        for (const auto& note : notes) if (selected(note)) {
+            const int start = note.start * 16 + note.fine;
+            const int duration = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
+            first = first < 0 ? start : std::min(first, start);
+            last = std::max(last, start + duration);
         }
+        if (first < 0) return -1;
+        const int maxStart = first + std::max(0, sequenceEnd - last);
+        int target = std::clamp(first + microsteps, 0, maxStart);
+        if (grid > 0) {
+            const int anchor = microsteps > 0 ? first / grid : (first + grid - 1) / grid;
+            target = std::clamp(anchor + microsteps / grid, 0, maxStart / grid) * grid;
+        }
+        const int delta = target - first;
+        if (delta == 0 || (delta > 0) != (microsteps > 0)) return -1;
+        checkpoint();
+        for (auto& note : notes) if (selected(note)) {
+            const int start = note.start * 16 + note.fine + delta;
+            note.start = start / 16;
+            note.fine = start % 16;
+        }
+        return first + delta;
     }
     void resize(int ticks) { checkpoint(); for(auto& n:notes) if(n.selected) n.length=std::max(minimumNoteMicroticks / 16,n.length+ticks); }
     // SHIFT + encoder: edit exact note duration, including sub-tick repeats.
@@ -179,6 +217,19 @@ public:
             n.durationMicro = nextDuration;
             n.length = std::max(1, (nextDuration + 15) / 16);
         }
+    }
+
+    bool panSelected(int pattern, int value, bool relative = false) {
+        bool changed = false;
+        for (auto& note : notes) {
+            if (note.pattern != pattern || !note.selected) continue;
+            const int pan = std::clamp(relative ? note.pan + value : value, -100, 100);
+            if (pan == note.pan) continue;
+            if (!changed) checkpoint();
+            note.pan = pan;
+            changed = true;
+        }
+        return changed;
     }
 
     void setVelocity(int velocity) { checkpoint(); for(auto& n:notes) if(n.selected) n.velocity=std::clamp(velocity,1,127); }

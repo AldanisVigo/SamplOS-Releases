@@ -13,7 +13,8 @@ class PianoRollPitchMapping(unittest.TestCase):
         self.assertIn('usesInstrument ? instrumentPadPitch(pad) : midi_grid::drum_key_for_pad(int(pad))',CPP)
         self.assertIn('midiEditor.add(int(pad), notePitch',CPP)
         self.assertIn('midiEditor.add(lane, midi_grid::drum_key_for_pad(lane)',CPP)
-        self.assertIn('instrumentNote >= 0 ? instrumentNote : midi_grid::drum_key_for_pad(int(pad))',CPP)
+        self.assertIn('const int pitch = instrumentNote >= 0 ? instrumentNote :', CPP)
+        self.assertIn('midi_grid::drum_key_for_pad(int(pad)) + padPitch - 60', CPP)
         self.assertIn('midiEditor.add(event.pad, event.pitch',CPP)
     def test_sequencer_uses_transposed_key_without_changing_pad_tuning(self):
         trigger = CPP.split('const auto triggerMidiNotes =', 1)[1].split('const auto stepAtTick =', 1)[0]

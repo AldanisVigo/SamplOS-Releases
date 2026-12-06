@@ -38,6 +38,13 @@ typedef struct SamplOSEditorFrameV1 {
     uint32_t pad_high_note;
 } SamplOSEditorFrameV1;
 
+// Optional instrument frame tail. Levels describe rendered voice output,
+// including note release. Zero represents silence.
+typedef struct SamplOSInstrumentActivityV1 {
+    SamplOSEditorFrameV1 base;
+    uint8_t note_level[128];
+} SamplOSInstrumentActivityV1;
+
 enum {
     SAMPLOS_CONTROL_K1 = 1,
     SAMPLOS_CONTROL_K3,

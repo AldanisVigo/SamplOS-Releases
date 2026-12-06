@@ -224,6 +224,11 @@ struct ExternalFx::Plugin {
 };
 
 struct ExternalFx::InstrumentVoice : Plugin::Instance {
+    // One display-safe snapshot: sequence + 1, MIDI note, then peak level.
+    std::atomic<uint32_t> activity {0};
+    int sequence = -1;
+    unsigned activityFrames = 0;
+    float activityPeak = 0;
     bool busy = false, released = false;
     int note = 0, quiet = 0, releaseFrames = 0;
 
@@ -696,7 +701,7 @@ bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
     return consumed;
 }
 
-bool ExternalFx::drawInstrumentPanel(juce::Graphics& g, uint32_t uid, const float* values,
+bool ExternalFx::drawInstrumentPanel(juce::Graphics& g, uint32_t uid, int sequence, const float* values,
                                      const SamplOSEditorFrameV1& frame) const {
     const auto* plugin = findInstrument(uid);
     if (!plugin || !plugin->instrumentEditor) return false;
@@ -707,8 +712,27 @@ bool ExternalFx::drawInstrumentPanel(juce::Graphics& g, uint32_t uid, const floa
     juce::Graphics::ScopedSaveState saved(g);
     g.reduceClipRegion(0, 39, 320, 169);
     PluginEditorGraphics graphics(g);
-    plugin->editor->render(voice->effect, &graphics.table, &frame);
+    SamplOSInstrumentActivityV1 extended{};
+    extended.base = frame;
+    extended.base.size = sizeof(extended);
+    for (const auto& audioVoice : plugin->voices) {
+        const uint32_t packed = audioVoice->activity.load(std::memory_order_relaxed);
+        if (int(packed >> 15) != sequence + 1) continue;
+        const auto note = (packed >> 8) & 127u;
+        const auto level = uint8_t(packed & 255u);
+        extended.note_level[note] = std::max(extended.note_level[note], level);
+    }
+    plugin->editor->render(voice->effect, &graphics.table, &extended.base);
     return true;
+}
+
+bool ExternalFx::instrumentHasActivity(uint32_t uid, int sequence) const noexcept {
+    const auto* plugin = findInstrument(uid);
+    if (!plugin || !plugin->instrumentEditor) return false;
+    return std::any_of(plugin->voices.begin(), plugin->voices.end(), [sequence](const auto& voice) {
+        const auto packed = voice->activity.load(std::memory_order_relaxed);
+        return int(packed >> 15) == sequence + 1 && (packed & 255u) != 0;
+    });
 }
 
 size_t ExternalFx::instrumentCount() const noexcept { return instruments.size(); }
@@ -775,7 +799,7 @@ void ExternalFx::previewInstrumentNote(InstrumentVoice& voice, int note, int vel
 }
 
 ExternalFx::InstrumentVoice* ExternalFx::startInstrument(uint32_t uid, int note, int velocity,
-                                                         const float* values) noexcept {
+                                                         const float* values, int sequence) noexcept {
     const auto* plugin = findInstrument(uid);
     if (!plugin) return nullptr;
     for (const auto& slot : plugin->voices) {
@@ -784,6 +808,10 @@ ExternalFx::InstrumentVoice* ExternalFx::startInstrument(uint32_t uid, int note,
         voice.busy = true;
         voice.released = false;
         voice.note = note;
+        voice.sequence = sequence;
+        voice.activity.store(0, std::memory_order_relaxed);
+        voice.activityFrames = 0;
+        voice.activityPeak = 0;
         voice.quiet = voice.releaseFrames = 0;
         voice.context.time.samplePos = 0;
         syncInstrument(&voice, nullptr, values);
@@ -814,6 +842,7 @@ void ExternalFx::stopInstrument(InstrumentVoice*& voice) noexcept {
     voice->midi(0xb0, 120, 0);
     float left = 0.f, right = 0.f;
     renderInstrument(voice, left, right, float(voice->context.time.tempo), false);
+    voice->activity.store(0, std::memory_order_relaxed);
     voice->busy = false;
     voice = nullptr;
 }
@@ -835,6 +864,17 @@ bool ExternalFx::renderInstrument(InstrumentVoice* voice, float& l, float& r, fl
     l = std::isfinite(audio[0]) ? std::clamp(audio[0], -8.f, 8.f) : 0.f;
     const float right = voice->effect->numOutputs == 1 ? audio[0] : audio[1];
     r = std::isfinite(right) ? std::clamp(right, -8.f, 8.f) : 0.f;
+    if (voice->sequence >= 0) {
+        voice->activityPeak = std::max(voice->activityPeak, std::max(std::abs(l), std::abs(r)));
+        if (++voice->activityFrames == 128) {
+            const auto level = unsigned(std::clamp(voice->activityPeak * 1024.f, 0.f, 255.f));
+            const auto packed = (unsigned(voice->sequence + 1) << 15) |
+                (unsigned(voice->note) << 8) | level;
+            voice->activity.store(packed, std::memory_order_relaxed);
+            voice->activityFrames = 0;
+            voice->activityPeak = 0;
+        }
+    }
     if (!voice->released) return true;
     voice->quiet = std::max(std::abs(l), std::abs(r)) < .00001f ? voice->quiet + 1 : 0;
     return ++voice->releaseFrames < context.rate * 10 && voice->quiet < context.rate / 20;

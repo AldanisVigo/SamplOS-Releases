@@ -10,7 +10,7 @@ class LevelsRepeatTests(unittest.TestCase):
         self.assertIn('repeatMode == 3 || repeatMode == 4 || repeatMode == 5', SOURCE)
         self.assertIn('scheduleLevelGesture({repeatMode, key, levelsPadVelocity', SOURCE)
         self.assertIn('const int repeatDivisionForBlock = activeNoteRepeatDivision();', SOURCE)
-        self.assertIn('return noteRepeatHeld.load(std::memory_order_relaxed)', HEADER)
+        self.assertIn('return noteRepeatActive() ? noteRepeatDivision.load', HEADER)
         self.assertIn('recordedRepeatDivision[pad] = activeNoteRepeatDivision();', SOURCE)
 
     def test_ratchet_respects_selected_repeat(self):

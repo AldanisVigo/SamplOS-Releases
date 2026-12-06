@@ -7,9 +7,19 @@ bool OpenSamplApp::display_changed() {
     const int currentPage = page.load(std::memory_order_relaxed);
     const int pad = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, 127);
 
+    const bool instrumentEditor = instrumentPage.load(std::memory_order_relaxed) == 2 &&
+        !looperOpen.load(std::memory_order_relaxed);
+    bool instrumentLive = false;
+    if (instrumentEditor) {
+        const int sequence = std::clamp(activePattern.load(std::memory_order_relaxed), 0, 127);
+        const auto instrument = std::atomic_load(&sequenceInstruments[size_t(sequence)]);
+        instrumentLive = instrument && instrument->externalUid &&
+            externalKnobFx.instrumentHasActivity(instrument->externalUid, sequence);
+    }
+
     // Keep fast frames for transport and waveform motion. The recorder, mixer
     // and inserts also have meters or animations driven by incoming audio.
-    const bool live = playing.load(std::memory_order_relaxed) || recording.load(std::memory_order_relaxed) ||
+    const bool live = instrumentLive || playing.load(std::memory_order_relaxed) || recording.load(std::memory_order_relaxed) ||
         captureState.load(std::memory_order_relaxed) != 0 ||
         padPlayhead[size_t(pad)].load(std::memory_order_relaxed) >= 0.f ||
         (currentPage == 3 && insertVisualMeterType.load(std::memory_order_relaxed) != 0 &&
@@ -24,7 +34,7 @@ bool OpenSamplApp::display_changed() {
 
     // The non-Main editors and overlays include worker progress and timers.
     // Retain a low-rate check for those screens between inputs.
-    const bool idleMain = currentPage == 0 && displayLayout.load(std::memory_order_relaxed) == DisplayLayout::Main &&
+    const bool idleMain = currentPage == 0 && !instrumentEditor && displayLayout.load(std::memory_order_relaxed) == DisplayLayout::Main &&
         !looperOpen.load(std::memory_order_relaxed) && !projectLoading.load(std::memory_order_relaxed) && !projectOperationVisible.load(std::memory_order_relaxed) &&
         !projectSaveBusy() && !projectNewRequested.load(std::memory_order_relaxed) &&
         generateStage.load(std::memory_order_relaxed) == GenerateStage::Closed;

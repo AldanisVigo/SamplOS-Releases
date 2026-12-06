@@ -25,7 +25,7 @@ class LevelsPlayheadMemoryTests(unittest.TestCase):
         self.assertNotIn('for (auto& heldPad : levelsPadHeld) heldPad.store(false, std::memory_order_release);\n                page.store(0);', SOURCE)
 
     def test_shift_cycles_modes(self):
-        self.assertIn("levelsMode.store((levelsMode.load() + 1) % 7);", SOURCE)
+        self.assertIn("levelsMode.store((levelsMode.load() + 1) % levelsModeCount);", SOURCE)
 
 if __name__ == "__main__":
     unittest.main()

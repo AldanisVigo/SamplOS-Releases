@@ -71,7 +71,8 @@ public:
     void clearPerformanceFocus();
     static constexpr size_t instrumentParameters = 35;
     struct InstrumentVoice;
-    bool drawInstrumentPanel(juce::Graphics&, uint32_t uid, const float* values, const SamplOSEditorFrameV1&) const;
+    bool drawInstrumentPanel(juce::Graphics&, uint32_t uid, int sequence, const float* values, const SamplOSEditorFrameV1&) const;
+    bool instrumentHasActivity(uint32_t uid, int sequence) const noexcept;
     size_t instrumentCount() const noexcept;
     uint32_t instrumentId(size_t index) const noexcept;
     int instrumentIndex(uint32_t uid) const noexcept;
@@ -83,7 +84,7 @@ public:
     void instrumentDefaults(uint32_t uid, int preset, float* values) const noexcept;
     std::shared_ptr<InstrumentVoice> makeInstrumentPreview(uint32_t uid, const float* values) const;
     static void previewInstrumentNote(InstrumentVoice&, int note, int velocity) noexcept;
-    InstrumentVoice* startInstrument(uint32_t uid, int note, int velocity, const float* values) noexcept;
+    InstrumentVoice* startInstrument(uint32_t uid, int note, int velocity, const float* values, int sequence = -1) noexcept;
     static void syncInstrument(InstrumentVoice*, const float* previous, const float* values) noexcept;
     static void releaseInstrument(InstrumentVoice*) noexcept;
     static void stopInstrument(InstrumentVoice*&) noexcept;

@@ -3,11 +3,11 @@ ROOT=pathlib.Path(__file__).resolve().parents[1]
 CPP=(ROOT/'src/opensampl/opensampl_app.cpp').read_text()
 H=(ROOT/'src/opensampl/opensampl_app.h').read_text()
 class LevelsTests(unittest.TestCase):
-    def test_seven_mode_names(self):
-        for mode in ['PITCH','VELOCITY','RATCHET','SCALES','CHORDS','PROGRESSIONS','PATTERNS']:
+    def test_mode_names(self):
+        for mode in ['PITCH','VELOCITY','RATCHET','SCALES','CHORDS','PROGRESSIONS','PATTERNS','ARPEGGIATOR']:
             self.assertIn('"'+mode+'"',CPP)
     def test_shift_cycles_modes(self):
-        self.assertIn('levelsMode.store((levelsMode.load() + 1) % 7)',CPP)
+        self.assertIn('levelsMode.store((levelsMode.load() + 1) % levelsModeCount)',CPP)
     def test_source_pad_captured(self):
         self.assertIn('levelsSourcePad.store(selectedPad.load())',CPP)
     def test_pitch_and_velocity_event(self):

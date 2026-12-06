@@ -8,7 +8,8 @@
 namespace {
 constexpr std::array<int, 6> loopBars {2, 4, 8, 16, 32, 64};
 constexpr std::array<const char*, 7> inputNames {"OFF", "REAR L/R", "MIC", "USB", "USB INTERFACE", "REAR L MONO", "REAR R MONO"};
-constexpr std::array<int, 5> inputOptions {3, 5, 6, 1, 2};
+constexpr int resampleInstrument = -1;
+constexpr std::array<int, 6> inputOptions {3, 5, 6, 1, 2, resampleInstrument};
 constexpr auto holdTime = std::chrono::seconds(1);
 constexpr float pcmScale = 1.f / 32768.f;
 
@@ -24,14 +25,26 @@ float& parameterValue(opensampl_instruments::MixerInsert& fx, int parameter) {
 }
 }
 
+int64_t OpenSamplApp::looperArrangementStartTick() const noexcept {
+    return arrangerRecordStartTick(int64_t(playlistCursorBar.load()) * projectBarTicks() +
+                                   playlistFineOffset.load());
+}
+
 void OpenSamplApp::startLooper() {
-    if (studioMode.load() || captureState.load() != 0 || mixExportActive.load()) {
+    const bool withArrangement = looperArrangementEnabled.load(std::memory_order_relaxed);
+    if (studioMode.load() || captureState.load() != 0 || mixExportActive.load() ||
+        typedArrangementEnabled.load() || (withArrangement && recording.load())) {
         looperMessage = "AUDIO ENGINE BUSY";
         return;
     }
     const auto source = arrangerInputSource.load(std::memory_order_acquire);
-    if (source == ArrangerInputSource::Off || arrangerInputSourceRequest.load() >= 0 ||
-        (source == ArrangerInputSource::Usb && arrangerUsbInput.state() != UsbStreamState::Running)) {
+    if (looperResampleInstrument.load(std::memory_order_relaxed)) {
+        if (!std::atomic_load(&sequenceInstruments[size_t(activePattern.load())])) {
+            looperMessage = "SELECT AN INSTRUMENT FIRST";
+            return;
+        }
+    } else if (source == ArrangerInputSource::Off || arrangerInputSourceRequest.load() >= 0 ||
+               (source == ArrangerInputSource::Usb && arrangerUsbInput.state() != UsbStreamState::Running)) {
         looperMessage = "INPUT NOT READY";
         return;
     }
@@ -45,7 +58,14 @@ void OpenSamplApp::startLooper() {
         next->state.store(countInEnabled.load() ? LooperState::CountIn : LooperState::Recording);
         looperClockReset.store(true, std::memory_order_relaxed);
         if (auto old = std::atomic_load(&looperTake)) retiredLooperTakes.push_back(std::move(old));
+        if (withArrangement) {
+            next->arrangementTick = looperArrangementStartTick();
+            next->arrangementStartPending.store(true, std::memory_order_relaxed);
+            audioWantedTick.store(next->arrangementTick, std::memory_order_release);
+            playlistMode.store(true, std::memory_order_relaxed);
+        }
         std::atomic_store(&looperTake, std::move(next));
+        if (withArrangement) playing.store(true, std::memory_order_release);
         looperMessage.clear();
     } catch (const std::bad_alloc&) {
         looperMessage = "NOT ENOUGH LOOP MEMORY";
@@ -101,8 +121,10 @@ void OpenSamplApp::queueLooperExport(LooperDestination destination, int pad) {
         looperOverdubEnabled.store(false, std::memory_order_relaxed);
         take->state.compare_exchange_strong(state, LooperState::Playing, std::memory_order_release);
     }
-    const auto tick = playing.load() ? midiAbsoluteTick.load() :
-        int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
+    const auto tick = destination == LooperDestination::Arranger && take->arrangementTick >= 0
+        ? take->arrangementTick
+        : playing.load() ? midiAbsoluteTick.load()
+        : int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
     const int track = playlistTrack.load();
     take->exportReady.store(false, std::memory_order_relaxed);
     take->exportFreeze.store(true, std::memory_order_release);
@@ -199,8 +221,18 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
     }
     auto take = std::atomic_load(&looperTake);
     const auto state = take ? take->state.load(std::memory_order_acquire) : LooperState::Paused;
+    const auto stopBacking = [&] {
+        if (!take || take->arrangementTick < 0 || state == LooperState::Paused) return;
+        playing.store(false, std::memory_order_release);
+        arrangerSeekTick.store(-1, std::memory_order_relaxed);
+        stopMonitorRequested.store(true, std::memory_order_relaxed);
+        silenceMixFxRequested.store(true, std::memory_order_release);
+        stopGeneration.fetch_add(1, std::memory_order_release);
+    };
     if (pressed && button(SurfaceButton::Stop)) {
+        if (open) stopBacking();
         if (take) {
+            take->arrangementStartPending.store(false, std::memory_order_relaxed);
             take->manualOverdubQueued.store(false, std::memory_order_relaxed);
             take->state.store(LooperState::Paused, std::memory_order_release);
             take->rewind.store(true, std::memory_order_release);
@@ -241,6 +273,7 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
             if (take->hasUndo.load(std::memory_order_acquire)) {
                 take->undoRequested.store(true, std::memory_order_release);
             } else if (!take->undoRequested.load(std::memory_order_acquire)) {
+                stopBacking();
                 take->state.store(LooperState::Paused, std::memory_order_release);
                 retiredLooperTakes.push_back(take);
                 std::atomic_store(&looperTake, std::shared_ptr<LooperTake>{});
@@ -251,6 +284,7 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
     if (looperEraseConfirm) {
         if (pressed && button(SurfaceButton::TopRight)) {
             if (take) {
+                stopBacking();
                 take->state.store(LooperState::Paused);
                 retiredLooperTakes.push_back(take);
                 std::atomic_store(&looperTake, std::shared_ptr<LooperTake>{});
@@ -322,13 +356,23 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
         return true;
     }
 
+    if (looperResampleInstrument.load(std::memory_order_relaxed) && !shiftHeld.load() &&
+        event.pad >= 0 && event.pad < 16 && midiKind == 0x90 && event.midi.value &&
+        std::atomic_load(&sequenceInstruments[size_t(activePattern.load())])) return false;
+
     if (pressed && button(SurfaceButton::TopLeft)) looperOpen.store(false, std::memory_order_release);
     else if (pressed && button(SurfaceButton::TopRight) && shiftHeld.load()) {
         looperExportOpen = true;
         looperMessage.clear();
     } else if (pressed && (button(SurfaceButton::TopRight) || button(SurfaceButton::PadFx))) looperRackOpen = true;
-    else if (pressed && button(SurfaceButton::TopMiddle)) looperMonitor.store(!looperMonitor.load());
-    else if (pressed && button(SurfaceButton::Erase) && take) looperEraseConfirm = true;
+    else if (pressed && button(SurfaceButton::TopMiddle)) {
+        if (shiftHeld.load()) {
+            const bool enable = !looperArrangementEnabled.load(std::memory_order_relaxed);
+            looperArrangementEnabled.store(enable, std::memory_order_relaxed);
+            if (enable && !playing.load())
+                audioWantedTick.store(looperArrangementStartTick(), std::memory_order_release);
+        } else looperMonitor.store(!looperMonitor.load());
+    } else if (pressed && button(SurfaceButton::Erase) && take) looperEraseConfirm = true;
     else if (pressed && button(SurfaceButton::SampleRecord)) {
         if (!take) startLooper();
         else if (state == LooperState::ManualOverdub) {
@@ -361,7 +405,8 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
         looperBarsIndex = int(event.input.value) * int(loopBars.size()) / 128;
     } else if (!take && control(SurfaceControl::K3)) {
         const auto next = inputOptions[size_t(event.input.value) * inputOptions.size() / 128];
-        arrangerInputSourceRequest.store(next, std::memory_order_release);
+        looperResampleInstrument.store(next == resampleInstrument, std::memory_order_release);
+        if (next != resampleInstrument) arrangerInputSourceRequest.store(next, std::memory_order_release);
         looperMessage.clear();
     }
     return true;
@@ -427,7 +472,8 @@ float OpenSamplApp::looperClick(LooperTake* take, double beatFrames, int barBeat
     return sample;
 }
 
-void OpenSamplApp::mixLooper(LooperTake& take, int32_t inputL, int32_t inputR, float& left, float& right) {
+void OpenSamplApp::mixLooper(LooperTake& take, float inputL, float inputR, bool monitorInput,
+                            float& left, float& right) {
     auto state = take.state.load(std::memory_order_relaxed);
     const size_t frames = take.pcm.size() / 2;
     if (take.rewind.load(std::memory_order_relaxed) && take.rewind.exchange(false, std::memory_order_relaxed)) {
@@ -473,9 +519,8 @@ void OpenSamplApp::mixLooper(LooperTake& take, int32_t inputL, int32_t inputR, f
     const bool recordingLoop = state == LooperState::Recording;
     const bool overdubbing = state == LooperState::Overdub || state == LooperState::ManualOverdub;
     const bool playingLoop = state == LooperState::Playing || overdubbing;
-    const bool monitoring = looperMonitor.load(std::memory_order_relaxed);
-    float sourceL = 0.f, sourceR = 0.f;
-    if (recordingLoop || overdubbing || monitoring) processLooperInput(inputL, inputR, sourceL, sourceR);
+    float sourceL = inputL, sourceR = inputR;
+    if (recordingLoop || overdubbing || monitorInput) processLooperInput(sourceL, sourceR);
     float l = 0.f, r = 0.f;
     if (recordingLoop || playingLoop) {
         const size_t at = 2 * take.cursor;
@@ -544,13 +589,11 @@ void OpenSamplApp::mixLooper(LooperTake& take, int32_t inputL, int32_t inputR, f
             if (recordingLoop && take.cursor) take.progress.store(take.cursor, std::memory_order_relaxed);
         }
     }
-    if (state != LooperState::Paused || monitoring)
-        mixLooperSignal(l, r, sourceL, sourceR, monitoring, left, right);
+    if (state != LooperState::Paused || monitorInput)
+        mixLooperSignal(l, r, sourceL, sourceR, monitorInput, left, right);
 }
 
-void OpenSamplApp::processLooperInput(int32_t inputL, int32_t inputR, float& l, float& r) {
-    l = float(inputL) / 2147483648.f;
-    r = float(inputR) / 2147483648.f;
+void OpenSamplApp::processLooperInput(float& l, float& r) {
     if (looperInputFx.hasActiveSlots) looperInputFx.processPrepared(l, r, float(audio_rate));
 }
 
@@ -627,21 +670,32 @@ void OpenSamplApp::drawLooper(juce::Graphics& g) {
         state == LooperState::Recording ? "RECORDING" : state == LooperState::Overdub || state == LooperState::ManualOverdub ? "OVERDUB" :
         take->manualOverdubQueued.load() ? "OVERDUB QUEUED" :
         state == LooperState::Playing ? "PLAYING" : "STOPPED";
-    label(looperMonitor.load() ? "B1 BACK     B2 MON ON     B3 INSERTS" : "B1 BACK     B2 MON OFF     B3 INSERTS",
+    const bool resampling = looperResampleInstrument.load(std::memory_order_relaxed);
+    label(resampling ? "B1 BACK     INSTR LIVE     B3 INSERTS" :
+          looperMonitor.load() ? "B1 BACK     B2 MON ON     B3 INSERTS" : "B1 BACK     B2 MON OFF     B3 INSERTS",
           12, 37, 296, 20, 10.f, accent);
     card(g, {12.f, 62.f, 296.f, 135.f});
     label(status, 25, 72, 150, 28, 17.f, accent);
     const bool counting = state == LooperState::CountIn;
-    const int count = counting ? std::clamp(4 - looperBeat.load(std::memory_order_relaxed), 1, 4) : 0;
+    const int count = !counting ? 0 : take->arrangementTick >= 0
+        ? std::max(1, countInRemaining.load(std::memory_order_relaxed))
+        : std::clamp(4 - looperBeat.load(std::memory_order_relaxed), 1, 4);
     opensampl_display::transportRhythm(g, metronomeEnabled.load(), state != LooperState::Paused,
         countInEnabled.load(), count, bpm.load(), accent, 77.f);
     const auto source = arrangerInputSource.load();
     label(looperOverdubEnabled.load() ? "K1 OD ON" : "K1 OD OFF", 25, 103, 80, 18, 10.f, ink);
     label("K2  " + juce::String(loopBars[size_t(looperBarsIndex)]) + " BARS", 111, 103, 81, 18, 10.f, ink);
-    label("K3  " + juce::String(inputNames[size_t(source)]), 195, 103, 101, 18, 10.f, ink);
-    constexpr int waveLeft = 25, waveWidth = 270, waveMid = 158;
+    if (resampling) {
+        label("K3  RESAMPLE", 195, 103, 101, 18, 10.f, ink);
+        label("ACTIVE INSTRUMENT", 187, 117, 111, 12, 9.f, ink);
+    } else {
+        label("K3  " + juce::String(inputNames[size_t(source)]), 195, 103, 101, 18, 10.f, ink);
+    }
+    label(looperArrangementEnabled ? "SHIFT+B2  ARRANGER ON" : "SHIFT+B2  ARRANGER OFF",
+          25, 117, 158, 12, 9.f, accent);
+    constexpr int waveLeft = 25, waveWidth = 270, waveMid = 160;
     g.setColour(background);
-    g.fillRoundedRectangle(float(waveLeft), 127.f, float(waveWidth), 59.f, 4.f);
+    g.fillRoundedRectangle(float(waveLeft), 131.f, float(waveWidth), 55.f, 4.f);
     g.setColour(border);
     g.drawHorizontalLine(waveMid, float(waveLeft), float(waveLeft + waveWidth));
     if (take) {

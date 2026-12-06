@@ -34,4 +34,63 @@ int main(){
  assert(onset>=0 && onset<4096 && edge.velocity<=127);
  assert(onset+(edge.durationMicro>0 ? edge.durationMicro : edge.length*16)<=4096);
 
+ Editor moved;
+ moved.notes = {
+     {1, 0, 60, 8, 4, 100, 3, 5, 0, true},
+     {2, 0, 64, 16, 16, 100, 3, 11, 33, true},
+     {3, 0, 67, 8, 16, 100, 4, 0, 0, true}
+ };
+ constexpr int sequenceEnd = 32 * microticks_per_bar;
+ assert(moved.moveSelected(sequenceEnd, 3, sequenceEnd) == sequenceEnd - 167);
+ assert(moved.notes[1].start * 16 + moved.notes[1].fine == sequenceEnd - 33);
+ assert(moved.moveSelected(16, 3, sequenceEnd) == -1);
+ assert(moved.notes[2].start == 8 && moved.notes[2].fine == 0);
+ assert(moved.moveSelected(-sequenceEnd, 3, sequenceEnd) == 0);
+ assert(moved.notes[1].start == 8 && moved.notes[1].fine == 6);
+ assert(moved.undo());
+ assert(moved.notes[1].start * 16 + moved.notes[1].fine == sequenceEnd - 33);
+
+ for (const int division : {8, 16, 32, 64, 12, 24, 48, 96, 128}) {
+     for (const int swing : {50, 67, 75}) {
+         int count = 0;
+         for (int tick = 0; tick < 2 * microticks_per_bar; ++tick) {
+             const auto hit = repeatHitAt(tick, division, swing);
+             if (hit.tick < 0) continue;
+             assert(hit.tick == (count * microticks_per_bar + division / 2) / division);
+             assert(hit.duration > 0);
+             ++count;
+         }
+         assert(count == 2 * division);
+     }
+ }
+ // A doubled triplet Ratchet shares the slower roll's anchors even with swing.
+ for (int tick = 0; tick < microticks_per_bar; ++tick) {
+     const auto base = repeatHitAt(tick, 24, 67, 2);
+     if (base.tick < 0) continue;
+     const auto overlay = repeatHitAt(tick, 48, 67, 2);
+     assert(overlay.tick == base.tick && overlay.duration < base.duration);
+ }
+ assert(repeatHitAt(256, 16, 50).tick == 256);
+ assert(repeatHitAt(256, 16, 67).tick < 0);
+ assert(repeatHitAt(swing_phase(256, 67), 16, 67).tick == 256);
+ moved.notes[0].pan = -80;
+ moved.notes[1].pan = 50;
+ assert(moved.panSelected(3, -30, true));
+ assert(moved.notes[0].pan == -100 && moved.notes[1].pan == 20 && moved.notes[2].pan == 0);
+ assert(moved.panSelected(3, 45));
+ assert(moved.notes[0].pan == 45 && moved.notes[1].pan == 45);
+ assert(!moved.panSelected(3, 45));
+
+ Editor snapped;
+ snapped.notes = {{1, 0, 60, 8, 4, 100, 3, 5, 0, true},
+                  {2, 0, 64, 16, 4, 100, 3, 11, 0, true}};
+ assert(snapped.moveSelected(256, 3, 1024, 256) == 256);
+ assert(snapped.notes[1].start * 16 + snapped.notes[1].fine == 390);
+ assert(snapped.moveSelected(1, 3, 1024) == 257);
+ assert(snapped.moveSelected(-256, 3, 1024, 256) == 256);
+ assert(snapped.moveSelected(1024, 3, 1024, 256) == 768);
+ assert(snapped.moveSelected(1, 3, 1024) == 769);
+ assert(snapped.moveSelected(256, 3, 1024, 256) == -1);
+ assert(snapped.notes[1].start * 16 + snapped.notes[1].fine == 903);
+
 }

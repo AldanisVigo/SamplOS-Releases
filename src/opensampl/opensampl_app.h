@@ -201,7 +201,7 @@ private:
     std::atomic<int> gridCursor {0}; // 1/64-note ticks
     static constexpr int gridCutTool = 13, gridDrawTool = 14, gridHumanizeTool = 15,
         gridSelectAllTool = 16, gridRangeTool = 17, gridVelocityTool = 18,
-        gridLegatoTool = 19, gridPanTool = 20, gridToolCount = 21;
+        gridLegatoTool = 19, gridPanTool = 20, gridLengthTool = 21, gridMoveTool = 22, gridToolCount = 23;
     int gridEditPattern = -1, gridEditTool = 0, gridPan = 0;
     int gridRangeStart = 1, gridRangeEnd = 1;
     bool gridRangeRowOnly = false;
@@ -234,28 +234,47 @@ private:
     void drawDrumIconPicker(juce::Graphics&);
     void focusPianoRoll();
     std::atomic<int> gridPitchTop {63}; // highest visible piano pitch
-    std::atomic<bool> gridAdditive {false}; // multi-note selection
+    std::vector<int> gridSelectionBeforeDrag; // Sorted IDs from before an additive gesture.
+    void moveGridSelection(int microsteps, int grid = 0);
+    void moveGridSelectionBySteps(int steps, bool fine = false);
     std::vector<StepEdit> undoSteps, redoSteps;
     std::atomic<bool> shiftHeld {false};
     std::array<int, 2> trimKnobPosition {{-1, -1}}; // surface thread
-    std::atomic<bool> noteRepeatHeld {false};
-    std::atomic<int> noteRepeatDivision {0}; // Stored rate: 0 off, denominator 4..128
-    int activeNoteRepeatDivision() const noexcept {
-        return noteRepeatHeld.load(std::memory_order_relaxed)
-            ? noteRepeatDivision.load(std::memory_order_relaxed) : 0;
+    std::atomic<bool> noteRepeatHeld {false}, noteRepeatLatched {false};
+    std::atomic<int> noteRepeatDivision {16};
+    Clock::time_point noteRepeatPressedAt {};
+    bool noteRepeatUsed = false; // surface thread only
+    bool noteRepeatActive() const noexcept {
+        return noteRepeatHeld.load(std::memory_order_relaxed) || noteRepeatLatched.load(std::memory_order_relaxed);
     }
+    int activeNoteRepeatDivision() const noexcept {
+        return noteRepeatActive() ? noteRepeatDivision.load(std::memory_order_relaxed) : 0;
+    }
+    static constexpr std::array<int, 8> repeatRates {8, 16, 32, 64, 12, 24, 48, 96};
+    static constexpr bool repeatIsTriplet(int division) { return division % 3 == 0; }
+    static constexpr int repeatTripletRate(int division) {
+        return repeatIsTriplet(division) ? division : std::clamp(division, 8, 64) * 3 / 2;
+    }
+    static constexpr int repeatButtonDivision(int button, int selected) {
+        const bool triplet = repeatIsTriplet(selected);
+        const int first = selected == (triplet ? 96 : 64) ? 1 : 0;
+        return repeatRates[size_t((triplet ? 4 : 0) + first + button)];
+    }
+    void stepRepeatRate(int delta);
+    static constexpr int levelsArpMode = 7;
+    static constexpr int levelsModeCount = levelsArpMode + 1;
+    int lastArpPad = -1; // audio thread only
+
     std::array<std::atomic<unsigned>,128> padVelocity {};
-    std::array<bool, 128> repeatRecorded {}; // audio thread only
-    std::array<double,128> repeatFramesLeft {}; // audio thread only
+    double idleRepeatPhase = 0.0; // audio thread only
+    int idleRepeatTick = 0;
     // Single-producer (audio), single-consumer (service) bounded repeat-note queue.
-    // No allocations or locks in the audio callback.
     struct RepeatNoteEvent {
-        int pad, velocity, microtick, pattern, division, grid, pitch;
+        int pad, velocity, microtick, pattern, duration, pitch;
         uint64_t renderTick;
         unsigned stopGeneration;
         uint64_t clipId;
         int64_t absoluteTick;
-        bool first;
     };
     static constexpr unsigned repeatQueueCapacity = 2048;
     std::array<RepeatNoteEvent, repeatQueueCapacity> repeatQueue {};
@@ -1107,7 +1126,7 @@ private:
     std::array<bool, 16> levelsRepeatArmed {}; // audio thread only
     std::atomic<int> levelsHeldRatchet {-1}; // momentary roll, -1 when released
     std::atomic<int> levelsRatchetVelocity {100};
-    // Each held Ratchet pad has its own clock. Other pads cannot interrupt it.
+    // Free-running Ratchet clocks for stopped audition and Ratchet alone.
     std::array<double, 16> ratchetPadFramesLeft {}; // audio thread only
     std::array<bool, 16> ratchetPadArmed {}; // audio thread only
     std::atomic<int> levelsHeldPattern {-1}; // -1 stops held pattern playback
@@ -1765,6 +1784,8 @@ private:
         std::atomic<LooperState> state {LooperState::CountIn};
         const double beatFrames;
         const int barBeats;
+        int64_t arrangementTick = -1; // Set before publishing the take.
+        std::atomic<bool> arrangementStartPending {false};
         std::array<std::atomic<int>, waveformBins> peaks {};
         std::atomic<size_t> progress {0}, playhead {0};
         size_t waveformBin = waveformBins;
@@ -1799,6 +1820,8 @@ private:
     bool looperRackOpen = false, looperFxDetail = false, looperEditingInput = false;
     int looperBarsIndex = 1, looperSlot = 0, looperParameter = 0;
     bool looperEraseConfirm = false;
+    std::atomic<bool> looperArrangementEnabled {false};
+    std::atomic<bool> looperResampleInstrument {false};
     enum class LooperDestination { SD, Pad, Arranger };
     struct LooperExport {
         std::shared_ptr<LooperTake> take;
@@ -1815,12 +1838,13 @@ private:
     bool looperSurface(const SurfaceEvent&);
     void serviceLooper();
     void drawLooper(juce::Graphics&);
+    int64_t looperArrangementStartTick() const noexcept;
     void startLooper();
     bool prepareLooperUndo(LooperTake&);
     void prepareLooperFx(float tempo, const opensampl_knob_fx::ExternalFx::RackState* plugins);
     float looperClick(LooperTake*, double beatFrames, int barBeats, bool enabled);
-    void processLooperInput(int32_t inputL, int32_t inputR, float& l, float& r);
+    void processLooperInput(float& l, float& r);
     void mixLooperSignal(float l, float r, float inputL, float inputR, bool monitor, float& left, float& right);
-    void mixLooper(LooperTake&, int32_t inputL, int32_t inputR, float& left, float& right);
+    void mixLooper(LooperTake&, float inputL, float inputR, bool monitorInput, float& left, float& right);
 
 };

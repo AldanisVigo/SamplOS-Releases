@@ -15,7 +15,14 @@ int onset(const midi_grid::Note& note) {
 void OpenSamplApp::openGridEditTool(int tool, int pattern) {
     gridEditTool = tool;
     gridEditPattern = pattern;
-    if (tool == gridPanTool) gridPan = 0;
+    if (tool == gridPanTool) {
+        // The grid button handler already holds editMutex.
+        const auto& notes = midiEditor.notes;
+        const auto selected = std::find_if(notes.begin(), notes.end(), [pattern](const auto& note) {
+            return note.pattern == pattern && note.selected;
+        });
+        gridPan = selected != notes.end() ? selected->pan : 0;
+    }
     if (tool == gridRangeTool) {
         gridRangeStart = gridRangeEnd = std::clamp(
             gridCursor.load() * microticksPerGridTick / sequenceBarTicks(pattern) + 1,
@@ -95,14 +102,7 @@ bool OpenSamplApp::gridEditToolSurface(const SurfaceEvent& event) {
     }
 
     if (tool == gridPanTool) {
-        bool changed = false;
-        for (auto& note : editor.notes) {
-            if (inPattern(note) && note.selected && note.pan != gridPan) {
-                note.pan = gridPan;
-                changed = true;
-            }
-        }
-        if (changed) publishMidi();
+        if (editor.panSelected(pattern, gridPan)) publishMidi();
         return true;
     }
     const int end = sequenceLengthTicks(pattern);

@@ -858,6 +858,22 @@ void OpenSamplApp::setRecordGridTicks(int ticks) {
     recordGridTicks.store(ticks, std::memory_order_relaxed);
 }
 
+// The grid surface holds editMutex while editing the model.
+void OpenSamplApp::moveGridSelection(int microsteps, int grid) {
+    const int pattern = activePattern.load();
+    const int onset = midiEditor.moveSelected(microsteps, pattern, sequenceLengthTicks(pattern), grid);
+    if (onset < 0) return;
+    gridCursor.store(onset / 16);
+    publishMidi();
+}
+
+void OpenSamplApp::moveGridSelectionBySteps(int steps, bool fine) {
+    const int grid = !fine && recordQuantizeEnabled.load(std::memory_order_relaxed)
+        ? midiEditor.quantizeTicks * 16 : 0;
+    const int step = fine ? 1 : grid > 0 ? grid : gridZoom.load() * 16;
+    moveGridSelection(steps * step, grid);
+}
+
 void OpenSamplApp::publishMidi() {
     auto snapshot = std::make_shared<MidiPlayback>();
     snapshot->notes = midiEditor.notes;
@@ -1749,7 +1765,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         if (voice.instrument->externalUid) {
             voice.active = false;
             voice.pluginVoice = externalKnobFx.startInstrument(voice.instrument->externalUid,
-                voice.synthNote, int(velocity), voice.instrument->controls.data());
+                voice.synthNote, int(velocity), voice.instrument->controls.data(), voice.instrumentSequence);
             if (!voice.pluginVoice) {
                 if (voiceIndex >= 128)
                     idleMidiVoiceMask[(voiceIndex - 128) / 64] |= uint64_t(1) << ((voiceIndex - 128) % 64);
@@ -2216,7 +2232,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const int64_t vocalStart = arrangerVocalStartTick.exchange(-1, std::memory_order_acq_rel);
     const bool startingVocal = vocalStart >= 0 && captureState.load(std::memory_order_acquire) == 1;
     const int64_t seek = arrangerSeekTick.exchange(-1, std::memory_order_acq_rel);
-    const int64_t position = startingVocal ? vocalStart : seek;
+    const auto looperForBlock = std::atomic_load(&looperTake);
+    const bool startingLooperArrangement = looperForBlock && playing.load(std::memory_order_acquire) &&
+        looperForBlock->arrangementStartPending.exchange(false, std::memory_order_acq_rel);
+    const int64_t position = startingVocal ? vocalStart :
+        startingLooperArrangement ? looperForBlock->arrangementTick : seek;
     if (requestedStop != lastStopGeneration || position >= 0) {
         lastStopGeneration = requestedStop;
         // STOP may still be pending when the performer presses REC and strikes
@@ -2315,7 +2335,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             lastTrigger[pad] = event;
             // An active repeat uses the transport scheduler for its initial
             // strike as well, including count-in, to avoid a doubled attack.
-            if (!(normalPadRepeat && repeatTransportRunning && held[pad].load(std::memory_order_relaxed))) {
+            if (!(normalPadRepeat && (repeatTransportRunning || held[pad].load(std::memory_order_relaxed)))) {
                 const int track = playlistMode.load(std::memory_order_relaxed) ? liveUsbTrack() : -1;
                 const int pitch = triggerPitch[pad].load(std::memory_order_relaxed);
                 // The instrument editor encodes an absolute MIDI note in the
@@ -2324,8 +2344,6 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                            track, track >= 0 ? activePattern.load(std::memory_order_relaxed) : -1,
                            0, false, pitch < 0 ? -pitch - 1 : -1);
             }
-            repeatFramesLeft[pad] = 0.0;
-            repeatRecorded[pad] = false;
         }
     }
     renderExternalMidi(mixExportActive.load(std::memory_order_relaxed));
@@ -2470,17 +2488,41 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         mainSampleRecorder.load(std::memory_order_relaxed) && captureState.load(std::memory_order_relaxed) <= 1;
     const bool inputMonitorEnabled = (arrangerInputMonitor.load(std::memory_order_relaxed) || padRecorderMonitor) &&
         !arrangerInputMute.load(std::memory_order_relaxed);
-    if (mixFxStopped && !stoppedThisBlock && (survivingVoices || startingVocal || exportForBlock ||
+    const bool arpMode = page.load(std::memory_order_relaxed) == 9 &&
+        levelsMode.load(std::memory_order_relaxed) == levelsArpMode;
+    const int arpRate = noteRepeatDivision.load(std::memory_order_relaxed);
+    const bool arpHeld = arpMode && std::any_of(levelsPadHeld.begin(), levelsPadHeld.end(),
+        [](const auto& pad) { return pad.load(std::memory_order_relaxed); });
+    if (!arpHeld) lastArpPad = -1;
+    const bool idleRepeat = !exportForBlock && !repeatTransportRunning &&
+        (arpHeld || (normalPadRepeat && std::any_of(held.begin(), held.end(),
+            [](const auto& pad) { return pad.load(std::memory_order_relaxed); })));
+    if (!idleRepeat) {
+        idleRepeatPhase = 0.0;
+        idleRepeatTick = 0;
+    }
+    const bool mixHasActivity = survivingVoices || startingVocal || exportForBlock || idleRepeat ||
         levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
-        (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderMonitor))))
+        (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderMonitor));
+    if (startingLooperArrangement || (mixFxStopped && !stoppedThisBlock && mixHasActivity))
         mixFxStopped = false;
     if (!mixFxStopped) stopMonitorUntilActivity = false;
-    const auto loopTake = exportForBlock ? nullptr : std::atomic_load(&looperTake);
+    // A published take can arrive before the surface has started transport.
+    // Only capture it after this callback has applied its Arranger seek.
+    const auto loopTake = exportForBlock || (looperForBlock &&
+        looperForBlock->arrangementStartPending.load(std::memory_order_relaxed)) ? nullptr : looperForBlock;
     const auto loopState = loopTake ? loopTake->state.load(std::memory_order_relaxed) : LooperState::Paused;
     const bool loopCountIn = loopState == LooperState::CountIn;
+    const bool arrangerLoopCountIn = loopCountIn && loopTake->arrangementTick >= 0;
+    const bool looperArrangement = loopTake && loopTake->arrangementTick >= 0 &&
+        loopState != LooperState::Paused && playing.load(std::memory_order_relaxed);
     const bool renderLoop = loopTake && (loopState != LooperState::Paused ||
         loopTake->undoRequested.load(std::memory_order_relaxed) || loopTake->exportFreeze.load(std::memory_order_relaxed));
-    const bool monitorLooper = !exportForBlock && looperMonitor.load(std::memory_order_relaxed) &&
+    const bool resampleLooperInstrument = renderLoop && looperResampleInstrument.load(std::memory_order_acquire);
+    const int looperInstrumentSequence = resampleLooperInstrument ? activePattern.load(std::memory_order_relaxed) : -1;
+    const auto looperInstrument = resampleLooperInstrument
+        ? std::atomic_load(&sequenceInstruments[size_t(looperInstrumentSequence)]) : nullptr;
+    const bool monitorLooper = !exportForBlock && !looperResampleInstrument.load(std::memory_order_relaxed) && looperMonitor.load(std::memory_order_relaxed) &&
         (looperOpen.load(std::memory_order_relaxed) || renderLoop);
     const bool processLooper = renderLoop || monitorLooper;
     const bool loopClickOn = renderLoop && loopState != LooperState::Paused &&
@@ -2791,7 +2833,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             arrangerSidechainSources |= chain.sidechainSources;
         }
     }
-    const auto songClips = classicSongOpen.load(std::memory_order_relaxed) && !mixExportActive.load()
+    const auto songClips = !looperArrangement && classicSongOpen.load(std::memory_order_relaxed) && !mixExportActive.load()
         ? std::atomic_load(&classicSongPlayback) : nullptr;
     const auto playback = std::atomic_load(&playlistPlayback);
     const auto& playbackClips = playback->clips;
@@ -2809,6 +2851,10 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         const auto delay = uint64_t(swungOnset - onset);
         return !note.alreadyMonitored(renderedTick - std::min(renderedTick, delay), generation);
     };
+    std::array<int, 128> repeatedPitches;
+    repeatedPitches.fill(-1);
+    uint64_t repeatRenderTick = 0, repeatClipId = 0;
+    int repeatedPattern = -1;
     const auto triggerMidiNotes = [&](int pattern, int tick, int track, uint64_t clipId, uint64_t renderedTick) {
         if (pattern < 0 || size_t(pattern) >= midiNotesForBlock->byPattern.size()) return false;
         const auto& onsets = midiNotesForBlock->byPattern[size_t(pattern)];
@@ -2817,7 +2863,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                       [](const auto& note, int value) { return note.pair < value; });
         for (; onset != onsets.end() && onset->pair == pair; ++onset) {
             const auto& note = midiNotesForBlock->notes[onset->noteIndex];
-            if (note.lane >= 0 && note.lane < 128 && noteAtTick(note, tick, renderedTick, requestedStop))
+            if (note.lane < 0 || note.lane >= 128) continue;
+            // When overdubbing an existing hit, the live strike already
+            // sounded at this boundary. Leave the stored note unchanged.
+            if (renderedTick == repeatRenderTick && pattern == repeatedPattern && clipId == repeatClipId &&
+                repeatedPitches[size_t(note.lane)] == note.pitch) continue;
+            if (noteAtTick(note, tick, renderedTick, requestedStop))
                 startVoice(unsigned(note.lane), unsigned(note.velocity), true,
                            midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length,
                            note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan);
@@ -2833,17 +2884,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         return -1;
     };
     const auto playbackWindows = std::atomic_load(&audioWindows);
-    audioWantedTick.store(midiAbsoluteTick.load(std::memory_order_relaxed), std::memory_order_release);
+    const bool cueLooperArrangement = !playing.load(std::memory_order_relaxed) &&
+        looperOpen.load(std::memory_order_relaxed) && looperArrangementEnabled.load(std::memory_order_relaxed);
+    audioWantedTick.store(cueLooperArrangement ? looperArrangementStartTick() :
+        midiAbsoluteTick.load(std::memory_order_relaxed), std::memory_order_release);
     bool anySolo = false;
     for (const auto& channel : solo) if (channel.load(std::memory_order_relaxed)) { anySolo = true; break; }
     recordStage(0, 0); // legacy triggers, scheduling, and parameter snapshots
-    // Repeat is usually disabled. Avoid scanning all 128 pads on every audio
-    // frame (128 * audio_frames atomic reads per callback) in that common case.
-    // Reset counters once per buffer while disabled, preserving the old
-    // behavior when repeat is subsequently enabled.
-    // 16 Levels has its own repeat scheduler. A pad held across the page
-    // change must never also trigger an unpitched repeat during transport.
-    if (!normalPadRepeat) { repeatFramesLeft.fill(0.0); repeatRecorded.fill(false); }
     // Block-rate control snapshot: avoid repeated atomic loads on every audio
     // sample. No allocation, locks, or change to the signal-processing math.
     const auto inputSource = arrangerInputSource.load(std::memory_order_acquire);
@@ -2859,7 +2906,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const float masterGainForBlock = arrangerMasterGain.load(std::memory_order_relaxed);
     const float listeningVolume = master.load(std::memory_order_relaxed);
     const float volumeForBlock = exportForBlock ? 1.f : listeningVolume;
-    const bool playlistModeForBlock = exportForBlock || (!songClips && playlistMode.load(std::memory_order_relaxed));
+    const bool playlistModeForBlock = exportForBlock || looperArrangement || (!songClips && playlistMode.load(std::memory_order_relaxed));
     namespace kfx = opensampl_knob_fx;
     std::array<kfx::Setting, kfx::knobCount> knobFxForBlock {};
     if (playlistModeForBlock && playing.load(std::memory_order_relaxed)) {
@@ -3133,6 +3180,81 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     };
     updateTiming();
     constexpr float outputCeiling = .95f;
+    const int repeatTrack = playlistModeForBlock ? liveUsbTrack() : -1;
+    const auto* repeatClip = playlistModeForBlock
+        ? playback->find(levelsRecordClipId.load(std::memory_order_relaxed)) : nullptr;
+    const auto playPadRepeats = [&](midi_grid::RepeatHit hit, bool writeNotes, uint64_t renderedTick,
+                                    uint64_t clipId, int64_t absoluteTick, unsigned ratchetVelocity = 0) {
+        if (hit.tick < 0) return;
+        const int pattern = activePattern.load(std::memory_order_relaxed);
+        if (writeNotes) {
+            repeatRenderTick = renderedTick;
+            repeatClipId = clipId;
+            repeatedPattern = pattern;
+            repeatedPitches.fill(-1);
+        }
+        const bool ratchet = ratchetVelocity != 0;
+        const bool levelStrike = ratchet || arpMode;
+        const auto strike = [&](unsigned pad, unsigned velocity, int instrumentNote, int padPitch = 60) {
+            auto* voice = startVoice(pad, velocity, levelStrike, padPitch,
+                                     levelStrike ? (hit.duration + 15) / 16 : 0, levelStrike ? hit.duration : 0,
+                                     repeatTrack, repeatTrack >= 0 ? pattern : -1,
+                                     0, false, instrumentNote);
+            if (voice && (voice->instrument || slots[pad].gated.load(std::memory_order_relaxed)))
+                voice->durationSeconds = double(hit.duration) * 60.0 / (double(transportTempo) * 1024.0);
+            if (levelStrike) {
+                if (voice) levelVoiceStarts.fetch_add(1, std::memory_order_relaxed);
+                else levelMissingSamples.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (!writeNotes) return;
+            const int pitch = instrumentNote >= 0 ? instrumentNote :
+                std::clamp(midi_grid::drum_key_for_pad(int(pad)) + padPitch - 60, 0, 127);
+            if (voice) repeatedPitches[pad] = pitch;
+            const auto w = repeatWrite.load(std::memory_order_relaxed);
+            if (w - repeatRead.load(std::memory_order_acquire) >= repeatQueueCapacity) return;
+            repeatQueue[w % repeatQueueCapacity] = {
+                int(pad), int(velocity), hit.tick, pattern, hit.duration, pitch,
+                renderedTick, requestedStop, clipId, absoluteTick
+            };
+            repeatWrite.store(w + 1, std::memory_order_release);
+        };
+        if (ratchet) {
+            const auto source = unsigned(std::clamp(levelsSourcePad.load(std::memory_order_relaxed), 0, 127));
+            const bool instrument = bool(std::atomic_load(&sequenceInstruments[size_t(pattern)]));
+            strike(source, ratchetVelocity, instrument ? 60 : -1);
+            return;
+        }
+        if (arpMode) {
+            // Advance to the next held scale key, wrapping to the lowest.
+            const int count = int(levelsPadHeld.size());
+            for (int offset = 1; offset <= count; ++offset) {
+                const int key = (lastArpPad + offset) % count;
+                if (!levelsPadHeld[size_t(key)].load(std::memory_order_acquire)) continue;
+                lastArpPad = key;
+                levelsLastPad.store(key, std::memory_order_relaxed);
+                const auto source = unsigned(std::clamp(levelsSourcePad.load(std::memory_order_relaxed), 0, 127));
+                const bool instrument = bool(std::atomic_load(&sequenceInstruments[size_t(pattern)]));
+                const int note = std::clamp(60 + levelsRoot.load(std::memory_order_relaxed) +
+                    12 * levelsOctave.load(std::memory_order_relaxed) +
+                    levelScaleSemitone(levelsScale.load(std::memory_order_relaxed), key), 0, 127);
+                const auto velocity = unsigned(std::clamp(levelsPadVelocity[size_t(key)].load(std::memory_order_relaxed), 1, 127));
+                strike(source, velocity, instrument ? note : -1, instrument ? 60 :
+                    midi_grid::sampler_pitch_for_note(int(source), std::clamp(
+                        midi_grid::drum_key_for_pad(int(source)) + note - 60, 0, 127)));
+                return;
+            }
+            lastArpPad = -1;
+            return;
+        }
+        for (unsigned pad = 0; pad < held.size(); ++pad) {
+            if (!held[pad].load(std::memory_order_relaxed)) continue;
+            const auto velocity = padVelocity[pad].load(std::memory_order_relaxed);
+            if (!velocity) continue;
+            const int triggerNote = triggerPitch[pad].load(std::memory_order_relaxed);
+            const int instrumentNote = triggerNote < 0 ? -triggerNote - 1 : -1;
+            strike(pad, velocity, instrumentNote);
+        }
+    };
     const bool probeMix = mixProbeEnabled.load(std::memory_order_relaxed) && !exportForBlock;
     const unsigned profileFrame = probeMix ? callbackCount.load(std::memory_order_relaxed) % audio_frames : audio_frames;
     std::array<ProfileClock::duration, 3> profileTimes {};
@@ -3266,11 +3388,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             midiPhase = 0.0;
             beatFramesLeft = 0.0;
             // A count-in is for recording, not ordinary playback.
-            countInBeats = (recording.load(std::memory_order_relaxed) &&
-                            countInEnabled.load(std::memory_order_relaxed)) ? meter.beats : 0;
+            const bool countIn = arrangerLoopCountIn || (recording.load(std::memory_order_relaxed) &&
+                                  countInEnabled.load(std::memory_order_relaxed));
+            countInBeats = countIn ? meter.beats : 0;
             sequenceRecordReady.store(countInBeats == 0, std::memory_order_release);
             countInGraceWindow.store(false, std::memory_order_release);
-            repeatFramesLeft.fill(0.0);
             countInRemaining.store(countInBeats, std::memory_order_relaxed);
         }
         if (!running) {
@@ -3304,16 +3426,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 levelLoopFrames += beat * 4.0;
             }
         }
-        // Momentary ratchet: independent, simultaneous clocks per held pad.
-        // Note Repeat supplies the base subdivision. Pad 1 is the base groove;
-        // pads 2-16 overlay progressively faster rolls without stealing it.
-        // With Note Repeat off, each pad uses its original built-in subdivision.
-        const int ratchetKey = levelsHeldRatchet.load(std::memory_order_acquire); // last touched (UI only)
-        (void)ratchetKey;
-        if (page.load(std::memory_order_relaxed) == 9 &&
-            levelsMode.load(std::memory_order_relaxed) == 2) {
-            static constexpr int divisions[] = {1,2,3,4,6,8,12,16,24,32,48,64,80,96,112,128};
-            const int selectedRepeat = repeatDivisionForBlock;
+        static constexpr int ratchetDivisions[] {1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 80, 96, 112, 128};
+        const bool ratchetMode = page.load(std::memory_order_relaxed) == 9 &&
+            levelsMode.load(std::memory_order_relaxed) == 2;
+        const int selectedRepeat = repeatDivisionForBlock;
+        const bool syncedRatchet = ratchetMode && running && selectedRepeat > 0;
+        // Ratchet alone and stopped audition keep the existing pad-relative rolls.
+        if (ratchetMode && !syncedRatchet) {
             const double beat = double(audio_rate) * 60.0 /
                 double(transportTempo);
             for (int key = 0; key < 16; ++key) {
@@ -3329,10 +3448,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 }
                 // Pad 1 follows Note Repeat exactly; higher pads double/triple/
                 // quadruple/etc. the density, capped at 1/128-note resolution.
-                const int multiplier = key == 0 ? 1 : divisions[key];
                 const int count = selectedRepeat > 0
-                    ? std::min(128, selectedRepeat * multiplier)
-                    : divisions[key];
+                    ? std::min(128, selectedRepeat * ratchetDivisions[key])
+                    : ratchetDivisions[key];
                 if (ratchetPadFramesLeft[pad] <= 0.0) {
                     if (const uint64_t free = ~levelHitMask) {
                         const size_t index = size_t(__builtin_ctzll(free));
@@ -3483,8 +3601,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         countInBeats = 0;
                         countInRemaining.store(0, std::memory_order_relaxed);
                         midiPhase = 0.0;
-                        midiTick.store(0, std::memory_order_relaxed);
-                        repeatFramesLeft.fill(0.0);
+                        if (arrangerLoopCountIn) {
+                            auto expected = LooperState::CountIn;
+                            loopTake->state.compare_exchange_strong(expected, LooperState::Recording,
+                                                                    std::memory_order_release);
+                        } else {
+                            midiTick.store(0, std::memory_order_relaxed);
+                        }
                         sequenceRecordReady.store(true, std::memory_order_release);
                     }
                     beatFramesLeft += framesPerBeat;
@@ -3505,59 +3628,61 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     clickPhase += 6.283185307179586 * (clickAccent ? 1450.0 : 1000.0) / double(audio_rate);
                     --clickSamplesLeft;
                 } else { output[2 * frame] = 0; output[2 * frame + 1] = 0; }
-                continue;
-            }
-        // Schedule pad repeats on the audio thread for sample-accurate timing.
-        const int division = repeatDivisionForBlock;
-        if (normalPadRepeat) {
-        const double framesPerRepeat =
-            double(audio_rate) * 60.0 * 4.0 / (double(transportTempo) * division);
-        const bool ready = playing.load(std::memory_order_relaxed) && recording.load(std::memory_order_relaxed) &&
-            (sequenceRecordReady.load(std::memory_order_relaxed) || !countInEnabled.load(std::memory_order_relaxed));
-        for (unsigned pad = 0; pad < 128; ++pad) {
-            if (!held[pad].load(std::memory_order_relaxed)) {
-                repeatFramesLeft[pad] = 0.0;
-                repeatRecorded[pad] = false;
-                continue;
-            }
-            if (!ready) repeatRecorded[pad] = false;
-            if (repeatFramesLeft[pad] <= 0.0) {
-                const unsigned velocity = padVelocity[pad].load(std::memory_order_relaxed);
-                const int triggerNote = triggerPitch[pad].load(std::memory_order_relaxed);
-                const int instrumentNote = triggerNote < 0 ? -triggerNote - 1 : -1;
-                startVoice(pad, velocity, false, 60, 0, 0, performanceUsbTrack, performanceUsbSequence,
-                           0, false, instrumentNote);
-                if (ready) {
-                    const unsigned w = repeatWrite.load(std::memory_order_relaxed);
-                    const unsigned r = repeatRead.load(std::memory_order_acquire);
-                    if (w - r < repeatQueueCapacity) {
-                        repeatQueue[w % repeatQueueCapacity] = {
-                            int(pad), int(velocity), midiTick.load(std::memory_order_relaxed),
-                            activePattern.load(std::memory_order_relaxed), division,
-                            (!repeatRecorded[pad] || recordQuantizeEnabled.load(std::memory_order_relaxed))
-                                ? recordGridTicks.load(std::memory_order_relaxed) * 16 : 0,
-                            instrumentNote >= 0 ? instrumentNote : midi_grid::drum_key_for_pad(int(pad)),
-                            midiRenderTick.load(std::memory_order_relaxed), requestedStop,
-                            playlistModeForBlock ? levelsRecordClipId.load(std::memory_order_relaxed) : 0,
-                            midiAbsoluteTick.load(std::memory_order_relaxed),
-                            !repeatRecorded[pad]
-                        };
-                        repeatRecorded[pad] = true;
-                        repeatWrite.store(w + 1, std::memory_order_release);
-                    }
+                if (arrangerLoopCountIn && monitorLooper) {
+                    float left = float(output[2 * frame]) / 2147483648.0f;
+                    float right = left;
+                    mixLooper(*loopTake, float(inputL) / 2147483648.f, float(inputR) / 2147483648.f,
+                              true, left, right);
+                    output[2 * frame] = int32_t(double(std::clamp(left, -1.f, 1.f)) * 2147483647.0);
+                    output[2 * frame + 1] = int32_t(double(std::clamp(right, -1.f, 1.f)) * 2147483647.0);
                 }
-                repeatFramesLeft[pad] += framesPerRepeat;
+                continue;
             }
-            repeatFramesLeft[pad] -= 1.0;
-        }
-        }
-
             // The Arranger and sequences share quarter-note ticks. Each transport
             // converts those ticks to samples using its current tempo.
             const double framesPerMidiTick = double(audio_rate) * 60.0 / (double(transportTempo) * 1024.0);
             if (midiPhase <= 0.0) {
                 const uint64_t renderedTick = midiRenderTick.fetch_add(1, std::memory_order_relaxed) + 1;
                 const int tick = midiTick.load(std::memory_order_relaxed);
+                if ((normalPadRepeat || syncedRatchet || arpHeld) && !exportForBlock) {
+                    const int64_t absolute = midiAbsoluteTick.load(std::memory_order_relaxed);
+                    const bool record = recording.load(std::memory_order_relaxed) &&
+                        (!playlistModeForBlock || (repeatClip && absolute >= repeatClip->position));
+                    int repeatTick = playlistModeForBlock ? int(absolute) : tick;
+                    int loopRemaining = transportLength - tick;
+                    if (record && repeatClip) {
+                        const auto local = absolute - repeatClip->position;
+                        const auto loopLength = repeatClip->loop
+                            ? std::min(repeatClip->loopLength, repeatClip->sourceLength - repeatClip->sourceOffset) : 0;
+                        repeatTick = int(repeatClip->sourceOffset +
+                            (loopLength > 0 ? (local + repeatClip->loopPhase) % loopLength : local));
+                        loopRemaining = loopLength > 0
+                            ? int(repeatClip->sourceOffset + loopLength - repeatTick) : midi_grid::max_record_microticks;
+                        if (arrangerLoopEnabled.load(std::memory_order_relaxed))
+                            loopRemaining = std::min<int64_t>(loopRemaining, arrangerLoopEndTick() - absolute);
+                    }
+                    auto hit = midi_grid::RepeatHit{};
+                    unsigned ratchetVelocity = 0;
+                    if (syncedRatchet) {
+                        for (size_t key = 0; key < levelsPadHeld.size(); ++key) {
+                            if (!levelsPadHeld[key].load(std::memory_order_acquire)) continue;
+                            const int division = std::min(128, selectedRepeat * ratchetDivisions[key]);
+                            const auto candidate = midi_grid::repeatHitAt(repeatTick, division, swing, 2);
+                            if (candidate.tick < 0) continue;
+                            // All Ratchet pads play the same source. Coincident subdivisions
+                            // produce one strike, with the shorter gate of the overlapping rolls.
+                            if (hit.tick < 0 || candidate.duration < hit.duration) hit = candidate;
+                            const int velocity = std::clamp(levelsPadVelocity[key].load(std::memory_order_relaxed), 1, 127);
+                            ratchetVelocity = std::max(ratchetVelocity, unsigned(velocity));
+                        }
+                    } else {
+                        hit = midi_grid::repeatHitAt(repeatTick, arpMode ? arpRate : repeatDivisionForBlock, swing);
+                    }
+                    hit.duration = std::clamp(hit.duration, 1, std::max(1, loopRemaining));
+                    playPadRepeats(hit, record, renderedTick, record && repeatClip ? repeatClip->id : 0,
+                                   absolute, ratchetVelocity);
+                }
+
                 if (!exportForBlock && !looperOwnsClick && metronomeEnabled.load(std::memory_order_relaxed)) {
                     const int beatTicks = 4 * opensampl_playlist::ticksPerBeat / meter.unit;
                     const int64_t musicalTick = playlistModeForBlock || songClips
@@ -3655,6 +3780,15 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             midiPhase -= 1.0;
 
         }
+        if (idleRepeat && !running) {
+            if (idleRepeatPhase <= 0.0) {
+                playPadRepeats(midi_grid::repeatHitAt(idleRepeatTick, arpMode ? arpRate : repeatDivisionForBlock, swing),
+                               false, 0, 0, 0);
+                idleRepeatTick = (idleRepeatTick + 1) % midi_grid::microticks_per_bar;
+                idleRepeatPhase += double(audio_rate) * 60.0 / (double(transportTempo) * 1024.0);
+            }
+            idleRepeatPhase -= 1.0;
+        }
         arrangerPadTimeFxPool[arrangerPadTimeFxClearIndex].clearStep();
         arrangerPadTimeFxClearIndex = (arrangerPadTimeFxClearIndex + 1) % arrangerPadTimeFxPool.size();
         float left = 0.0f, right = 0.0f;
@@ -3679,6 +3813,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             l *= duckGain;
             r *= duckGain;
         };
+        float looperInstrumentL = 0.f, looperInstrumentR = 0.f;
         ++instrumentMixerFrame;
         // Fixed-size per-frame Arranger buses: no callback allocations.
         std::array<float, arrangerTrackCount> clipBusL {}, clipBusR {};
@@ -3877,6 +4012,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const int sequence = voice.instrumentSequence;
                 const float l = voiceL * clipEnvelope * (1.f - std::max(0.f, voice.notePan));
                 const float r = voiceR * clipEnvelope * (1.f + std::min(0.f, voice.notePan));
+                // Tap live notes before shared mixer inserts, where Arranger
+                // playback can share the same instrument and track.
+                if (sequence == looperInstrumentSequence && voice.instrument == looperInstrument &&
+                    !voice.arrangerClipId && (!voice.sequenced || voice.externalNote >= 0 || voice.synthLevelKey >= 0)) {
+                    looperInstrumentL += l;
+                    looperInstrumentR += r;
+                }
                 const auto& rack = voice.instrument->mixerInserts;
                 auto& route = instrumentRoutes[voiceIndex];
                 if (route.instrument != voice.instrument.get() || route.track != track)
@@ -4530,12 +4672,17 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             arrangerInputPeakL.store(std::max(std::abs(inL),arrangerInputPeakL.load(std::memory_order_relaxed)*.999f),std::memory_order_relaxed);
             arrangerInputPeakR.store(std::max(std::abs(inR),arrangerInputPeakR.load(std::memory_order_relaxed)*.999f),std::memory_order_relaxed);
         }
-        const float loopClickSignal = tickLooper
+        const float loopClickSignal = tickLooper &&
+            (!arrangerLoopCountIn || loopTake->state.load(std::memory_order_relaxed) != LooperState::CountIn)
             ? looperClick(loopTake.get(), looseLoopBeatFrames, loopMeter.beats, loopClickOn) : 0.f;
-        if (processLooper && loopTake) mixLooper(*loopTake, inputL, inputR, left, right);
-        else if (monitorLooper) {
-            float monitorL, monitorR;
-            processLooperInput(inputL, inputR, monitorL, monitorR);
+        if (processLooper && loopTake) {
+            const float sourceL = resampleLooperInstrument ? looperInstrumentL : float(inputL) / 2147483648.f;
+            const float sourceR = resampleLooperInstrument ? looperInstrumentR : float(inputR) / 2147483648.f;
+            mixLooper(*loopTake, sourceL, sourceR, monitorLooper, left, right);
+        } else if (monitorLooper) {
+            float monitorL = float(inputL) / 2147483648.f;
+            float monitorR = float(inputR) / 2147483648.f;
+            processLooperInput(monitorL, monitorR);
             left += monitorL;
             right += monitorR;
         }
@@ -4997,62 +5144,58 @@ void OpenSamplApp::changeParameter(int delta) {
         if (!tuningChops()) publishSampleEditFields(unsigned(pad), tab, c);
     } else if (pg == 2) {
         if (gridDrawNoteId) { resizeDrawnNote(delta); return; }
-        if (gridSelecting.load()) {
-            // Holding the encoder changes the wheel from navigation to a
-            // rectangular selection: SHIFT switches to vertical expansion.
-            if (shiftHeld.load()) {
-                if (gridMode.load()) {
-                    const int pitch=std::clamp(gridPitchTop.load()-gridRow.load()+delta,0,127);
-                    const int rows = gridVisibleRows.load();
-                    gridPitchTop.store(std::clamp(pitch + rows / 2, rows - 1, 127));
-                    gridRow.store(gridPitchTop.load() - pitch);
-                } else {
-                    const int lane=std::clamp(gridLanePage.load()*8+gridRow.load()+delta,0,15);
-                    gridLanePage.store(lane/8);
-                    gridRow.store(lane%8);
-                }
-            } else gridCursor.store(std::clamp(gridCursor.load()+delta*gridZoom.load(),0,sequenceLengthTicks(activePattern.load()) / 16-1));
-            const int a=gridSelectAnchorTick.load(), b=gridCursor.load();
-            const int r0=gridSelectAnchorRow.load();
-            const int r1=gridMode.load()?gridPitchTop.load()-gridRow.load():gridLanePage.load()*8+gridRow.load();
+        const bool piano = gridMode.load();
+        const bool selecting = gridSelecting.load();
+        const bool shift = shiftHeld.load();
+        const int pattern = activePattern.load();
+        const int zoom = gridZoom.load();
+        const int tool = gridTool.load();
+        if (!selecting && (tool == gridMoveTool || (!shift && tool == gridPanTool) ||
+                           (shift && tool == gridLengthTool))) {
             std::lock_guard<std::mutex> lock(editMutex);
-            for(auto& n:midiEditor.notes) {
-                const int row=gridMode.load()?n.pitch:n.lane-activeBank.load()*16;
-                n.selected=n.pattern==activePattern.load() && n.start<=std::max(a,b) &&
-                    n.start+std::max(1,n.length)>std::min(a,b) &&
-                    row>=std::min(r0,r1) && row<=std::max(r0,r1);
-            }
-            return;
-        }
-        if (shiftHeld.load()) {
-            // Cut and Draw use SHIFT+encoder to reach any pitch, even if
-            // another tool left notes selected.
-            if (gridTool.load() != gridCutTool && gridTool.load() != gridDrawTool) {
-                std::lock_guard<std::mutex> lock(editMutex);
-                const bool hasSelection = std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
-                    [this](const midi_grid::Note& n) { return n.selected && n.pattern == activePattern.load(); });
-                if (hasSelection) {
-                    midiEditor.resizeSelectedFine(delta * gridZoom.load() * 16, activePattern.load());
+            if (std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
+                    [pattern](const midi_grid::Note& note) { return note.selected && note.pattern == pattern; })) {
+                if (tool == gridMoveTool) moveGridSelectionBySteps(delta, shift);
+                else if (tool == gridPanTool) {
+                    if (midiEditor.panSelected(pattern, delta, true)) publishMidi();
+                } else {
+                    midiEditor.resizeSelectedFine(delta * zoom * 16, pattern);
                     publishMidi();
-                    return;
                 }
+                return;
             }
-            if (gridMode.load()) {
-                // Move pitch focus independently of the horizontal time cursor.
-                const int pitch = std::clamp(gridPitchTop.load()-gridRow.load()+delta, 0, 127);
-                const int rows = gridVisibleRows.load();
-                // Keep the pitch cursor near the vertical midpoint while scrolling.
-                // At MIDI pitch boundaries, show the nearest valid full window.
-                gridPitchTop.store(std::clamp(pitch + rows / 2, rows - 1, 127));
-                gridRow.store(gridPitchTop.load() - pitch);
-            } else {
-                const int lane=std::clamp(gridLanePage.load()*8+gridRow.load()+delta,0,15);
-                gridLanePage.store(lane/8);
-                gridRow.store(lane%8);
-            }
+        }
+        if (!shift) {
+            gridCursor.store(std::clamp(gridCursor.load() + delta * zoom, 0,
+                                        sequenceLengthTicks(pattern) / 16 - 1));
+        } else if (piano) {
+            const int pitch = std::clamp(gridPitchTop.load() - gridRow.load() + delta, 0, 127);
+            const int rows = gridVisibleRows.load();
+            gridPitchTop.store(std::clamp(pitch + rows / 2, rows - 1, 127));
+            gridRow.store(gridPitchTop.load() - pitch);
         } else {
-            const int tick=std::clamp(gridCursor.load()+delta*gridZoom.load(),0,sequenceLengthTicks(activePattern.load()) / 16-1);
-            gridCursor.store(tick);
+            const int lane = std::clamp(gridLanePage.load() * 8 + gridRow.load() + delta, 0, 15);
+            gridLanePage.store(lane / 8);
+            gridRow.store(lane % 8);
+        }
+        if (selecting && delta) {
+            const int tick = gridCursor.load(), anchorTick = gridSelectAnchorTick.load();
+            const int row = piano ? gridPitchTop.load() - gridRow.load() : gridLanePage.load() * 8 + gridRow.load();
+            const int anchorRow = gridSelectAnchorRow.load();
+            const int start = std::min(tick, anchorTick) * 16;
+            const int end = (std::max(tick, anchorTick) + zoom) * 16;
+            const int bankStart = activeBank.load() * 16;
+            std::lock_guard<std::mutex> lock(editMutex);
+            for (auto& note : midiEditor.notes) {
+                if (note.pattern != pattern) continue;
+                const int noteRow = piano ? note.pitch : note.lane - bankStart;
+                const int onset = note.start * 16 + note.fine;
+                const int duration = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
+                const bool timeHit = onset < end && (piano ? onset + duration > start : onset >= start);
+                const bool inBox = timeHit && noteRow >= std::min(row, anchorRow) && noteRow <= std::max(row, anchorRow);
+                note.selected = inBox || std::binary_search(gridSelectionBeforeDrag.begin(),
+                                                            gridSelectionBeforeDrag.end(), note.id);
+            }
         }
     } else if (pg == 4) {
         if (projectNameClearConfirm.load()) return;
@@ -5844,6 +5987,8 @@ void OpenSamplApp::chooseSequence(int index, bool stopVoices) {
     activePattern.store(index);
     if (stopVoices) currentStep.store(0);
     gridCursor.store(0);
+    gridSelecting.store(false);
+    gridK1Remainder = 0;
     editStep.store(0);
     // Keep existing sequence notes and drum steps untouched.
 }
@@ -6342,7 +6487,7 @@ void OpenSamplApp::drawInstrument(juce::Graphics& g) {
             const auto note = uint32_t(-encoded - 1);
             frame.held_notes[note / 32] |= uint32_t(1) << (note % 32);
         }
-        if (!externalKnobFx.drawInstrumentPanel(g, instrument->externalUid, instrument->controls.data(), frame)) {
+        if (!externalKnobFx.drawInstrumentPanel(g, instrument->externalUid, seq, instrument->controls.data(), frame)) {
             const int count = int(externalKnobFx.instrumentParameterCount(instrument->externalUid));
             const int start = instrumentParameter.load();
             for (int knob = 0; knob < 3 && start + knob < count; ++knob) {
@@ -7083,6 +7228,16 @@ void OpenSamplApp::confirmProjectReplacement(ProjectReplacement action) {
     else if (action == ProjectReplacement::New) projectNewConfirm.store(true);
 }
 
+void OpenSamplApp::stepRepeatRate(int delta) {
+    if (!delta) return;
+    const int selected = noteRepeatDivision.load(std::memory_order_relaxed);
+    const auto found = std::find(repeatRates.begin(), repeatRates.end(), selected);
+    const int index = found != repeatRates.end() ? int(found - repeatRates.begin()) : (selected < 8 ? 0 : 3);
+    const int count = int(repeatRates.size());
+    noteRepeatDivision.store(repeatRates[size_t((index + delta % count + count) % count)],
+                             std::memory_order_relaxed);
+}
+
 void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     std::lock_guard<std::recursive_mutex> automationGuard(insertAutomationMutex);
     const bool trimStartKnob = is_control(event.input, SurfaceControl::K1);
@@ -7091,8 +7246,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     const int previousTrimValue = trimKnob ?
         std::exchange(trimKnobPosition[trimStartKnob ? 0 : 1], trimValue) : -1;
     // A modal opened while holding Note Repeat may consume the release.
-    if (!event.input.pressed && is_button(event.input, SurfaceButton::NoteRepeat))
-        noteRepeatHeld.store(false);
+    if (!event.input.pressed && is_button(event.input, SurfaceButton::NoteRepeat) &&
+        noteRepeatHeld.exchange(false)) {
+        if (!noteRepeatUsed && Clock::now() - noteRepeatPressedAt < std::chrono::milliseconds(250))
+            noteRepeatLatched.store(!noteRepeatLatched.load(std::memory_order_relaxed));
+    }
+    if (noteRepeatHeld.load(std::memory_order_relaxed) && event.pad >= 0 &&
+        (event.midi.status & 0xf0) == 0x90 && event.midi.value) noteRepeatUsed = true;
     if (event.input.pressed && is_button(event.input, SurfaceButton::Stop)) {
         // Monitor bypass survives until deliberate new playback or a pad hit.
         // Clear pending previews before the audio thread acknowledges STOP.
@@ -7285,7 +7445,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
 
     if (page.load() == 7 && !flexerOpen.load() && !automationEditorOpen &&
         !playlistTrackTypeEditing.load() && !arrangerRecordWarning.load() &&
-        !noteRepeatHeld.load() && !projectOperationVisible.load() && shiftHeld.load() &&
+        !noteRepeatActive() && !projectOperationVisible.load() && shiftHeld.load() &&
         event.input.pressed && is_button(event.input, SurfaceButton::TopRight)) {
         mixExportCancel.store(false, std::memory_order_release);
         mixExportRequested.store(true, std::memory_order_release);
@@ -8131,7 +8291,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             for (auto& heldPad : levelsPadHeld) heldPad.store(false, std::memory_order_release);
         }
         if (shifted) {
-            levelsMode.store((levelsMode.load() + 1) % 7);
+            levelsMode.store((levelsMode.load() + 1) % levelsModeCount);
         } else if (alreadyOpen) {
             page.store(levelsReturnPage);
             instrumentPage.store(levelsReturnInstrumentPage);
@@ -8614,7 +8774,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             levelPadEvents.fetch_add(1, std::memory_order_relaxed);
             levelsLastPad.store(event.pad);
             const unsigned write = levelGestureWrite.load(std::memory_order_relaxed);
-            const bool repeats = mode >= 3 && mode <= 5 && activeNoteRepeatDivision() > 0;
+            const bool repeats = mode == levelsArpMode || (mode >= 3 && mode <= 5 && activeNoteRepeatDivision() > 0);
             if (!repeats &&
                 write - levelGestureRead.load(std::memory_order_acquire) < levelGestureCapacity) {
                 levelGestures[write % levelGestureCapacity] = {mode, event.pad, int(event.midi.value), progressionStrum.load(std::memory_order_relaxed)};
@@ -9030,22 +9190,12 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 // A held note may span many bars; the previous 1024-tick cap
                 // silently truncated it after four bars.
                 int length = std::clamp((elapsedMicro + 8) / 16, 1, midi_grid::max_record_microticks / 16);
-                if (recordedRepeatDivision[pad] > 0) {
-                    // The first pad strike is one repeat note, not a note spanning
-                    // the entire time the pad was held.
-                    const int repeatMicro = std::max(1, 4096 / recordedRepeatDivision[pad]);
-                    length = std::min(length, std::max(1, (repeatMicro + 15) / 16));
-                }
                 for (auto& note : midiEditor.notes) if (note.id == id) {
                     midiEditor.checkpoint(); // preserve length edit in undo history
                     note.length = length;
                     // Preserve exact held-note duration, including unquantized
                     // releases. A coarse grid length alone loses microtiming.
                     note.durationMicro = elapsedMicro;
-                    if (recordedRepeatDivision[pad] > 0) {
-                        const int repeatMicro = 4096 / recordedRepeatDivision[pad];
-                        note.durationMicro = std::min(elapsedMicro, repeatMicro);
-                    }
                     if (recordedNoteClip[pad]) {
                         const int64_t noteEnd = int64_t(note.start) * 16 + note.fine + note.durationMicro;
                         extendArrangerMidiClip(recordedNoteClip[pad], note.pattern, noteEnd,
@@ -9082,25 +9232,40 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (!event.input.pressed && seqLongPressArmed) seqLongPressArmed = false;
         return;
     }
-    // NOTE REPEAT is momentary: release restores page controls without
-    // clearing the selected rate. SHIFT changes the displayed rate bank.
     if (is_button(event.input, SurfaceButton::NoteRepeat)) {
-        noteRepeatHeld.store(event.input.pressed);
+        if (event.input.pressed && !event.syncing) {
+            noteRepeatPressedAt = Clock::now();
+            const bool triplets = shiftHeld.load(std::memory_order_relaxed);
+            noteRepeatUsed = triplets;
+            if (triplets) {
+                noteRepeatDivision.store(repeatTripletRate(noteRepeatDivision.load(std::memory_order_relaxed)),
+                                         std::memory_order_relaxed);
+                noteRepeatLatched.store(true, std::memory_order_relaxed);
+            }
+            noteRepeatHeld.store(true);
+        }
         return;
     }
-    if (noteRepeatHeld.load() && event.input.kind == SurfaceInput::Kind::Button) {
+    if (noteRepeatActive() && event.input.kind == SurfaceInput::Kind::Button) {
         if (event.input.pressed) {
             const int choice = is_button(event.input, SurfaceButton::TopLeft) ? 0 :
                                is_button(event.input, SurfaceButton::TopMiddle) ? 1 :
                                is_button(event.input, SurfaceButton::TopRight) ? 2 : -1;
             if (choice >= 0) {
-                const int division = shiftHeld.load() ? (32 << choice) : (4 << choice);
-                noteRepeatDivision.store(noteRepeatDivision.load() == division ? 0 : division);
+                noteRepeatUsed = true;
+                const int rate = noteRepeatDivision.load(std::memory_order_relaxed);
+                noteRepeatDivision.store(repeatButtonDivision(choice, shiftHeld.load() ? repeatTripletRate(rate) : rate));
             }
         }
         if (is_button(event.input, SurfaceButton::TopLeft) ||
             is_button(event.input, SurfaceButton::TopMiddle) ||
             is_button(event.input, SurfaceButton::TopRight)) return;
+    }
+    if (!event.syncing && is_control(event.input, SurfaceControl::Wheel) &&
+        (noteRepeatActive() || (page.load() == 9 && levelsMode.load() == levelsArpMode))) {
+        noteRepeatUsed = true;
+        stepRepeatRate(event.input.delta);
+        return;
     }
     // Handle both edges before the global pressed-only filter.
     if (is_button(event.input, SurfaceButton::Erase) && (padCopyActive || (page.load()==0 && shiftHeld.load()))) {
@@ -9125,7 +9290,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
     if (page.load() == 9 && !event.syncing && is_control(event.input, SurfaceControl::K2)) {
-        if (levelsMode.load() == 3)
+        if (levelsMode.load() == 3 || levelsMode.load() == levelsArpMode)
             levelsScale.store(selectableLevelScales[size_t(std::clamp(
                 int(event.input.value) * int(selectableLevelScales.size()) / 128,
                 0, int(selectableLevelScales.size()) - 1))]);
@@ -9142,7 +9307,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
     // K3 changes the Scales or Progressions register by whole octaves without changing harmony.
-    if (page.load() == 9 && (levelsMode.load() == 0 || levelsMode.load() == 3 || levelsMode.load() == 4 || levelsMode.load() == 5) && !event.syncing && is_control(event.input, SurfaceControl::K3)) {
+    if (page.load() == 9 && (levelsMode.load() == 0 || levelsMode.load() == 3 || levelsMode.load() == 4 ||
+        levelsMode.load() == 5 || levelsMode.load() == levelsArpMode) && !event.syncing && is_control(event.input, SurfaceControl::K3)) {
         levelsOctave.store(std::clamp(int(event.input.value) * 7 / 128 - 3, -3, 3));
         return;
     }
@@ -9947,22 +10113,23 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         const int value = std::clamp(int(event.input.value), 0, 127);
         const int delta = gridK1Last < 0 ? 0 : value - gridK1Last;
         gridK1Last = value;
-        if (delta != 0 && shiftHeld.load()) {
-            // Map the complete hardware range to all tools, including the last five.
+        if (shiftHeld.load()) {
+            gridSelecting.store(false);
             gridTool.store(value * gridToolCount / 128);
             gridK1Remainder = 0;
-        } else if (delta != 0) {
+        } else if (delta != 0 || gridTool.load() == gridPanTool) {
             std::lock_guard<std::mutex> lock(editMutex);
+            const int pattern = activePattern.load();
             const bool selected = std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
-                [](const midi_grid::Note& n) { return n.selected; });
-            if (selected) {
+                [pattern](const midi_grid::Note& n) { return n.selected && n.pattern == pattern; });
+            if (selected && gridTool.load() == gridPanTool) {
+                const int pan = (value - 64) * 100 / (value < 64 ? 64 : 63);
+                if (midiEditor.panSelected(pattern, pan)) publishMidi();
+            } else if (selected) {
                 const int numerator = gridK1Remainder + delta * gridZoom.load() * 32;
                 const int substeps = numerator / 127;
                 gridK1Remainder = numerator % 127;
-                if (substeps != 0) {
-                    midiEditor.nudgeFine(substeps);
-                    publishMidi();
-                }
+                moveGridSelection(substeps);
             } else {
                 gridK1Remainder = 0;
             }
@@ -10013,95 +10180,49 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             publishMidi();
             return;
         }
-        // The existing grid entry and selection gestures remain available
-        // through the other tools and through SHIFT+push.
-        if (!gridMode.load()) {
-            if (!event.input.pressed) return;
+        if (!event.input.pressed) {
             gridSelecting.store(false);
-            const int pattern = activePattern.load();
-            const int lane = activeBank.load()*16 + gridLanePage.load()*8 + gridRow.load();
-            const int tick = gridCursor.load();
-            const int step = std::max(1, gridZoom.load());
-            std::lock_guard<std::mutex> lock(editMutex);
-            auto& notes = midiEditor.notes;
-            const auto inCell = [=](const midi_grid::Note& n) {
-                // Test note onset, not its sustain: an overlapping tail must
-                // not prevent entering a new drum hit on the next step.
-                return n.pattern == pattern && n.lane == lane &&
-                       n.start >= tick && n.start < tick + step;
-            };
-            const bool occupied = std::any_of(notes.begin(), notes.end(), inCell);
-            if (shiftHeld.load()) {
-                if (occupied) {
-                    midiEditor.checkpoint();
-                    notes.erase(std::remove_if(notes.begin(), notes.end(), inCell), notes.end());
-                    publishMidi();
-                }
-            } else if (!occupied) {
-                midiEditor.add(lane, midi_grid::drum_key_for_pad(lane), tick, step, 100, pattern);
+            return;
+        }
+        const bool piano = gridMode.load();
+        const bool additive = shiftHeld.load();
+        const int pattern = activePattern.load();
+        const int tick = gridCursor.load();
+        const int zoom = gridZoom.load();
+        const int row = piano ? gridPitchTop.load() - gridRow.load() : gridLanePage.load() * 8 + gridRow.load();
+        const int lane = activeBank.load() * 16 + row;
+        std::lock_guard<std::mutex> lock(editMutex);
+        auto& notes = midiEditor.notes;
+        auto hit = std::find_if(notes.rbegin(), notes.rend(), [=](const midi_grid::Note& note) {
+            if (note.pattern != pattern || (piano ? note.pitch != row : note.lane != lane)) return false;
+            const int onset = note.start * 16 + note.fine;
+            const int duration = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
+            return onset < (tick + zoom) * 16 && (piano ? onset + duration > tick * 16 : onset >= tick * 16);
+        });
+        if (hit == notes.rend() && !piano && !additive && gridTool.load() != gridMoveTool &&
+            gridTool.load() != gridLengthTool) {
+            if (!editTakeActive()) {
+                midiEditor.add(lane, midi_grid::drum_key_for_pad(lane), tick, zoom, 100, pattern);
                 publishMidi();
-            } else {
-                auto hit = std::find_if(notes.begin(), notes.end(), inCell);
-                if (hit != notes.end()) {
-                    const bool wasSelected = hit->selected;
-                    const int id = hit->id;
-                    if (wasSelected) hit->selected = false;
-                    else midiEditor.selectOne(id);
-                    publishMidi();
-                }
             }
             return;
         }
-        if (event.input.pressed) {
-            // Piano roll: ordinary push toggles the note under the cursor.
-            // SHIFT+push retains additive multi-selection behavior.
-            const int pattern = activePattern.load();
-            const int tick = gridCursor.load();
-            const int pitch = std::clamp(gridPitchTop.load() - gridRow.load(), 0, 127);
-            const bool additive = shiftHeld.load();
-            std::lock_guard<std::mutex> lock(editMutex);
-            auto& notes = midiEditor.notes;
-            auto hit = std::find_if(notes.rbegin(), notes.rend(), [=](const midi_grid::Note& n) {
-                return n.pattern == pattern && n.pitch == pitch &&
-                       n.start <= tick && n.start + std::max(1, n.length) > tick;
-            });
-            if (additive) {
-                if (hit != notes.rend()) {
-                    hit->selected = !hit->selected;
-                } else {
-                    // SHIFT+push on empty space begins a new selection rectangle.
-                    // Preserve the previous selection for additive gestures.
-                    gridSelectAnchorTick.store(tick);
-                    gridSelectAnchorRow.store(pitch);
-                }
-                gridSelecting.store(true);
-            } else {
-                if (hit != notes.rend()) {
-                    const bool wasSelected = hit->selected;
-                    const int id = hit->id;
-                    if (wasSelected) {
-                        // Second push on the selected note deselects it;
-                        // SHIFT+wheel can then navigate pitches again.
-                        hit->selected = false;
-                        gridSelecting.store(false);
-                    } else {
-                        midiEditor.selectOne(id);
-                        gridSelecting.store(true);
-                        gridSelectAnchorTick.store(tick);
-                        gridSelectAnchorRow.store(pitch);
-                    }
-                } else {
-                    // Empty cells must start a rectangular selection as well.
-                    // Clearing prior selection is fine, but do not cancel the
-                    // held encoder gesture before the wheel can expand it.
-                    for (auto& note : notes) note.selected = false;
-                    gridSelectAnchorTick.store(tick);
-                    gridSelectAnchorRow.store(pitch);
-                    gridSelecting.store(true);
-                }
-            }
-            publishMidi();
-        } else gridSelecting.store(false);
+
+        // Snapshot selection before a possible drag, so shrinking an additive
+        // box can remove its temporary hits without dropping earlier picks.
+        gridSelectionBeforeDrag.clear();
+        if (additive) {
+            for (const auto& note : notes)
+                if (note.pattern == pattern && note.selected) gridSelectionBeforeDrag.push_back(note.id);
+            std::sort(gridSelectionBeforeDrag.begin(), gridSelectionBeforeDrag.end());
+        }
+        const bool wasSelected = hit != notes.rend() && hit->selected;
+        if (!additive && !wasSelected) midiEditor.clearSelection();
+        if (hit != notes.rend()) hit->selected = !wasSelected;
+        gridK1Remainder = 0;
+        gridSelectAnchorTick.store(tick);
+        gridSelectAnchorRow.store(row);
+        gridSelecting.store(true);
         return;
     }
     if (event.input.kind != SurfaceInput::Kind::Button || !event.input.pressed) return;
@@ -10340,6 +10461,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     if (page.load()==2 && shiftHeld.load() && is_button(event.input, SurfaceButton::TopLeft)) {
         // SHIFT+B1 toggles the grid presentation only; notes and selection stay intact.
         // NOTE REPEAT+B1 is intercepted above and retains its rate-selection behavior.
+        gridSelecting.store(false);
         gridMode.store(gridMode.load() == 0 ? 1 : 0);
         return;
     }
@@ -10357,7 +10479,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             const int lane=activeBank.load()*16+gridLanePage.load()*8+gridRow.load();
             const int pitch=gridPitchTop.load()-gridRow.load();
             if (is_button(event.input, SurfaceButton::Minus) || is_button(event.input, SurfaceButton::Plus)) {
-                e.nudge(is_button(event.input, SurfaceButton::Minus)?-gridZoom.load():gridZoom.load());
+                const int direction = is_button(event.input, SurfaceButton::Minus) ? -1 : 1;
+                if (gridTool.load() == gridMoveTool) moveGridSelectionBySteps(direction);
+                else moveGridSelection(direction * gridZoom.load() * 16);
+                return;
             } else {
                 switch(gridTool.load()) {
                     case 0: e.copy(); break;
@@ -10374,6 +10499,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     case 11: e.eraseSelected(); break;
                     case 12: for(auto& n:e.notes) if(n.pattern==pattern && n.start<tick+16 && n.start+n.length>tick && (gridMode.load()?n.pitch==pitch:n.lane==lane)) n.selected=true; break;
                     case gridSelectAllTool: e.selectAllInPattern(pattern); break;
+                    case gridLengthTool:
+                    case gridMoveTool: e.clearSelection(); return;
                     case gridRangeTool:
                     case gridVelocityTool:
                     case gridLegatoTool:
@@ -11044,7 +11171,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::Erase) && page.load() == 2) {
         if (shiftHeld.load()) {
-            editPatternStep(activePattern.load(), selectedPad.load(), editStep.load(), 0);
+            std::lock_guard<std::mutex> lock(editMutex);
+            gridSelecting.store(false);
+            gridK1Remainder = 0;
+            midiEditor.clearSelection();
         } else if (!editTakeActive()) {
             std::lock_guard<std::mutex> lock(editMutex);
             if (midiEditor.eraseSelected(activePattern.load())) {
@@ -12573,7 +12703,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         static const char* gridToolLabels[] = {
             "COPY", "PASTE", "STRUM UP", "STRUM DOWN", "FLIP X", "FLIP Y",
             "FLIP XY", "CHOP 1/64", "CHOP 1/32", "CHOP 1/16",
-            "RANDOM", "DELETE", "SELECT REGION", "CUT AT PLAYHEAD", "DRAW", "HUMANIZE", "SELECT ALL", "SELECT RANGE", "VELOCITY", "LEGATO", "PAN"
+            "RANDOM", "DELETE", "SELECT REGION", "CUT AT PLAYHEAD", "DRAW", "HUMANIZE", "SELECT ALL", "SELECT RANGE", "VELOCITY", "LEGATO", "PAN", "NOTE LENGTH", "MOVE"
         };
         text("TOOL: " + juce::String(gridToolLabels[std::clamp(gridTool.load(), 0, gridToolCount - 1)]),
              10, 27, 225, 17, 12, accent);
@@ -12653,11 +12783,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     juce::String controls[6] = {"K1 -", "K2 -", "K3 -", "B1 -", "B2 -", "B3 -"};
     juce::String shifted[6] = {"", "", "", "", "", ""};
     if (pg == 2) {
-        controls[0] = "K1 NUDGE"; shifted[0] = "S: TOOLS";
+        controls[0] = gridTool.load() == gridPanTool ? "K1 PAN" : "K1 NUDGE";
+        shifted[0] = "S: TOOLS";
         controls[1] = "K2 TEMPO"; controls[2] = "K3 LENGTH";
         shifted[2] = "S+P5 DUCK";
         controls[3] = gridTool.load() == gridHumanizeTool ? "B1 HUMANIZE" :
             gridTool.load() == gridSelectAllTool ? "B1 SELECT ALL" :
+            gridTool.load() == gridMoveTool || gridTool.load() == gridLengthTool ? "B1 CLEAR" :
+            gridTool.load() == gridPanTool ? "B1 PAN EDIT" :
             gridTool.load() == gridCutTool ? "B1 CUT" :
             gridTool.load() == gridDrawTool && gridMode.load() ? "B1 DRAW" : "B1 APPLY";
         controls[4] = "B2 ZOOM"; controls[5] = "B3 QUANT";
@@ -12847,14 +12980,15 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     } else if (pg == 9) {
         // Advertise the actual knob mappings for the selected mode.
         controls[0] = "K1 ROOT";
-        controls[1] = levelsMode.load(std::memory_order_relaxed) == 3 ? "K2 SCALE" : (levelsMode.load() == 5 ? "K2 GENRE" : "K2 MAJ/MIN");
-        controls[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5) ? "K3 OCTAVE" : "K3 -";
+        const bool arpScreen = levelsMode.load() == levelsArpMode;
+        controls[1] = (levelsMode.load(std::memory_order_relaxed) == 3 || arpScreen) ? "K2 SCALE" : (levelsMode.load() == 5 ? "K2 GENRE" : "K2 MAJ/MIN");
+        controls[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5 || arpScreen) ? "K3 OCTAVE" : "K3 -";
         controls[3] = levelsMode.load() == 5 ? "B1 STRUM" : "B1 BACK";
         controls[4] = "B2 -";
         controls[5] = "B3 -";
         shifted[0] = "KEY";
-        shifted[1] = levelsMode.load(std::memory_order_relaxed) == 3 ? "19 SCALES" : (levelsMode.load() == 5 ? "16 GENRES" : "TONALITY");
-        shifted[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5) ? "OCT " + juce::String(levelsOctave.load() >= 0 ? "+" : "") + juce::String(levelsOctave.load()) : "UNASSIGNED";
+        shifted[1] = (levelsMode.load(std::memory_order_relaxed) == 3 || arpScreen) ? "19 SCALES" : (levelsMode.load() == 5 ? "16 GENRES" : "TONALITY");
+        shifted[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5 || arpScreen) ? "OCT " + juce::String(levelsOctave.load() >= 0 ? "+" : "") + juce::String(levelsOctave.load()) : "UNASSIGNED";
         shifted[3] = levelsMode.load() == 5 ? "S: BACK" : "";
         shifted[4] = "";
         shifted[5] = "";
@@ -12890,11 +13024,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[5] = "B3 -";
         }
     }
-    if (noteRepeatHeld.load()) {
-        const bool repeatShiftHeld = shiftHeld.load();
+    const int repeatSelection = noteRepeatDivision.load(std::memory_order_relaxed);
+    const int repeatButtonRate = shiftHeld.load() ? repeatTripletRate(repeatSelection) : repeatSelection;
+    if (noteRepeatActive()) {
+        const bool triplets = repeatIsTriplet(repeatButtonRate);
         for (int i=0; i<3; ++i) {
-            const int division = repeatShiftHeld ? (32 << i) : (4 << i);
-            controls[i+3] = "B" + juce::String(i+1) + " 1/" + juce::String(division);
+            const int division = repeatButtonDivision(i, repeatButtonRate);
+            controls[i+3] = "B" + juce::String(i+1) + " 1/" + juce::String(triplets ? division * 2 / 3 : division) + (triplets ? "T" : "");
             shifted[i+3] = noteRepeatDivision.load() == division ? "SELECTED" : "TAP SELECT";
         }
     }
@@ -12911,7 +13047,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     for (int i=0;i<6;++i) {
         const int x = i*53+2;
         if (i) { g.setColour(referenceTheme ? mainRed.withAlpha(.56f) : line.withAlpha(.65f)); g.fillRect(x-2,stripY + 3,1,pg == 7 ? 16 : 15); }
-        const int iconWidth = pg == 7 && i >= 3 && !noteRepeatHeld.load() ? 10 : 0;
+        const int iconWidth = pg == 7 && i >= 3 && !noteRepeatActive() ? 10 : 0;
         if (iconWidth) {
             const float iconX = float(x + 4);
             g.setColour(mainRed);
@@ -12938,7 +13074,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             (pg == 3 && i == 4) ? "B2 MUTE" : (pg == 3 && i == 5) ? "B3 SOLO" :
             (pg == 7 && i == 3) ? "PUSH SELECT" : (pg == 7 && i == 4) ? "B2 MOVE" :
             (pg == 7 && i == 5) ? "S+FADER ZOOM" : "") : pg == 7 ? controls[i].replace("FOLLOW ", "FOL ") : controls[i];
-        text(primary,x + iconWidth,stripY + 1,51 - iconWidth,10,pg == 7 ? 8.5f : 7.f,(noteRepeatHeld.load() && i>=3 && noteRepeatDivision.load()==(shiftHeld.load()?(32 << (i-3)):(4 << (i-3)))) ? juce::Colours::yellow : (i >= 3 ? (opensampl_display::largeText ? opensampl_popup::accent :
+        text(primary,x + iconWidth,stripY + 1,51 - iconWidth,10,pg == 7 ? 8.5f : 7.f,(noteRepeatActive() && i>=3 && noteRepeatDivision.load()==repeatButtonDivision(i - 3, repeatButtonRate)) ? juce::Colours::yellow : (i >= 3 ? (opensampl_display::largeText ? opensampl_popup::accent :
                       referenceTheme ? mainRed : accent) : (referenceTheme ? mainWhite : fg)),juce::Justification::centred);
         const auto secondary = (fromStudio ? juce::String{} : shifted[i]).isNotEmpty() ? (fromStudio ? juce::String{} : shifted[i]) : juce::String("S: -");
         text(pg == 7 && secondary == "S: TRACK COLOR" ? juce::String("S: COLOR") : secondary,
@@ -12952,12 +13088,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         ? (sliceTune ? "CHOP " + juce::String(chopTuneSelected + 1) + "  " : juce::String{}) + selectedSample->name
         : juce::String("EMPTY PAD");
     if (pg == 9) {
-        static const char* modes[] = {"PITCH", "VELOCITY", "RATCHET", "SCALES", "CHORDS", "PROGRESSIONS", "PATTERNS"};
+        static const char* modes[] = {"PITCH", "VELOCITY", "RATCHET", "SCALES", "CHORDS", "PROGRESSIONS", "PATTERNS", "ARPEGGIATOR"};
         static const char* roots[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         static constexpr int ratchets[] = {1,2,3,4,6,8,12,16,24,32,4,8,12,16,24,32};
         static const char* chordNames[] = {"MAJ","MIN","MAJ7","MIN7","SUS4","6","DIM","AUG", "5TH","MIN8","MAJ8","SUS2","DIM7","DOM7","M/M7","M7S4"};
         static const char* patternNames[] = {"1/4","1/8","1/16","OFF","TRAP","SYNC","DBL","ALT", "SPARSE","BACK","BOUNCE","FILL","ROLL","REV","SWING","BUSY"};
-        const int mode = std::clamp(levelsMode.load(), 0, 6);
+        const int mode = std::clamp(levelsMode.load(), 0, levelsModeCount - 1);
+        const bool arpScreen = mode == levelsArpMode;
         const int source = std::clamp(levelsSourcePad.load(), 0, 127);
         const int root = std::clamp(levelsRoot.load(),0,11);
         const bool isMinor = levelsMinor.load();
@@ -12971,14 +13108,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                  ? juce::String(progression.name) + "  |  " + category.name + "  " +
                    juce::String(progressionEntry + 1) + "/" + juce::String(category.count) +
                    "  KEY " + roots[root]
-                 : mode == 3
+                 : (mode == 3 || arpScreen)
                     ? juce::String(roots[root]) + "  /  " + selectedScale.name
                  : instrument
                     ? instrumentDisplayName(*instrument) + "   /   SEQ " + juce::String(activePattern.load() + 1)
                     : "SOURCE " + juce::String(source % 16 + 1) + "  BANK " + juce::String::charToString(juce::juce_wchar('A' + source / 16)) +
                    "    K1 KEY " + juce::String(roots[root]) + "   K2 " + juce::String(mode == 3 ? selectedScale.name : (isMinor ? "MIN" : "MAJ")),
              9, 83, 302, 11, mode == 3 ? 11 : 8, fg);
-        if (mode == 0 || mode == 3 || mode == 4 || mode == 5) text("OCTAVE " + juce::String(levelsOctave.load() >= 0 ? "+" : "") + juce::String(levelsOctave.load()), 245, 68, 66, 15, 9, accent, juce::Justification::centredRight);
+        if (mode == 0 || mode == 3 || mode == 4 || mode == 5 || arpScreen) text("OCTAVE " + juce::String(levelsOctave.load() >= 0 ? "+" : "") + juce::String(levelsOctave.load()), 245, 68, 66, 15, 9, accent, juce::Justification::centredRight);
         // Standard MPC 4x4 arrangement: pad 1 at bottom-left, pad 16 at top-right.
         // Each square describes its audible action, not just the pad number.
         constexpr int gridX = 10, gridY = 96, cellW = 73, cellH = 25, gapX = 5, gapY = 4;
@@ -12995,8 +13132,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 value = offset == 0 ? "ROOT" : (offset > 0 ? "+" : "") + juce::String(offset) + " ST";
             } else if (mode == 1) value = juce::String(8 + i * 119 / 15);
             else if (mode == 2) value = juce::String(ratchets[i]) + " HITS";
-            else if (mode == 3) {
-                const int absolute = 60 + root + 12 * levelsOctave.load() + levelScaleSemitone(levelsScale.load(),i);
+            else if (mode == 3 || arpScreen) {
+                const int absolute = std::clamp(60 + root + 12 * levelsOctave.load() +
+                                                levelScaleSemitone(levelsScale.load(), i), 0, 127);
                 value = juce::String(roots[absolute % 12]) + juce::String(absolute / 12 - 1) + (i == 0 ? " ROOT" : "");
             } else if (mode == 4) value = chordNames[i];
             else if (mode == 5) {
@@ -13017,6 +13155,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         // No diagnostic counters on this performance screen.
         text(mode == 5 ? "B1 STRUM " + juce::String(progressionStrumDown.load() ? "DOWN" : "UP") +
                           "  |  FADER " + juce::String(progressionStrum.load() * 100 / 127) + "%  |  WHEEL / +/- BROWSE"
+                       : arpScreen ? "HOLD PADS   |   WHEEL: RATE 1/" +
+                           juce::String(repeatIsTriplet(repeatSelection) ? repeatSelection * 2 / 3 : repeatSelection) +
+                           (repeatIsTriplet(repeatSelection) ? "T" : "")
                        : mode == 3 ? "WHEEL: SCALE   |   SHIFT + WHEEL: KEY"
                        : (mode == 6 ? "HOLD PAD: LOOP PATTERN" : "PLAY PADS: PERFORM / RECORD TO PIANO ROLL"),
              9, 214, 302, 11, 8, blue, juce::Justification::centred);
@@ -13513,10 +13654,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const auto tool = gridTool.load();
         const char* gesture = tool == gridCutTool ? "PUSH CUT  |  SHIFT+TURN ROW" :
             piano && tool == gridDrawTool ? "PUSH DRAW  |  HOLD+TURN LENGTH" :
-            piano ? "PUSH SEL / S+P ADD" : "PUSH + / S+P -";
-        text(gesture, 10, 225, 165, 10, 8, dim);
-        if (!piano)
-            text("SHIFT+PAD FX: ICON", 172, 225, 139, 10, 8, accent, juce::Justification::centredRight);
+            tool == gridMoveTool ? "TURN MOVE   |   SHIFT+TURN FINE   |   B1 CLEAR" :
+            tool == gridLengthTool ? "SHIFT+TURN LENGTH   |   B1 CLEAR" :
+            tool == gridPanTool ? "K1 / TURN PAN   |   SHIFT+TURN ROW" :
+            "PUSH SELECT   |   SHIFT+PUSH MULTI   |   S+ERASE CLEAR";
+        text(gesture, 10, 225, 300, 10, 8, dim);
         const int left=53,top=85,cellW=16;
         const int visibleRows=fromStudio ? 8 : gridVisibleRows.load();
         const int cellH=128/visibleRows;
@@ -13530,6 +13672,19 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             !std::atomic_load(&sequenceInstruments[size_t(pattern)]);
         const auto labelsKit = std::atomic_load(&playbackSoundKits[size_t(pattern)]);
         std::lock_guard<std::mutex> gridDrawLock(editMutex);
+        if (!fromStudio && tool == gridPanTool) {
+            const auto selected = [pattern](const midi_grid::Note& note) { return note.pattern == pattern && note.selected; };
+            const auto& notes = midiEditor.notes;
+            const auto first = std::find_if(notes.begin(), notes.end(), selected);
+            if (first != notes.end()) {
+                const bool mixed = std::any_of(first, notes.end(), [&](const auto& note) {
+                    return selected(note) && note.pan != first->pan;
+                });
+                const juce::String value = mixed ? "MIXED" : first->pan == 0 ? "CENTER" :
+                    juce::String(first->pan < 0 ? "L " : "R ") + juce::String(std::abs(first->pan));
+                text(value, 205, 225, 102, 10, 8, accent, juce::Justification::centredRight);
+            }
+        }
         std::vector<midi_grid::Note> studioDisplayNotes;
         int highest = piano ? 60 : 0;
         if (studioNoteData) {
@@ -13593,10 +13748,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 const float rawX0 = viewportLeft + (start - float(startTick)) * pixelsPerTick;
                 const float rawX1 = viewportLeft + (end - float(startTick)) * pixelsPerTick;
                 const float x0 = std::max(viewportLeft, rawX0);
-                const float displayedRight = padNotes
-                    ? std::max(rawX1, x0 + std::max(2.f, pixelsPerTick * midi_grid::Editor::grid(32)))
-                    : rawX1;
-                const float x1 = std::min(viewportRight, displayedRight);
+                // Keep dense repeats proportional to their duration. A fixed
+                // 1/32 minimum makes adjacent short hits overlap at any zoom.
+                const float x1 = std::min(viewportRight, padNotes ? std::max(rawX1, x0 + 1.f) : rawX1);
                 if (x1 <= x0) continue;
                 const float noteWidth = x1 - x0;
                 // Cool blue for quiet hits, through cyan/yellow to hot red.
@@ -15517,6 +15671,11 @@ void OpenSamplApp::extendArrangerMidiClip(uint64_t id, int pattern, int64_t sour
 }
 
 bool OpenSamplApp::usesArrangerPlayback(int currentPage) const {
+    if (playing.load(std::memory_order_relaxed)) {
+        const auto take = std::atomic_load(&looperTake);
+        if (take && take->arrangementTick >= 0 &&
+            take->state.load(std::memory_order_relaxed) != LooperState::Paused) return true;
+    }
     if (classicSongOpen.load(std::memory_order_relaxed)) return false;
     // The grid has its own sequence audition. 16 Levels inherits the source
     // it was opened with, including standalone sequence performances.
@@ -16981,11 +17140,12 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         if (!(in >> marker >> loadedMetronome >> loadedCountIn >> loadedFullLevel >> loadedRepeat >> loadedInputSource) ||
             marker != "PERFORMANCE_V1" || !isFlag(loadedMetronome) || !isFlag(loadedCountIn) ||
             !isFlag(loadedFullLevel) ||
-            (loadedRepeat != 0 && (loadedRepeat < 4 || loadedRepeat > 128 || (loadedRepeat & (loadedRepeat - 1)))) ||
+            (loadedRepeat != 0 && loadedRepeat != 12 && loadedRepeat != 24 && loadedRepeat != 48 && loadedRepeat != 96 &&
+             (loadedRepeat < 4 || loadedRepeat > 128 || (loadedRepeat & (loadedRepeat - 1)))) ||
             loadedInputSource < 0 || loadedInputSource >= int(arrangerInputChoices.size())) return false;
         if (!(in >> marker >> loadedLevelsMode >> loadedLevelsPad >> loadedRoot >> loadedMinor >>
               loadedLevelsScale >> loadedOctave >> loadedGenre >> loadedProgression >> loadedStrumDown >> loadedStrum) ||
-            (marker != "LEVELS_V1" && marker != "LEVELS_V2") || loadedLevelsMode < 0 || loadedLevelsMode > 6 ||
+            (marker != "LEVELS_V1" && marker != "LEVELS_V2") || loadedLevelsMode < 0 || loadedLevelsMode >= levelsModeCount ||
             loadedLevelsPad < 0 || loadedLevelsPad >= 128 || loadedRoot < 0 || loadedRoot > 11 ||
             !isFlag(loadedMinor) || loadedLevelsScale < 0 || loadedLevelsScale >= levelScaleCount ||
             loadedOctave < -3 || loadedOctave > 3 || loadedGenre < 0 || loadedGenre >= harmonyGenreCount ||
@@ -17328,7 +17488,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     metronomeEnabled.store(loadedMetronome != 0);
     countInEnabled.store(loadedCountIn != 0);
     fullLevelEnabled.store(loadedFullLevel != 0);
-    noteRepeatDivision.store(loadedRepeat);
+    noteRepeatDivision.store(loadedRepeat > 0 ? loadedRepeat : 16);
+    noteRepeatLatched.store(false);
     manualArrangerRecordSequence = -1;
     if (loadedInputSource >= 0) arrangerInputSourceRequest.store(loadedInputSource);
     levelsMode.store(loadedLevelsMode);
@@ -18642,56 +18803,30 @@ void OpenSamplApp::service(Hardware& hardware) {
         while (read != write) {
             const auto event = repeatQueue[read % repeatQueueCapacity];
             ++read;
+            const int micro = event.microtick;
             int maxMicro = sequenceLengthTicks(event.pattern);
-            int64_t raw = event.microtick;
-            int64_t loopLength = maxMicro;
-            int64_t loopOffset = 0;
             const auto* clip = event.clipId ? playlist.find(event.clipId) : nullptr;
             if (event.clipId && (!clip || !clipUsesSequence(*clip, std::to_string(event.pattern + 1)))) continue;
             if (clip) {
-                if (event.absoluteTick < clip->position) continue;
-                const auto local = event.absoluteTick - clip->position;
-                loopOffset = clip->loop ? clip->sourceOffset : 0;
-                loopLength = clip->loop ? std::min(clip->loopLength, clip->sourceLength - loopOffset) : 0;
-                raw = clip->sourceOffset + (loopLength > 0 ? (local + clip->loopPhase) % loopLength : local);
-            }
-            const int intervalMicro = std::max(1, 4096 / event.division);
-            // Anchor the first recorded strike to the selected grid. Faster
-            // follow-up strikes keep their own subdivision.
-            auto timing = midi_grid::record_onset(raw, event.first ? event.grid : std::min(event.grid, intervalMicro),
-                clip ? 0 : int(loopLength));
-            int durationLimit = intervalMicro;
-            if (clip && arrangerLoopEnabled.load()) {
-                const int64_t remaining = std::max<int64_t>(1, arrangerLoopEndTick() - event.absoluteTick);
-                if (timing.forward >= remaining) timing = {int(raw), 0};
-                durationLimit = int(std::min<int64_t>(durationLimit, remaining - timing.forward));
-            }
-            if (clip && loopLength > 0)
-                timing.tick = int(loopOffset + (std::max<int64_t>(0, timing.tick - loopOffset) % loopLength));
-            const int micro = timing.tick;
-            if (clip) {
-                extendArrangerMidiClip(event.clipId, event.pattern, int64_t(micro) + intervalMicro,
-                    event.absoluteTick + intervalMicro);
+                const int64_t loopEnd = clip->loop
+                    ? std::min(clip->sourceOffset + clip->loopLength, clip->sourceLength) : 0;
+                extendArrangerMidiClip(event.clipId, event.pattern, int64_t(micro) + event.duration,
+                                       event.absoluteTick + event.duration);
                 maxMicro = sequenceLengthTicks(event.pattern);
+                if (loopEnd > 0) maxMicro = std::min<int64_t>(maxMicro, loopEnd);
             }
-            if (event.clipId && loopLength > 0) maxMicro = std::min(maxMicro, int(loopOffset + loopLength));
+            if (micro >= maxMicro) continue;
             if (std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(), [&](const auto& note) {
                 return note.pattern == event.pattern && note.lane == event.pad &&
                     note.pitch == event.pitch && note.start * 16 + note.fine == micro;
             })) continue;
-            for (auto& previous : midiEditor.notes) {
-                if (previous.pattern != event.pattern || previous.lane != event.pad || previous.durationMicro <= 0) continue;
-                const int onset = previous.start * 16 + previous.fine;
-                if (onset < micro && onset + previous.durationMicro > micro)
-                    previous.durationMicro = micro - onset;
-            }
-            const int duration = std::max(1, std::min(durationLimit, maxMicro - micro));
+            const int duration = std::max(1, std::min(event.duration, maxMicro - micro));
             const int id = midiEditor.add(event.pad, event.pitch, micro / 16,
                                           std::max(1, (duration + 15) / 16), event.velocity, event.pattern);
             for (auto& note : midiEditor.notes) if (note.id == id) {
                 note.fine = micro % 16;
                 note.durationMicro = duration;
-                note.monitorUntil = event.renderTick + 1 + uint64_t(timing.forward);
+                note.monitorUntil = event.renderTick;
                 note.monitorStopGeneration = event.stopGeneration;
                 break;
             }
