@@ -426,7 +426,7 @@ Press SHIFT + 16 LEVELS until **Arpeggiator** appears. Hold several pads to cycl
 Start playback to follow the transport and swing. Arm sequence recording to capture each arpeggio note on the grid. Release the pads to stop adding notes.
 
 ### Instrument browser
-![The instrument browser lists the built-in synths. Presets and parameters are inside each instrument.](manual-images/instruments.png)
+![The Instruments browser shows Sample Kit, Triad-3, and Phase FM, with descriptions and the controls for loading a selection.](manual-images/instrument-browser.png)
 
 ### Play and set instrument output
 Instrument pads follow the key, scale and octave from 16 Levels > Scales even when that screen is closed. At the default octave, Pad 1 plays the root near middle C. Recording captures the notes you play, so changing the live key or scale afterwards leaves those notes in place.
