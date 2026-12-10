@@ -35,23 +35,23 @@ bool OpenSamplApp::mainSampleRecorderSurface(const SurfaceEvent& event) {
         shiftHeld.store(event.input.pressed);
         return true;
     }
-    if (event.pad >= 0 && event.pad < 16) {
-        if ((event.midi.status & 0xf0) == 0x90 && event.midi.value > 0) {
-            rollingConsumedPads[size_t(event.pad)] = true;
-            return true;
-        }
-        return false;
-    }
-    if (event.input.kind != SurfaceInput::Kind::Button || !event.input.pressed) return true;
+    const bool padPress = event.pad >= 0 && event.pad < 16 &&
+        (event.midi.status & 0xf0) == 0x90 && event.midi.value > 0;
+    if (event.pad >= 0 && event.pad < 16 && !padPress) return false;
+    if (!padPress && (event.input.kind != SurfaceInput::Kind::Button || !event.input.pressed)) return true;
+    if (padPress) rollingConsumedPads[size_t(event.pad)] = true;
     const int state = captureState.load(std::memory_order_acquire);
     const bool wheel = is_button(event.input, SurfaceButton::WheelPush);
-    if (state == 0 && wheel) {
+    if (state == 0 && (wheel || padPress)) {
+        mainSampleRecordPad = padPress ? rollingBank * 16 + event.pad : -1;
         capturedFrames.store(0);
         captureState.store(1, std::memory_order_release);
     } else if (state == 0 && is_button(event.input, SurfaceButton::TopLeft)) {
         mainSampleRecorder = false;
+        mainSampleRecordPad = -1;
         page.store(0);
-    } else if (state == 1 && (wheel || is_button(event.input, SurfaceButton::Stop) ||
+    } else if (state == 1 && (wheel || (padPress && mainSampleRecordPad == rollingBank * 16 + event.pad) ||
+                             is_button(event.input, SurfaceButton::Stop) ||
                              is_button(event.input, SurfaceButton::SampleRecord))) {
         captureState.store(2, std::memory_order_release);
     }
@@ -62,6 +62,8 @@ void OpenSamplApp::prepareRecordedSampleAssignment(size_t frames) {
     mainSampleRecorder = false;
     assignRecordedSample = true;
     rollingDestinations.fill(false);
+    if (mainSampleRecordPad >= 0) rollingDestinations[size_t(mainSampleRecordPad)] = true;
+    mainSampleRecordPad = -1;
     rollingTake.clear();
     page.store(0);
     if (frames == 0 || frames > captureBuffer.size() / 2) {

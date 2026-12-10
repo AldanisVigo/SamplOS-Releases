@@ -444,6 +444,7 @@ private:
     uint64_t rollingEnd = 0, rollingRequest = 0;
     int rollingBank = 0, rollingSequence = 0;
     std::atomic<bool> mainSampleRecorder {false};
+    int mainSampleRecordPad = -1;
     bool assignRecordedSample = false;
     bool mainSampleRecorderSurface(const SurfaceEvent&);
     void prepareRecordedSampleAssignment(size_t frames);
