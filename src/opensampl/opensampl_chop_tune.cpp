@@ -92,16 +92,31 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
     return true;
 }
 
+bool OpenSamplApp::auditionRecordedChop(unsigned pad, std::shared_ptr<const Sample> sample,
+                                       size_t first, size_t last, double pitch, bool reverse, unsigned velocity) {
+    if (!recording.load() || !playing.load() || !sample || first >= last || last > sample->frames())
+        return false;
+    const auto frames = sample->frames();
+    const unsigned strike = fullLevelEnabled.load() ? 127u : velocity;
+    requestChopPreview(sample, first, last, pitch, reverse, true, strike / 127.f);
+    if (sequenceRecordReady.load(std::memory_order_acquire) ||
+        countInGraceWindow.load(std::memory_order_acquire) || !countInEnabled.load()) {
+        recordPadNote(pad, midi_grid::drum_key_for_pad(int(pad)), strike,
+                      {float(first) / frames, float(last) / frames, float(pitch), reverse});
+    }
+    return true;
+}
+
 void OpenSamplApp::requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
-                                     double pitch, bool reverse) {
+                                     double pitch, bool reverse, bool direct, float gain) {
     if (!sample || first >= last || last > sample->frames()) return;
     const auto frames = sample->frames();
-    auto rendered = prepareChopPreview({sample, first, last, pitch});
+    auto rendered = direct ? nullptr : prepareChopPreview({sample, first, last, pitch});
     // Start on the next audio block even when a duration-preserving render
     // is still cooking. Use a stable voice for the entire hit.
     auto voice = std::make_shared<PreviewVoice>(PreviewVoice{
         sample, first, last, std::exp2(pitch / 12.0), reverse, 1,
-        float(first) / frames, float(last) / frames});
+        float(first) / frames, float(last) / frames, gain});
     if (rendered) {
         voice->sample = std::move(rendered);
         voice->begin = 0;

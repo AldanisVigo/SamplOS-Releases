@@ -2,11 +2,14 @@
 #pragma once
 // Typed arrangement authoring model. Not yet wired to the audio callback or UI.
 #include "opensampl/playlist.h"
+#include "opensampl/chop_slice.h"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
 #include <iomanip>
 #include <istream>
+#include <limits>
 #include <ostream>
 #include <string>
 #include <utility>
@@ -26,7 +29,7 @@ struct Track {
     InstrumentType instrument=InstrumentType::Triad3;
     std::string pluginId; // CLAP identifier, not an executable path
 };
-struct Note { Tick start=0, duration=ticksPerBeat; int pitch=60, velocity=100, channel=0; int sourcePad=-1; int pan=0; };
+struct Note { Tick start=0, duration=ticksPerBeat; int pitch=60, velocity=100, channel=0; int sourcePad=-1; int pan=0; opensampl::ChopSlice chop {}; };
 struct Pattern { std::string id; TrackType type=TrackType::Drums; Tick length=4*ticksPerBeat; std::vector<Note> notes; };
 struct AutomationPoint { Tick tick=0; float value=0.f; };
 struct AutomationLane { int trackId=0; std::string parameter; std::vector<AutomationPoint> points; };
@@ -38,7 +41,7 @@ inline bool valid(const Track& t) {
 }
 inline bool valid(const Note& n, Tick length) {
     return n.start>=0 && n.duration>0 && n.start<length && n.duration<=length-n.start &&
-           n.pitch>=0 && n.pitch<=127 && n.sourcePad>=-1 && n.sourcePad<128 && n.velocity>=1 && n.velocity<=127 && n.channel>=0 && n.channel<=15;
+           n.pitch>=0 && n.pitch<=127 && n.sourcePad>=-1 && n.sourcePad<128 && n.velocity>=1 && n.velocity<=127 && n.channel>=0 && n.channel<=15 && n.chop.valid();
 }
 inline bool valid(const Pattern& p) {
     if(p.id.empty() || p.id.size()>128 || p.length<=0 || p.length>ticksPerBeat*4*4096 ||
@@ -131,7 +134,12 @@ struct Arrangement {
     }
     // Backward-compatible: existing playlist remains independently serialized in its V1 format.
     bool saveMetadata(std::ostream& out) const {
-        out<<"OPENSAMPL_TRACKS 1 "<<tracks.size()<<' '<<patterns.size()<<' '<<automation.size()<<'\n';
+        const bool hasChops = std::any_of(patterns.begin(), patterns.end(), [](const Pattern& pattern) {
+            return std::any_of(pattern.notes.begin(), pattern.notes.end(), [](const Note& note) {
+                return note.chop.active();
+            });
+        });
+        out<<"OPENSAMPL_TRACKS "<<(hasChops ? 2 : 1)<<' '<<tracks.size()<<' '<<patterns.size()<<' '<<automation.size()<<'\n';
         for(const auto& t:tracks) {
             if(!valid(t))return false;
             out<<t.id<<' '<<int(t.type)<<' '<<std::quoted(t.name)<<' '<<int(t.mute)<<' '<<int(t.solo)<<' '
@@ -140,7 +148,16 @@ struct Arrangement {
         for(const auto& p:patterns) {
             if(!valid(p))return false;
             out<<std::quoted(p.id)<<' '<<int(p.type)<<' '<<p.length<<' '<<p.notes.size()<<'\n';
-            for(const auto& n:p.notes)out<<n.start<<' '<<n.duration<<' '<<n.pitch<<' '<<n.velocity<<' '<<n.channel<<'\n';
+            for(const auto& n:p.notes) {
+                out<<n.start<<' '<<n.duration<<' '<<n.pitch<<' '<<n.velocity<<' '<<n.channel;
+                if (hasChops) {
+                    const auto precision = out.precision(std::numeric_limits<float>::max_digits10);
+                    out<<' '<<n.sourcePad<<' '<<n.pan<<' '<<n.chop.start<<' '<<n.chop.end
+                       <<' '<<n.chop.semitones<<' '<<int(n.chop.reverse);
+                    out.precision(precision);
+                }
+                out<<'\n';
+            }
         }
         for(const auto& l:automation) {
             if(!valid(l))return false;
@@ -151,7 +168,7 @@ struct Arrangement {
     }
     bool loadMetadata(std::istream& in) {
         std::string magic; int version; size_t nt,np,nl;
-        if(!(in>>magic>>version>>nt>>np>>nl)||magic!="OPENSAMPL_TRACKS"||version!=1||nt>64||np>4096||nl>4096)return false;
+        if(!(in>>magic>>version>>nt>>np>>nl)||magic!="OPENSAMPL_TRACKS"||(version!=1 && version!=2)||nt>64||np>4096||nl>4096)return false;
         Arrangement fresh;
         for(size_t i=0;i<nt;++i){
             Track t;int type,mute,solo,inst;
@@ -164,7 +181,17 @@ struct Arrangement {
             Pattern p;int type;size_t count;
             if(!(in>>std::quoted(p.id)>>type>>p.length>>count)||count>65536)return false;
             p.type=TrackType(type);
-            for(size_t j=0;j<count;++j){Note n;if(!(in>>n.start>>n.duration>>n.pitch>>n.velocity>>n.channel))return false;p.notes.push_back(n);}
+            for(size_t j=0;j<count;++j) {
+                Note n;
+                if(!(in>>n.start>>n.duration>>n.pitch>>n.velocity>>n.channel))return false;
+                if (version == 2) {
+                    int reverse = 0;
+                    if (!(in>>n.sourcePad>>n.pan>>n.chop.start>>n.chop.end>>n.chop.semitones>>reverse) ||
+                        (reverse != 0 && reverse != 1) || n.pan < -100 || n.pan > 100) return false;
+                    n.chop.reverse = reverse != 0;
+                }
+                p.notes.push_back(n);
+            }
             if(!fresh.addPattern(std::move(p)))return false;
         }
         for(size_t i=0;i<nl;++i){

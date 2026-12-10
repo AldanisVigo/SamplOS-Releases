@@ -120,7 +120,7 @@ public:
             if(it!=registry.end()) selected=it->second;
         }
         if (!selected || selected->stereo.size()<2)return;
-        if (selected->mono || selected->muteGroup > 0 || selected->muteTargets[0] || selected->muteTargets[1]) {
+        if (e.chop.active() || selected->mono || selected->muteGroup > 0 || selected->muteTargets[0] || selected->muteTargets[1]) {
             for (auto& previous : voices) {
                 if (!previous.active || previous.muteGroupFade >= 0 ||
                     previous.sample->sourcePattern != selected->sourcePattern) continue;
@@ -128,7 +128,7 @@ public:
                 const int pad = previous.sample->sourcePad;
                 const bool target = pad >= 0 && pad < 128 && pad != selected->sourcePad &&
                     (selected->muteTargets[size_t(pad / 64)] & (uint64_t(1) << (pad % 64)));
-                if ((selected->mono && pad >= 0 && pad == selected->sourcePad) || target || (selected->muteGroup > 0 && previous.sample->muteGroup == selected->muteGroup)) {
+                if (((e.chop.active() || selected->mono) && pad >= 0 && pad == selected->sourcePad) || target || (selected->muteGroup > 0 && previous.sample->muteGroup == selected->muteGroup)) {
                     previous.remainingHits = 0;
                     previous.muteGroupFade = opensampl_mute_group::fadeFrames;
                 }
@@ -139,15 +139,22 @@ public:
         if(!dst) {dst=&voices[nextSteal++%maxVoices];}
         const auto& sample=*selected;
         const size_t frames=sample.stereo.size()/2;
-        const size_t begin=std::min(frames-1,size_t(std::floor(std::clamp(sample.start,0.f,1.f)*(frames-1))));
-        const size_t end=std::min(frames,std::max(begin+1,size_t(std::ceil(std::clamp(sample.end,0.f,1.f)*frames))));
+        const bool chop=e.chop.active();
+        const size_t begin=chop ? std::min(frames-1,size_t(std::llround(e.chop.start*frames))) : std::min(frames-1,size_t(std::floor(std::clamp(sample.start,0.f,1.f)*(frames-1))));
+        const size_t end=std::min(frames,std::max(begin+1,size_t(chop ? std::round(e.chop.end*frames) : std::ceil(std::clamp(sample.end,0.f,1.f)*frames))));
+        const double semitones = chop ? e.chop.semitones + midi_grid::sampler_pitch_for_note(e.sourcePad, e.pitch) - 60 : sample.semitones;
         const double step=double(sample.sampleRate)/outputRate *
-            std::exp2(double(sample.semitones)/12.) * std::clamp(double(sample.speed),0.01,16.);
-        *dst={selected,sample.reverse?double(end-1):double(begin),step,
+            std::exp2(semitones/12.) *
+            (chop ? 1. : std::clamp(double(sample.speed),0.01,16.));
+        const bool reverse=chop ? e.chop.reverse : sample.reverse;
+        *dst={selected,reverse?double(end-1):double(begin),step,
               std::clamp(e.velocity/127.f,0.f,1.f),e.trackId,true,begin,end,0.};
+        dst->reverse = reverse;
+        dst->loop = !chop && sample.loop;
+        dst->chop = chop;
         dst->notePan = std::clamp(e.pan, -100, 100) * .01f;
         if (sample.eq6) dst->eq6 = sample.eq6->filters(float(outputRate));
-        if (sample.articulation) {
+        if (!chop && sample.articulation) {
             dst->period = dst->nextHit = std::max(1, int(outputRate * 60. / std::max(1., bpm) /
                 opensampl_sample_pad::repeatsPerBeat[size_t(sample.articulationRate)]));
             dst->remainingHits = sample.articulation == 3
@@ -166,17 +173,17 @@ public:
             const float muteGroupGain = opensampl_mute_group::fadeGain(v.muteGroupFade);
             const auto& sample=*v.sample;
             if (v.remainingHits > 0 && v.age >= v.nextHit) {
-                v.position = sample.reverse ? double(v.end - 1) : double(v.begin);
+                v.position = v.reverse ? double(v.end - 1) : double(v.begin);
                 v.nextHit += v.period;
                 --v.remainingHits;
             }
             if(v.position<double(v.begin) || v.position>=double(v.end)) {
-                if (!sample.loop) {
+                if (!v.loop) {
                     if (v.remainingHits == 0) v.active = false;
                     else v.age += 1.;
                     continue;
                 }
-                v.position=sample.reverse?double(v.end-1):double(v.begin);
+                v.position=v.reverse?double(v.end-1):double(v.begin);
             }
             const size_t pos=size_t(v.position);
             const size_t next=std::min(pos+1,v.end-1);
@@ -186,13 +193,13 @@ public:
             const float decay=std::max(.001f,sample.decay);
             const float envelope=seconds<attack?float(seconds/attack):
                 seconds<attack+decay?1.f-(1.f-sample.sustain)*float((seconds-attack)/decay):sample.sustain;
-            const double remaining=sample.reverse?v.position-double(v.begin):double(v.end)-v.position;
-            const float tail=sample.loop?1.f:std::clamp(float(remaining/std::max(v.step,0.0001)/outputRate/std::max(.001f,sample.release)),0.f,1.f);
+            const double remaining=v.reverse?v.position-double(v.begin):double(v.end)-v.position;
+            const float tail=v.loop?1.f:std::clamp(float(remaining/std::max(v.step,0.0001)/outputRate/std::max(.001f,sample.release)),0.f,1.f);
             const Track* t=a.track(v.track);
             if(t && t->id >= 0 && t->id < 64) {
                 float fade = 1.f;
                 if (sample.fadeIn > 0.f || sample.fadeOut > 0.f) {
-                    const double elapsed = sample.reverse ? double(v.end - 1) - v.position : v.position - double(v.begin);
+                    const double elapsed = v.reverse ? double(v.end - 1) - v.position : v.position - double(v.begin);
                     fade = opensampl_sample_pad::fadeGain(elapsed, double(v.end - v.begin - 1), sample.fadeIn, sample.fadeOut);
                 }
                 if (sample.articulation) {
@@ -246,9 +253,9 @@ public:
                 }
             }
             double step = v.step;
-            if (sample.modDepth > 0.f)
+            if (!v.chop && sample.modDepth > 0.f)
                 step *= std::exp2(sample.modDepth * std::sin(6.283185307179586 * sample.modRate * seconds) / 12.);
-            v.position += sample.reverse ? -step : step;
+            v.position += v.reverse ? -step : step;
             v.age+=1.;
         }
         if (padBusProcessor || sourcePadBusProcessor) {
@@ -283,7 +290,7 @@ public:
         for (const auto& bus:buses) { l+=bus[0]; r+=bus[1]; }
     }
 private:
-    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; };
+    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; bool reverse=false, loop=false, chop=false; };
     int outputRate=48000;
     size_t nextSteal=0;
     std::array<Voice,maxVoices> voices{};

@@ -708,9 +708,12 @@ private:
     void refreshChopTune(unsigned source, bool manual);
     void clearChopTune();
     void requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
-                            double pitch, bool reverse);
+                            double pitch, bool reverse, bool direct = false, float gain = 1.f);
     std::shared_ptr<const Sample> renderChopPitch(const Sample& source, size_t first, size_t last,
                                                    double pitch, bool save);
+    bool auditionRecordedChop(unsigned pad, std::shared_ptr<const Sample> sample, size_t first, size_t last,
+                              double pitch, bool reverse, unsigned velocity);
+    void recordPadNote(unsigned pad, int pitch, unsigned velocity, opensampl::ChopSlice chop = {});
     bool chopTuneSurface(const SurfaceEvent&);
     bool tuningChops() const { return page.load() == 1 && editTab.load() == 3 && chopTuneCount > 0 &&
         selectedPad.load() == chopTuneSource && activePattern.load() == chopTuneSequence &&
@@ -1019,6 +1022,7 @@ private:
         size_t begin = 0;
         bool reverse = false;
         bool sequenced = false;
+        bool chop = false;
         bool progressionVoice = false; // 16 Levels progression voice budget
         int arrangerTrack = -1; // -1: direct pad/sequence bus; 0..31: Arranger channel
         uint64_t arrangerClipId = 0; // source clip identity for independent fades
@@ -1385,7 +1389,7 @@ private:
     double midiPhase = 0.0; // Audio thread only
  // Audio thread only
     bool transportWasPlaying = false;
-    Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0);
+    Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {});
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
     bool saveProject();
@@ -1405,6 +1409,7 @@ private:
         bool reverse = false;
         int page = 5;
         float chopStart = -1.f, chopEnd = -1.f;
+        float gain = 1.f;
     };
     struct PreviewRequest {
         juce::File file;

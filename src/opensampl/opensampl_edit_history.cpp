@@ -17,7 +17,8 @@ void visitAtoms(std::array<T, N>& values, const Visit& visit) {
 
 auto noteFields(const midi_grid::Note& note) {
     return std::tie(note.id, note.lane, note.pitch, note.start, note.length, note.velocity,
-                    note.pattern, note.fine, note.durationMicro, note.pan);
+                    note.pattern, note.fine, note.durationMicro, note.pan,
+                    note.chop.start, note.chop.end, note.chop.semitones, note.chop.reverse);
 }
 
 auto clipFields(const opensampl_playlist::Clip& clip) {

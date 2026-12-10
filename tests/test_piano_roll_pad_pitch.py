@@ -11,7 +11,7 @@ class PianoRollPitchMapping(unittest.TestCase):
         self.assertIn('gridPitchTop {63}',HEADER)
     def test_all_note_creation_paths(self):
         self.assertIn('usesInstrument ? instrumentPadPitch(pad) : midi_grid::drum_key_for_pad(int(pad))',CPP)
-        self.assertIn('midiEditor.add(int(pad), notePitch',CPP)
+        self.assertIn('recordPadNote(pad, notePitch',CPP)
         self.assertIn('midiEditor.add(lane, midi_grid::drum_key_for_pad(lane)',CPP)
         self.assertIn('const int pitch = instrumentNote >= 0 ? instrumentNote :', CPP)
         self.assertIn('midi_grid::drum_key_for_pad(int(pad)) + padPitch - 60', CPP)

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "opensampl/chop_slice.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -81,6 +82,7 @@ struct Note {
     // the note itself, never the transport state of its monitored strike.
     uint64_t monitorUntil = 0;
     unsigned monitorStopGeneration = 0;
+    opensampl::ChopSlice chop {};
     bool alreadyMonitored(uint64_t renderedTick, unsigned stopGeneration) const noexcept {
         return monitorUntil && monitorStopGeneration == stopGeneration && renderedTick <= monitorUntil;
     }

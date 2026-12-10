@@ -69,7 +69,7 @@ inline MidiExtractionResult extractLegacyMidiPatterns(
             if (barTicks && start >= pattern.length) continue;
             Note note;
             note.start=start;note.duration=barTicks ? std::min(duration, pattern.length - start) : duration;
-            note.pitch=legacy.pitch;note.velocity=legacy.velocity;note.sourcePad=legacy.lane;note.pan=legacy.pan;
+            note.pitch=legacy.pitch;note.velocity=legacy.velocity;note.sourcePad=legacy.lane;note.pan=legacy.pan;note.chop=legacy.chop;
             if(!valid(note,pattern.length)) {
                 result.error="Invalid or out-of-bar legacy MIDI note in " + pattern.id;return result;
             }

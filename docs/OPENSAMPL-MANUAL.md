@@ -248,6 +248,8 @@ In Regions and Threshold, tap a pad to select and hear its matching slice before
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. B3 puts the assigned pads in one mute group so each new hit cuts off the previous chop. The source WAV stays on the card.
 
+To record without converting, stay in Chop, press REC and PLAY, then play the slice pads. The sequence records each hit on the source pad’s grid lane, with its slice boundaries, tuning and reverse setting. REC uses the sequence’s count-in and record quantize settings. In Manual mode, place your markers before arming REC. To convert slices to separate pads, use B3 as usual.
+
 ### Manual chopping
 Press CHOP with the source pad selected. Start with Pad 1. Tap the next empty pad at each boundary while the sample plays. Tap an assigned pad to audition its slice. Use the wheel and fader controls for marker and viewport edits.
 

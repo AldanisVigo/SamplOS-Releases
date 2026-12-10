@@ -18,6 +18,7 @@ struct Event {
     const char* parameter=nullptr;
     float value=0;
     int pan=0;
+    opensampl::ChopSlice chop {};
 };
 inline bool audible(const Arrangement& a, const Track& t) {
     if(t.mute)return false;
@@ -64,7 +65,7 @@ void schedule(const Arrangement& a, Tick begin, Tick end, Emit&& emit, bool incl
                 const Tick on=clip.position+repeatStart+offset;
                 if(on>=clipEnd)continue;
                 Event e;e.trackId=track->id;e.clipId=clip.id;e.pitch=note.pitch;e.sourcePad=note.sourcePad;
-                e.velocity=note.velocity;e.pan=note.pan;e.channel=note.channel;e.source=clip.source.c_str();
+                e.velocity=note.velocity;e.pan=note.pan;e.chop=note.chop;e.channel=note.channel;e.source=clip.source.c_str();
                 e.kind=EventKind::NoteOn;e.tick=on;send(e);
                 e.kind=EventKind::NoteOff;e.tick=std::min(on+note.duration,clipEnd);send(e);
             }

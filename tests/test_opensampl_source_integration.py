@@ -9,7 +9,7 @@ CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_cut_tools.cpp').read_text()
 
 class OpenSamplSourceIntegration(unittest.TestCase):
     def test_pitch_applies_to_playback_and_is_bounded(self):
-        self.assertIn('std::exp2((double(sound ? sound->pitch : slots[pad].pitch.load', CPP)
+        self.assertIn('double(sound ? sound->pitch : slots[pad].pitch.load', CPP)
         self.assertIn('samplePitchSemitones = std::clamp(value, -24, 24)', CUT_TOOLS)
         self.assertIn('startSampleStretch(pad, 1.0, pitch)', CUT_TOOLS)
         self.assertIn('std::atomic<int> pitch {0}', HEADER)
@@ -18,7 +18,7 @@ class OpenSamplSourceIntegration(unittest.TestCase):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
         self.assertIn('slot.pitch.load()', CPP)
         self.assertIn('slot.pitch.store(row.pitch)', CPP)
-        self.assertIn('version < 7 || version > 57', CPP)
+        self.assertIn('version < 7 || version > 58', CPP)
         self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
 
     def test_browser_rescan_and_recording_visibility(self):

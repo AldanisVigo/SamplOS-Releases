@@ -8,7 +8,7 @@ class ArrangerPatternFades284(unittest.TestCase):
     def test_pattern_voice_retains_origin_clip(self):
         code = SOURCE.read_text()
         self.assertIn("triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)", code)
-        self.assertIn("note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan);", code)
+        self.assertIn("note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop);", code)
         self.assertIn("voice.arrangerClipId = arrangerClipId;", code)
         self.assertIn("uint64_t arrangerClipId = 0", HEADER.read_text())
 
