@@ -261,6 +261,12 @@ void OpenSamplApp::setSamplePitchEdit(unsigned pad, int control, int value) {
     }
     if (control == 0) samplePitchSemitones = std::clamp(value, -24, 24);
     else samplePitchFineCents = std::clamp(value, -100, 100);
+    if (samplePitchSource) {
+        const auto frames = samplePitchSource->frames();
+        const auto& slot = slots[pad];
+        prepareChopPreview({samplePitchSource, size_t(slot.start.load() * frames), size_t(slot.end.load() * frames),
+                            samplePitchSemitones + samplePitchFineCents / 100.0});
+    }
     sampleStretchMessage.clear();
 }
 

@@ -1361,6 +1361,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
 
 OpenSamplApp::~OpenSamplApp() {
     stopNetworkRemote();
+    if (chopPreviewRender.valid()) chopPreviewRender.wait();
     if (clipEditJob.valid()) clipEditJob.wait();
     if (xlandLoad.valid()) xlandLoad.wait();
     generateCancel.store(true);
@@ -1963,11 +1964,6 @@ void OpenSamplApp::servicePreview() {
     if (!request || request == previewServiced) return;
     previewServiced = request;
     auto voice = request->voice;
-    if (voice.sample && request->chopPitch != 0.) {
-        voice.sample = renderChopPitch(*voice.sample, voice.begin, voice.end, request->chopPitch, false);
-        voice.begin = 0;
-        voice.end = voice.sample ? voice.sample->frames() : 0;
-    }
     if (!voice.sample && request->file != juce::File()) {
         juce::File root;
         {
@@ -5178,6 +5174,7 @@ void OpenSamplApp::changeParameter(int delta) {
             else if (tuningChops()) {
                 if (c == 0) sl.pitch.store(std::clamp(sl.pitch.load() + delta, -24, 24));
                 else if (c == 2) adjust(sl.fineTune, 1.f, -100.f, 100.f);
+                prepareChopTunePreview(sl);
             } else if (c == 0 || c == 2) {
                 const bool pending = hasSamplePitchEdit(unsigned(pad));
                 const int value = c == 0 ? (pending ? samplePitchSemitones : sl.pitch.load()) :
@@ -8627,6 +8624,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 }
                 if (c == 0) sl.pitch.store(value);
                 else sl.fineTune.store(float(value));
+                prepareChopTunePreview(sl);
             }
         } else if (tab == 4) {
             const auto envelopeSeconds = [&](std::atomic<float>& parameter) {
@@ -19080,6 +19078,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         if (!changed) undoPatternStep(undoRequest > 0);
     }
     servicePreview();
+    serviceChopPreview();
     const auto files = std::atomic_load(&browserFiles);
     if (projectDeleteRequested.exchange(false)) notice.store(deleteSelectedProject() ? 1 : 2);
     if (saveRequested.exchange(false)) {

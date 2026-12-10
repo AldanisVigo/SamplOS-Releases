@@ -1409,8 +1409,26 @@ private:
     struct PreviewRequest {
         juce::File file;
         PreviewVoice voice;
-        double chopPitch = 0.;
     };
+    struct ChopPreviewPitch {
+        std::shared_ptr<const Sample> source;
+        size_t begin = 0, end = 0;
+        double pitch = 0.;
+        bool operator==(const ChopPreviewPitch& other) const {
+            return source == other.source && begin == other.begin && end == other.end && pitch == other.pitch;
+        }
+    };
+    struct RenderedChopPreview {
+        ChopPreviewPitch key;
+        std::shared_ptr<const Sample> audio;
+    };
+    std::array<RenderedChopPreview, 4> chopPreviewCache;
+    size_t nextChopPreviewCache = 0;
+    ChopPreviewPitch pendingChopPreview, renderingChopPreview;
+    std::future<std::shared_ptr<const Sample>> chopPreviewRender;
+    std::shared_ptr<const Sample> prepareChopPreview(const ChopPreviewPitch&);
+    void prepareChopTunePreview(const Slot&);
+    void serviceChopPreview();
     enum class ProjectPreviewStatus { Idle, Reading, Ready, Unreadable, Silent };
     std::atomic<ProjectPreviewStatus> projectPreviewStatus {ProjectPreviewStatus::Idle};
     struct ClipEditor {

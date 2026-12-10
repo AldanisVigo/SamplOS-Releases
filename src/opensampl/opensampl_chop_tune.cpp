@@ -94,15 +94,60 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
 
 void OpenSamplApp::requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
                                      double pitch, bool reverse) {
-    auto request = std::make_shared<PreviewRequest>();
     if (!sample || first >= last || last > sample->frames()) return;
     const auto frames = sample->frames();
-    request->voice = {std::move(sample), first, last, 1.0, reverse, 1,
-                      float(first) / frames, float(last) / frames};
-    request->chopPitch = pitch;
-    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+    auto rendered = prepareChopPreview({sample, first, last, pitch});
+    // Start on the next audio block even when a duration-preserving render
+    // is still cooking. Use a stable voice for the entire hit.
+    auto voice = std::make_shared<PreviewVoice>(PreviewVoice{
+        sample, first, last, std::exp2(pitch / 12.0), reverse, 1,
+        float(first) / frames, float(last) / frames});
+    if (rendered) {
+        voice->sample = std::move(rendered);
+        voice->begin = 0;
+        voice->end = voice->sample->frames();
+        voice->rate = 1.0;
+    }
+    std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
     chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
-    std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>(std::move(request)));
+    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>(std::move(voice)));
+}
+
+std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::prepareChopPreview(const ChopPreviewPitch& key) {
+    // Four cached previews of at most 384k stereo frames keep PCM bounded.
+    if (!key.source || key.pitch == 0. || key.end <= key.begin ||
+        key.end > key.source->frames() || key.end - key.begin > 384000) return {};
+    for (const auto& cached : chopPreviewCache)
+        if (key == cached.key) return cached.audio;
+    if (!(key == renderingChopPreview)) pendingChopPreview = key;
+    return {};
+}
+
+void OpenSamplApp::prepareChopTunePreview(const Slot& slot) {
+    const auto sample = std::atomic_load(&slot.sample);
+    if (!sample) return;
+    const auto frames = sample->frames();
+    prepareChopPreview({sample, size_t(slot.start.load() * frames), size_t(slot.end.load() * frames),
+                        slot.pitch.load() + slot.fineTune.load() / 100.0});
+}
+
+void OpenSamplApp::serviceChopPreview() {
+    std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
+    if (chopPreviewRender.valid()) {
+        if (chopPreviewRender.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        std::shared_ptr<const Sample> rendered;
+        try { rendered = chopPreviewRender.get(); }
+        catch (const std::exception&) {}
+        chopPreviewCache[nextChopPreviewCache] = {std::exchange(renderingChopPreview, {}), std::move(rendered)};
+        nextChopPreviewCache = (nextChopPreviewCache + 1) % chopPreviewCache.size();
+    }
+    if (!pendingChopPreview.source) return;
+    renderingChopPreview = std::exchange(pendingChopPreview, {});
+    try {
+        chopPreviewRender = std::async(std::launch::async, [this, key = renderingChopPreview] {
+            return renderChopPitch(*key.source, key.begin, key.end, key.pitch, false);
+        });
+    } catch (const std::exception&) { renderingChopPreview = {}; }
 }
 
 std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::renderChopPitch(
