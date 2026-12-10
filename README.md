@@ -1,12 +1,12 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.17**. Built-in mic pad takes now clean up pad strikes automatically and keep monitoring off by default. Open the IN source picker with **SHIFT + SAMPLE** and the Sample Edit tool grid with **SHIFT + CHOP**.
+The latest MPC build is **v0.1.0-beta.157-instruments.18**. USB Network Remote on firmware 1.4 now fills the browser window and offers fullscreen with whole-pixel scaling of the native MPC display.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Public installer releases](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest)
 
-The fullscreen Remote update is currently a test build. On firmware 1.4, the viewer can fill the browser window and enter fullscreen with whole-pixel scaling of the native MPC display. The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
 
 ## sample-base
 

@@ -1,6 +1,6 @@
 # SamplOS changelog
 
-## Unreleased
+## v0.1.0-beta.157-instruments.18
 
 - The firmware 1.4 USB Network Remote viewer uses the browser window and has a dedicated Full screen action.
 - The viewer draws the native 320 × 240 feed directly at the display's physical pixel size with smoothing disabled.
