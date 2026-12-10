@@ -278,6 +278,7 @@ bool OpenSamplApp::applySamplePitchEdit(unsigned pad, int nextTab) {
 bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) {
     if (sampleStretchTask.valid()) return false;
     const bool pitchOnly = hasSamplePitchEdit(pad) && ratio == 1.0;
+    const bool lengthOnly = ratio > 0.0 && !pitchOnly;
     const auto& slot = slots[pad];
     const auto source = std::atomic_load(&slot.sample);
     if (!source || source->frames() < 64) {
@@ -307,7 +308,8 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
             if (targetKey >= 0 && originalKey < 0) return {nullptr, "KEY UNKNOWN: SET FROM KEY"};
             const double semitones = ratio > 0.0 ? pitch : targetKey < 0 ? 0 : (targetKey - originalKey + 18) % 12 - 6;
             if ((!tempo || originalTempo == tempo) && !semitones && (ratio == 0.0 || (ratio == 1.0 && !pitchOnly))) return {nullptr, "ALREADY AT TARGET"};
-            auto pcm = opensampl_sample_stretch::render(source->stereo, source->rate,
+            auto pcm = lengthOnly ? opensampl_sample_stretch::renderVarispeed(source->stereo, source->rate, ratio) :
+                opensampl_sample_stretch::render(source->stereo, source->rate,
                                                        ratio > 0.0 ? ratio : tempo ? double(originalTempo) / tempo : 1.0, semitones);
             if (pcm.empty()) return {nullptr, "RANGE TOO LARGE OR SAMPLE TOO SHORT"};
             if (!folder.createDirectory()) return {nullptr, "COULD NOT OPEN SD FOLDER"};
@@ -323,7 +325,7 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
             rendered->rate = source->rate;
             rendered->name = file.getFileName();
             rendered->path = file.getFullPathName();
-            return {std::move(rendered), pitchOnly ? "PITCH APPLIED" : "STRETCHED SAMPLE ASSIGNED", tempo, targetKey, pitchOnly, ratio > 0.0 && !pitchOnly};
+            return {std::move(rendered), pitchOnly ? "PITCH APPLIED" : "STRETCHED SAMPLE ASSIGNED", tempo, targetKey, pitchOnly, lengthOnly};
         });
     } catch (const std::exception&) {
         sampleStretchSource.reset();
@@ -348,7 +350,7 @@ void OpenSamplApp::serviceSampleStretch() {
             sampleStretchMessage = "PAD CHANGED: WAV SAVED TO SD";
         } else {
             EditHistoryScope history(*this);
-            std::atomic_store(&slots[pad].sample, std::move(result.sample));
+            std::atomic_store(&slots[pad].sample, result.sample);
             auto& slot = slots[pad];
             if (result.pitchOnly) {
                 slot.pitch.store(0);
@@ -359,7 +361,19 @@ void OpenSamplApp::serviceSampleStretch() {
                     openSampleEditTool(samplePitchNextTab);
             } else {
                 slot.stretch.store(1.f);
-                if (result.lengthOnly) sampleStretchPercent = 100;
+                if (result.lengthOnly) {
+                    sampleStretchPercent = 100;
+                    // Varispeed preserves normalized slice boundaries and offsets.
+                    if (manualChopSource.load() == int(pad) && manualSourceSample == sampleStretchSource &&
+                        chopWorkspaceSequence == sampleStretchSequence)
+                        manualSourceSample = result.sample;
+                    if (chopTuneSource == int(pad) && chopTuneSample == sampleStretchSource &&
+                        chopTuneSequence == sampleStretchSequence) {
+                        chopTuneSample = result.sample;
+                        for (int i = 0; i < chopTuneCount; ++i)
+                            std::atomic_store(&chopTuneSlots[size_t(i)].sample, result.sample);
+                    }
+                }
             }
             if (result.tempo) slot.stretchValues[0] = result.tempo - 29;
             if (result.key >= 0) slot.stretchValues[2] = result.key;

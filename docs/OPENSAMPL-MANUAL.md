@@ -208,7 +208,7 @@ The EQ tab shows the six-band EQ6 response and the live spectrum of the selected
 LFO RATE sets how many times per second the pitch moves back and forth. DEPTH sets the size of that swing in semitones. Start with a low depth and try a slow rate on a held sample. Raise the rate for a faster vibrato. Set DEPTH to 0 to remove the modulation.
 
 ### STRETCH — Match tempo and pitch separately
-Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the sample. 100% is its current length. Hold SHIFT and turn the encoder for 1% adjustments. Press B3 Render to apply while preserving pitch.
+Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the sample. 100% is its current length. Hold SHIFT and turn the encoder for 1% adjustments. Press B3 Render to save the new audio to the pad. Lengthening lowers its pitch and shortening raises it. Chop and Tune use the rendered audio.
 
 Push the encoder to switch between Length and BPM/Key. In BPM/Key, turn it to select a field and use the fader or SHIFT + encoder to change it. Set From BPM to Auto to detect tempo in the trimmed region, or enter the original BPM. Set To BPM to Project, a BPM you enter, or Keep for pitch-only changes. Set From Key to Auto or enter the original root. Set To Key to Keep, a root you choose, or Scale to use the current 16 Levels root. Transposing shifts the whole sample and keeps its original mode and intervals.
 

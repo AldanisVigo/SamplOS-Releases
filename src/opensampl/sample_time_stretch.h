@@ -8,6 +8,46 @@
 
 namespace opensampl_sample_stretch {
 
+inline std::vector<float> resample(const std::vector<float>& input, size_t outputFrames, double pitchRatio) {
+    const size_t inputFrames = input.size() / 2;
+    // Windowed sinc also filters frequencies above the new Nyquist limit
+    // when pitching upward, avoiding aliases on bright percussion.
+    constexpr double pi = 3.141592653589793;
+    constexpr int radius = 8;
+    const double cutoff = std::min(1., 1. / pitchRatio);
+    std::vector<float> result(outputFrames * 2);
+    for (size_t out = 0; out < outputFrames; ++out) {
+        const double position = out * pitchRatio;
+        const auto center = std::ptrdiff_t(position);
+        double left = 0., right = 0., weight = 0.;
+        for (int offset = 1 - radius; offset <= radius; ++offset) {
+            const auto index = center + offset;
+            if (index < 0 || size_t(index) >= inputFrames) continue;
+            const double distance = double(index) - position;
+            if (std::abs(distance) >= radius) continue;
+            const double x = pi * distance * cutoff;
+            const double kernel = (std::abs(x) < 1e-8 ? 1. : std::sin(x) / x) *
+                (.5 + .5 * std::cos(pi * distance / radius));
+            left += kernel * input[2 * size_t(index)];
+            right += kernel * input[2 * size_t(index) + 1];
+            weight += kernel;
+        }
+        if (weight > 1e-8) {
+            result[out * 2] = float(left / weight);
+            result[out * 2 + 1] = float(right / weight);
+        }
+    }
+    return result;
+}
+
+inline std::vector<float> renderVarispeed(const std::vector<float>& input, double rate, double lengthRatio) {
+    const size_t frames = input.size() / 2;
+    const double length = std::round(frames * lengthRatio);
+    if (frames < 64 || !std::isfinite(rate) || rate < 8000 || rate > 192000 ||
+        !std::isfinite(lengthRatio) || lengthRatio < .25 || lengthRatio > 4. || length > rate * 60) return {};
+    return resample(input, size_t(length), 1.0 / lengthRatio);
+}
+
 // Offline, stereo-linked waveform similarity overlap-add. A shared alignment
 // for both channels preserves stereo placement at every crossfade.
 inline std::vector<float> render(const std::vector<float>& input, double rate,
@@ -78,34 +118,7 @@ inline std::vector<float> render(const std::vector<float>& input, double rate,
     }
     if (!semitones) return aligned;
 
-    // Windowed sinc also filters frequencies above the new Nyquist limit
-    // when pitching upward, avoiding aliases on bright percussion.
-    constexpr double pi = 3.141592653589793;
-    constexpr int radius = 8;
-    const double cutoff = std::min(1., 1. / pitchRatio);
-    std::vector<float> result(outputFrames * 2);
-    for (size_t out = 0; out < outputFrames; ++out) {
-        const double position = out * pitchRatio;
-        const auto center = std::ptrdiff_t(position);
-        double left = 0., right = 0., weight = 0.;
-        for (int offset = 1 - radius; offset <= radius; ++offset) {
-            const auto index = center + offset;
-            if (index < 0 || size_t(index) >= intermediateFrames) continue;
-            const double distance = double(index) - position;
-            if (std::abs(distance) >= radius) continue;
-            const double x = pi * distance * cutoff;
-            const double kernel = (std::abs(x) < 1e-8 ? 1. : std::sin(x) / x) *
-                (.5 + .5 * std::cos(pi * distance / radius));
-            left += kernel * aligned[2 * size_t(index)];
-            right += kernel * aligned[2 * size_t(index) + 1];
-            weight += kernel;
-        }
-        if (weight > 1e-8) {
-            result[out * 2] = float(left / weight);
-            result[out * 2 + 1] = float(right / weight);
-        }
-    }
-    return result;
+    return resample(aligned, outputFrames, pitchRatio);
 }
 
 } // namespace opensampl_sample_stretch
