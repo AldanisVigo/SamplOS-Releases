@@ -1386,3 +1386,12 @@ USB video requires View or Control, a data cable and camera access. USB audio is
 On mpcpluginlab.com/samplos, open Feedback. Sign in with a verified email and choose Bug report, Feature request or Other feedback.
 
 For bugs, include the SamplOS and MPC firmware versions, steps to reproduce, what you expected and what happened. Your report goes privately to site support. Keep the reference shown after submitting.
+
+## Changelog
+
+### v0.1.0-beta.157-instruments.17
+
+- Built-in mic pad takes automatically trim 40 ms after a start-pad tap and 30 ms before a stop-pad tap, with short fades at those edges.
+- Built-in mic monitoring is off by default for pad sampling. Enable it manually on the Arranger Mixer’s IN channel.
+- SHIFT + SAMPLE opens the IN source picker. SHIFT + CHOP opens the Sample Edit tool grid.
+- Start with the encoder and finish with STOP or the encoder to capture the full take without pad-triggered trimming.

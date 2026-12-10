@@ -1,6 +1,6 @@
 # SamplOS development
 
-The latest MPC test build is **v0.1.0-beta.157-instruments.15**. This release improves Large Text legibility on the 320 × 240 display, makes SHIFT actions easier to read, and gives the Stretch tab and grid editing hints more space.
+The latest MPC build is **v0.1.0-beta.157-instruments.17**. Built-in mic pad takes now clean up pad strikes automatically and keep monitoring off by default. Open the IN source picker with **SHIFT + SAMPLE** and the Sample Edit tool grid with **SHIFT + CHOP**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)

@@ -1,5 +1,12 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.17
+
+- Built-in mic pad takes automatically trim 40 ms after a start-pad tap and 30 ms before a stop-pad tap, with short fades at those edges.
+- Built-in mic monitoring is off by default for pad sampling. Enable it manually on the Arranger Mixer’s IN channel.
+- SHIFT + SAMPLE opens the IN source picker. SHIFT + CHOP opens the Sample Edit tool grid.
+- Start with the encoder and finish with STOP or the encoder to capture the full take without pad-triggered trimming.
+
 ## v0.1.0-beta.157-instruments.15
 
 - Increased label size and contrast in Large Text mode on the MPC Sample's 320 × 240 display.
