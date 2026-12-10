@@ -21,27 +21,51 @@ constexpr std::string_view origin = "http://192.168.155.1:8080";
 constexpr std::string_view viewer = R"HTML(<!doctype html>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SamplOS Remote</title><style>
-body{font:16px system-ui;color:#f3eded;background:#181215;margin:24px auto;padding:0 16px;max-width:680px}
-h1{font-size:24px}canvas{display:block;width:640px;max-width:100%;height:auto;background:#100c0e;border:1px solid #71393c;image-rendering:pixelated;touch-action:none}
-button{background:#392427;color:inherit;border:1px solid #784348;border-radius:5px;padding:10px 14px;margin:12px 5px 0 0}
+*{box-sizing:border-box}
+body{font:16px system-ui;color:#f3eded;background:#181215;margin:0;min-height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100dvh}
+header,#controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 16px}
+h1{font-size:18px;margin:0}#status{margin:0;font-size:14px}
+#fullscreen{margin-left:auto}
+#stage{display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;background:#100c0e}
+#stage:fullscreen{width:100%;height:100%}
+canvas{display:block;width:0;height:0;image-rendering:pixelated;touch-action:none}
+button{background:#392427;color:inherit;border:1px solid #784348;border-radius:5px;padding:8px 12px}
 </style>
+<header>
 <h1>SamplOS Remote</h1>
 <p id="status" role="status">Waiting for the MPC display</p>
+<button id="fullscreen" type="button" hidden>Full screen</button>
+</header>
+<main id="stage">
 <canvas id="screen" width="320" height="240" aria-label="MPC display"></canvas>
+</main>
 <div id="controls">
 <button data-key="1">B1</button><button data-key="2">B2</button><button data-key="3">B3</button>
 <button data-key="e">Encoder</button><button data-key="p">Play</button><button data-key="s">Stop</button>
 </div>
 <script>
 const screen=document.querySelector('#screen'), status=document.querySelector('#status');
+const stage=document.querySelector('#stage'), fullscreen=document.querySelector('#fullscreen');
 let request=Promise.resolve(), held=false, busy=false;
 const ctx=screen.getContext('2d',{alpha:false}), pixels=ctx.createImageData(320,240);
 const frameBytes=320*240*3, buffer=new Uint8Array(frameBytes);
 function sizeScreen(){
-  const width=screen.parentElement.clientWidth-34;
-  screen.style.width=Math.max(320,Math.min(640,Math.floor(width/320)*320))+'px';
+  const density=window.devicePixelRatio || 1;
+  const bounds=stage.getBoundingClientRect();
+  const fit=Math.min(bounds.width*density/screen.width,bounds.height*density/screen.height);
+  const scale=(fit >= 1 ? Math.floor(fit) : fit)/density;
+  screen.style.width=screen.width*scale+'px';
+  screen.style.height=screen.height*scale+'px';
 }
-window.addEventListener('resize',sizeScreen);sizeScreen();
+const resize=new ResizeObserver(sizeScreen);
+resize.observe(stage);
+window.addEventListener('resize',sizeScreen);
+document.addEventListener('fullscreenchange',sizeScreen);
+if(document.fullscreenEnabled){
+  fullscreen.hidden=false;
+  fullscreen.onclick=()=>stage.requestFullscreen().catch(()=>{fullscreen.textContent='Full screen unavailable';});
+}
+sizeScreen();
 function draw(){
   for(let i=0,j=0;i<buffer.length;i+=3,j+=4){
     pixels.data[j]=buffer[i];pixels.data[j+1]=buffer[i+1];pixels.data[j+2]=buffer[i+2];pixels.data[j+3]=255;
@@ -91,7 +115,8 @@ screen.onpointerup=release;screen.onpointercancel=release;window.onblur=release;
 screen.addEventListener('wheel',e=>{e.preventDefault();send(e.deltaY>0?'n':'b');},{passive:false});
 document.querySelectorAll('button[data-key]').forEach(button=>button.onclick=()=>send(button.dataset.key));
 window.addEventListener('keydown',e=>{
-  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target.tagName==='BUTTON') return;
+  if(e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.target.tagName==='BUTTON'||
+     (e.key==='Escape' && document.fullscreenElement)) return;
   const key={Enter:'e',Escape:'s',' ':'p',ArrowLeft:'b',ArrowRight:'n',F1:'1',F2:'2',F3:'3'}[e.key];
   if(key){e.preventDefault();send(key);}
 });
