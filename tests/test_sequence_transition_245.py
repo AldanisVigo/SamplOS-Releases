@@ -11,7 +11,7 @@ class SequenceTransitionContract(unittest.TestCase):
         self.assertIn('restoreSoundKit(index);', section)
 
     def test_chop_sequence_starts_without_step_events(self):
-        section = CPP.split('void OpenSamplApp::assignManualChopsToNewSequence() {', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
+        section = CPP.split('bool OpenSamplApp::assignManualChopsToNewSequence() {', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
         self.assertIn('for (auto& lane : patterns[size_t(next)])', section)
         self.assertIn('sequenceBars[size_t(next)].store(1);', section)
         self.assertIn('stopGeneration.fetch_add(1, std::memory_order_release);', section)

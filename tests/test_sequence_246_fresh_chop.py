@@ -5,7 +5,7 @@ SOURCE = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp
 
 class FreshChopSequence246(unittest.TestCase):
     def test_chop_sequence_clears_orphan_notes_and_publishes(self):
-        body = SOURCE.split('void OpenSamplApp::assignManualChopsToNewSequence() {', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
+        body = SOURCE.split('bool OpenSamplApp::assignManualChopsToNewSequence() {', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
         self.assertIn('return note.pattern == next;', body)
         self.assertIn('publishMidi();', body)
         self.assertLess(body.index('return note.pattern == next;'), body.index('sequenceCreated[size_t(next)].store(true);'))

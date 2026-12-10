@@ -10,7 +10,7 @@ class SampleEditNavigation(unittest.TestCase):
         self.assertIn('else if (is_button(event.input, SurfaceButton::Chop)) {', SOURCE)
         self.assertIn('openSampleEditTool(1);', SOURCE)
         self.assertIn('editTab.store(tab);', TOOLS)
-        self.assertIn('manualChopMode.store(true);', TOOLS)
+        self.assertIn('manualChopMode.store(mode == 0);', TOOLS)
         self.assertIn('manualSliceCount.store(0);', TOOLS)
     def test_loop_opens_loop_tab(self):
         self.assertIn('is_button(event.input, SurfaceButton::Loop)) {', SOURCE)

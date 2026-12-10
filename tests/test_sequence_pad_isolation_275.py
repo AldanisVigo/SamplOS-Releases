@@ -13,7 +13,7 @@ class SequencePadIsolation(unittest.TestCase):
         body = SOURCE.split('bool OpenSamplApp::assignFile(',1)[1].split('void OpenSamplApp::loadSamples(',1)[0]
         self.assertNotIn('captureSoundKit(',body)
     def test_manual_chop_sequence_remains_independent(self):
-        body = SOURCE.split('void OpenSamplApp::assignManualChopsToNewSequence()',1)[1].split('void OpenSamplApp::chooseSequence(',1)[0]
+        body = SOURCE.split('bool OpenSamplApp::assignManualChopsToNewSequence()',1)[1].split('void OpenSamplApp::chooseSequence(',1)[0]
         self.assertNotIn('captureSoundKit(current);',body)
         self.assertIn('restoreSoundKit(current);',body)
         self.assertIn('captureSoundKit(next);',body)

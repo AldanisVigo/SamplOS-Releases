@@ -356,7 +356,7 @@ void OpenSamplApp::serviceSampleStretch() {
                 samplePitchSource.reset();
                 clearChopTune();
                 if (page.load() == 1 && editTab.load() == 3 && selectedPad.load() == int(pad) && samplePitchNextTab >= 0)
-                    editTab.store(samplePitchNextTab);
+                    openSampleEditTool(samplePitchNextTab);
             } else slot.stretch.store(1.f);
             if (result.tempo) slot.stretchValues[0] = result.tempo - 29;
             if (result.key >= 0) slot.stretchValues[2] = result.key;
@@ -655,7 +655,11 @@ void OpenSamplApp::openSampleEditTool(int tab) {
             captureSoundKit(activePattern.load(std::memory_order_relaxed));
         auto& sl = slots[size_t(source)];
         const auto sample = std::atomic_load(&sl.sample);
-        const bool sameSource = manualChopSource.load() == source && manualSourceSample == sample;
+        const bool sameSource = chopWorkspaceSequence == activePattern.load() &&
+            manualChopSource.load() == source && manualSourceSample == sample;
+        const int mode = sameSource ? chopWorkspaceMode : 0;
+        chopWorkspaceSequence = activePattern.load();
+        chopWorkspaceMode = mode;
         manualChopSource.store(source);
         if (!sameSource) {
             manualChopUndo.clear(); manualChopRedo.clear();
@@ -665,8 +669,8 @@ void OpenSamplApp::openSampleEditTool(int tab) {
             manualSliceCount.store(0); manualChopRunning.store(false);
             sl.chopCount.store(0); sl.chopMarker.store(0);
         }
-        thresholdChopMode = false;
-        manualChopMode.store(true); manualChopClearConfirm.store(false);
+        thresholdChopMode = mode == 2;
+        manualChopMode.store(mode == 0); manualChopClearConfirm.store(false);
         sl.zoom.store(1.0f); chopViewportCentre.store(0.5f);
         chopFocusRight.store(false);
         chopFollowMarker.store(true);

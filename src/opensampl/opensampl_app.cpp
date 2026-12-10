@@ -1320,14 +1320,24 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
     // Snapshot the source boundaries before writing destinations in the same bank.
     std::array<float, 17> sliceEdges {};
     for (unsigned i = 0; i <= count; ++i) sliceEdges[i] = first + (last - first) * boundary(i);
-    const int sourcePitch = slots[pad].pitch.load();
-    const float sourceFine = slots[pad].fineTune.load();
-    const bool sourceReverse = slots[pad].reverse.load();
+    std::array<std::shared_ptr<const Sample>, 16> pitchedSlices;
+    std::array<bool, 16> reversed {};
+    for (unsigned i = 0; i < count; ++i) {
+        const auto* tune = stagedChopTune(pad, i, boundaries ? 2 : 1);
+        const auto& settings = tune ? *tune : slots[pad];
+        reversed[i] = settings.reverse.load();
+        const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
+        if (pitch != 0.) {
+            pitchedSlices[i] = renderChopPitch(*sample, size_t(sliceEdges[i] * sample->frames()),
+                size_t(sliceEdges[i + 1] * sample->frames()), pitch, true);
+            if (!pitchedSlices[i]) return false;
+        }
+    }
     for (unsigned i = 0; i < count; ++i) {
         auto& slot = slots[(pad / 16) * 16 + i];
-        std::atomic_store(&slot.sample, sample);
-        slot.start.store(sliceEdges[i]);
-        slot.end.store(sliceEdges[i + 1]);
+        std::atomic_store(&slot.sample, pitchedSlices[i] ? pitchedSlices[i] : sample);
+        slot.start.store(pitchedSlices[i] ? 0.f : sliceEdges[i]);
+        slot.end.store(pitchedSlices[i] ? 1.f : sliceEdges[i + 1]);
         slot.gated.store(false);
         slot.mono.store(true);
         slot.muteGroup.store(0); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
@@ -1338,10 +1348,9 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         // Slice pads should be playable immediately, even when a destination pad
         // previously had a loop or pitch/speed setting from another sample.
         slot.loop.store(false);
-        const auto* tune = stagedChopTune(pad, i, boundaries ? 2 : 1);
-        slot.reverse.store(tune ? tune->reverse.load() : sourceReverse);
-        slot.pitch.store(tune ? tune->pitch.load() : sourcePitch);
-        slot.fineTune.store(tune ? tune->fineTune.load() : sourceFine);
+        slot.reverse.store(reversed[i]);
+        slot.pitch.store(0);
+        slot.fineTune.store(0.f);
         slot.stretch.store(1.0f);
     }
     for (unsigned i = 0; i < count; ++i)
@@ -1954,6 +1963,11 @@ void OpenSamplApp::servicePreview() {
     if (!request || request == previewServiced) return;
     previewServiced = request;
     auto voice = request->voice;
+    if (voice.sample && request->chopPitch != 0.) {
+        voice.sample = renderChopPitch(*voice.sample, voice.begin, voice.end, request->chopPitch, false);
+        voice.begin = 0;
+        voice.end = voice.sample ? voice.sample->frames() : 0;
+    }
     if (!voice.sample && request->file != juce::File()) {
         juce::File root;
         {
@@ -5870,22 +5884,34 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
     publishTypedDrumKit();
 }
 
-void OpenSamplApp::assignManualChopsToNewSequence() {
-    if (!manualSourceSample || manualSliceCount.load() <= 0) return;
+bool OpenSamplApp::assignManualChopsToNewSequence() {
+    if (!manualSourceSample || manualSliceCount.load() <= 0) return false;
     const int current=activePattern.load();
     int next=-1;
     for (int i=0;i<128;++i) if (!sequenceCreated[size_t(i)].load()) { next=i; break; }
-    if (next<0) return;
+    if (next<0) return false;
     // Manual-chop audition temporarily writes slices into live pads. Those
     // writes are NOT edits to the source sequence. Its authoritative kit was
     // captured on entry to CHOP, before any audition-pad mutation.
     // Restore it before constructing the destination kit so sequence 1 keeps
     // its original drums even when the audition pads overlap drum lanes.
     restoreSoundKit(current);
-    const auto& sourceSlot = slots[size_t(std::clamp(manualChopSource.load(), 0, 127))];
-    const int sourcePitch = sourceSlot.pitch.load();
-    const float sourceFine = sourceSlot.fineTune.load();
-    const bool sourceReverse = sourceSlot.reverse.load();
+    const auto sourcePad = unsigned(std::clamp(manualChopSource.load(), 0, 127));
+    const int count = std::min(16, manualSliceCount.load());
+    std::array<std::shared_ptr<const Sample>, 16> pitchedSlices;
+    std::array<bool, 16> reversed {};
+    for (int i = 0; i < count; ++i) {
+        const auto* tune = stagedChopTune(sourcePad, unsigned(i), 0);
+        const auto& settings = tune ? *tune : slots[sourcePad];
+        reversed[size_t(i)] = settings.reverse.load();
+        const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
+        if (pitch != 0.) {
+            const auto first = size_t(manualSliceStarts[size_t(i)].load() * manualSourceSample->frames());
+            const auto last = size_t(manualSliceEnds[size_t(i)].load() * manualSourceSample->frames());
+            pitchedSlices[size_t(i)] = renderChopPitch(*manualSourceSample, first, last, pitch, true);
+            if (!pitchedSlices[size_t(i)]) return false;
+        }
+    }
     // Before splitting a shared legacy pad setup into a new chop sequence,
     // materialize the kit for every already-created sequence that still uses
     // the legacy shared pads. Otherwise Arranger playback of those sequences
@@ -5925,22 +5951,21 @@ void OpenSamplApp::assignManualChopsToNewSequence() {
     for (auto& padHeld : held) padHeld.store(false, std::memory_order_release);
     // New sequence starts with an empty sound kit, never the previous sequence's pads.
     restoreSoundKit(next);
-    const int count=std::min(16,manualSliceCount.load());
     for (int i=0;i<count;++i) {
         auto& slot=slots[size_t(i)];
-        std::atomic_store(&slot.sample,manualSourceSample);
-        slot.start.store(manualSliceStarts[size_t(i)].load());
-        slot.end.store(manualSliceEnds[size_t(i)].load());
+        const auto& pitched = pitchedSlices[size_t(i)];
+        std::atomic_store(&slot.sample, pitched ? pitched : manualSourceSample);
+        slot.start.store(pitched ? 0.f : manualSliceStarts[size_t(i)].load());
+        slot.end.store(pitched ? 1.f : manualSliceEnds[size_t(i)].load());
         slot.mono.store(true);
         slot.gated.store(false); slot.loop.store(false); slot.reverse.store(false); slot.muteGroup.store(0); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
         slot.fadeIn.store(0.f); slot.fadeOut.store(0.f);
         slot.articulation.store(0); slot.articulationRate.store(3); slot.articulationHits.store(3);
         for (auto& mask : slot.muteTargets) mask.store(0);
         std::atomic_store(&sampleEq6Profiles[size_t(&slot - slots.data())], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
-        const auto* tune = stagedChopTune(unsigned(manualChopSource.load()), unsigned(i), 0);
-        slot.reverse.store(tune ? tune->reverse.load() : sourceReverse);
-        slot.pitch.store(tune ? tune->pitch.load() : sourcePitch);
-        slot.fineTune.store(tune ? tune->fineTune.load() : sourceFine);
+        slot.reverse.store(reversed[size_t(i)]);
+        slot.pitch.store(0);
+        slot.fineTune.store(0.f);
         slot.stretch.store(1);
     }
     captureSoundKit(next);
@@ -5950,6 +5975,7 @@ void OpenSamplApp::assignManualChopsToNewSequence() {
     clearChopTune();
     activeBank.store(0); selectedPad.store(0); page.store(0);
     publishTypedDrumKit();
+    return true;
 }
 
 void OpenSamplApp::leaveManualChopAudition() {
@@ -8847,9 +8873,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             chopFocusRight.store(false);
             chopFollowMarker.store(true);
             chopMarkerSelected.store(true);
-            std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
-            std::atomic_store(&previewPublished, std::make_shared<const PreviewVoice>(
-                PreviewVoice{source, first, last, std::exp2((slot.pitch.load() + slot.fineTune.load() / 100.0) / 12.0), slot.reverse.load(), 1}));
+            const auto* tune = stagedChopTune(unsigned(selectedPad.load()), unsigned(slice), thresholdChopMode ? 2 : 1);
+            const auto& settings = tune ? *tune : slot;
+            requestChopPreview(source, first, last, settings.pitch.load() + settings.fineTune.load() / 100.0,
+                               settings.reverse.load());
             return;
         }
     }
@@ -8889,32 +8916,20 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 chopFocusRight.store(false);
                 chopFollowMarker.store(true);
                 chopMarkerSelected.store(true);
-                // Assigned pads audition only; no boundary insertion.
-                const unsigned dest = unsigned(activeBank.load()) * 16u + unsigned(physical);
-                if (resumeCapture) return; // source voice is already playing the open last slice
+                // Assigned pads audition only; no boundary insertion or kit mutation.
+                if (resumeCapture) return;
                 manualChopRunning.store(false);
-                auto& out = slots[dest];
-                out.mono.store(true);
-                std::atomic_store(&out.sample, manualSourceSample);
-                out.start.store(manualSliceStarts[size_t(physical)].load());
-                out.end.store(manualSliceEnds[size_t(physical)].load());
-                out.loop.store(false); out.gated.store(false);
                 const auto& kit = sequenceKits[size_t(activePattern.load())];
                 const auto source = unsigned(std::clamp(manualChopSource.load(), 0, 127));
                 const auto* sourceSlot = kit ? &(*kit)[source] : nullptr;
                 const auto* tune = stagedChopTune(source, unsigned(physical), 0);
-                out.reverse.store(tune ? tune->reverse.load() : sourceSlot && sourceSlot->reverse);
-                out.pitch.store(tune ? tune->pitch.load() : sourceSlot ? sourceSlot->pitch : 0);
-                out.fineTune.store(tune ? tune->fineTune.load() : sourceSlot ? sourceSlot->fineTune : 0.f);
-                out.stretch.store(1.0f);
-                padVelocity[dest].store(unsigned(event.midi.value));
-                held[dest].store(true, std::memory_order_release);
-                triggerPitch[dest].store(60);
-                manualAuditionPad.store(int(dest), std::memory_order_relaxed);
-                manualAuditionSerial.fetch_add(1, std::memory_order_release);
-                const unsigned previous = trigger[dest].load();
-                trigger[dest].store((((previous >> 8) + 1u) << 8) | unsigned(event.midi.value),
-                                    std::memory_order_release);
+                const int pitch = tune ? tune->pitch.load() : sourceSlot ? sourceSlot->pitch : 0;
+                const float fine = tune ? tune->fineTune.load() : sourceSlot ? sourceSlot->fineTune : 0.f;
+                const bool reverse = tune ? tune->reverse.load() : sourceSlot && sourceSlot->reverse;
+                requestChopPreview(manualSourceSample,
+                    size_t(manualSliceStarts[size_t(physical)].load() * manualSourceSample->frames()),
+                    size_t(manualSliceEnds[size_t(physical)].load() * manualSourceSample->frames()),
+                    pitch + fine / 100.0, reverse);
             } else if (physical == assigned && manualSourceSample) {
                 const int source = manualChopSource.load();
                 if (!manualChopRunning.load() && assigned == 0 && physical == 0 && source >= 0 && source < 128) {
@@ -10608,7 +10623,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         } else page.store(0);
     }
     else if (is_button(event.input, SurfaceButton::Chop)) {
-        openSampleEditTool(1);
+        if (page.load() != 1 || editTab.load() != 3 || tuningChops() ||
+            applySamplePitchEdit(unsigned(selectedPad.load()), 1))
+            openSampleEditTool(1);
     }
     // Enter Chop with no marker selected so SHIFT+wheel immediately zooms.
     if (is_button(event.input, SurfaceButton::Chop) && event.input.pressed) chopMarkerSelected.store(false);
@@ -16717,6 +16734,8 @@ bool OpenSamplApp::resetEmptyProject() {
     provisionalTakeClip = 0;
     provisionalTakePreviousSequence = -1;
     samplePitchSource.reset();
+    clearChopTune();
+    chopWorkspaceSequence = -1;
     playlist = opensampl_playlist::Playlist{};
     insertAutomationClips.clear();
     selectedInsertAutomationClip = 0;
@@ -17861,6 +17880,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     provisionalTakeClip = 0;
     provisionalTakePreviousSequence = -1;
     samplePitchSource.reset();
+    clearChopTune();
+    chopWorkspaceSequence = -1;
     playlist = std::move(loadedPlaylist); playlistMode.store(page.load() == 7 || (page.load() == 3 && arrangerMixerOpen.load())); arrangerLoopEnabled.store(loadedLoopEnabled); arrangerLoopStartBar.store(loadedLoopStartBar); arrangerLoopBars.store(loadedLoopBars); arrangerLoopEditing.store(false); arrangerFollowPlayhead.store(true); arrangerFollowK2Last = -1;
     for (size_t i = 0; i < playlistTrackTypes.size(); ++i)
         playlistTrackTypes[i].store(loadedTrackTypes[i]);
@@ -19074,8 +19095,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         if (chop >= 0) {
             EditHistoryScope history(*this);
             if (manualChopMode.load() && manualSliceCount.load()>0 && manualSourceSample) {
-                assignManualChopsToNewSequence();
-                notice.store(4);
+                notice.store(assignManualChopsToNewSequence() ? 4 : 2);
             } else if (chopSample(unsigned(chop), thresholdChopMode ? &thresholdBoundaries : nullptr)) {
                 // After assigning, show the destination bank so the slices can be
                 // triggered directly with physical pads 1..N.

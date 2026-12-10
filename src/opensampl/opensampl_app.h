@@ -701,13 +701,19 @@ private:
     std::array<Slot, 16> chopTuneSlots;
     int chopTuneSource = -1, chopTuneSequence = -1, chopTuneMode = -1;
     int chopTuneCount = 0, chopTuneSelected = 0;
+    int chopWorkspaceSequence = -1, chopWorkspaceMode = 0;
     std::shared_ptr<const Sample> chopTuneSample;
     std::array<bool, 16> chopTunePadConsumed {};
     void refreshChopTune(unsigned source, bool manual);
     void clearChopTune();
+    void requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
+                            double pitch, bool reverse);
+    std::shared_ptr<const Sample> renderChopPitch(const Sample& source, size_t first, size_t last,
+                                                   double pitch, bool save);
     bool chopTuneSurface(const SurfaceEvent&);
     bool tuningChops() const { return page.load() == 1 && editTab.load() == 3 && chopTuneCount > 0 &&
-        selectedPad.load() == chopTuneSource && activePattern.load() == chopTuneSequence; }
+        selectedPad.load() == chopTuneSource && activePattern.load() == chopTuneSequence &&
+        chopTuneSample == std::atomic_load(&slots[size_t(chopTuneSource)].sample); }
     const Slot* stagedChopTune(unsigned source, unsigned slice, int mode) const;
 
     struct PadAssignment {
@@ -767,7 +773,7 @@ private:
     void captureSoundKitPad(int sequence, unsigned pad, bool publish = true);
     void restoreSoundKit(int sequence);
     void leaveManualChopAudition();
-    void assignManualChopsToNewSequence();
+    bool assignManualChopsToNewSequence();
 
     using InstrumentAssignment = opensampl_instruments::Assignment;
     std::array<std::shared_ptr<const InstrumentAssignment>, 128> sequenceInstruments {};
@@ -1401,6 +1407,7 @@ private:
     struct PreviewRequest {
         juce::File file;
         PreviewVoice voice;
+        double chopPitch = 0.;
     };
     enum class ProjectPreviewStatus { Idle, Reading, Ready, Unreadable, Silent };
     std::atomic<ProjectPreviewStatus> projectPreviewStatus {ProjectPreviewStatus::Idle};

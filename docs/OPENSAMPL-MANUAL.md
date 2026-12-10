@@ -240,6 +240,8 @@ Set Start and End around the part you want to slice. In Regions, select Slices a
 Choose Threshold for drum breaks or other samples with clear attacks. Turn K2 to adjust Sensitivity while watching the suggested slice lines. Raise it to detect softer attacks or lower it to keep the strongest ones. Set Start and End first to keep detection inside the section you want.
 
 ### Audition and assign the slices
+
+From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads.
 In Regions and Threshold, tap a pad to select and hear its matching slice before assigning it. Pads beyond the last slice stay silent.
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. The source WAV stays on the card.

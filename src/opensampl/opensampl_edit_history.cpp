@@ -624,10 +624,15 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
             slots[size_t(chopSource)].chopMarker.store(chopTuneSelected);
         }
     }
-    if (wasTuningChops && (nextPage != 1 || editTab.load() != 3 || sampleEditToolsOpen.load()))
+    if (wasTuningChops && (nextPage != 1 || editTab.load() != 3 || sampleEditToolsOpen.load())) {
+        std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
         std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
-    if ((currentPage == 1 && nextPage != 1) || previousPattern != activePattern.load())
-        clearChopTune();
+    }
+    if (nextPage == 1 && editTab.load() == 1 && !sampleEditToolsOpen.load()) {
+        chopWorkspaceSequence = activePattern.load();
+        chopWorkspaceMode = manualChopMode.load() ? 0 : thresholdChopMode ? 2 : 1;
+    }
+    if (previousPattern != activePattern.load()) clearChopTune();
     if (nextPage == 2 && gridMode.load() && (!pianoWasOpen || activePattern.load() != previousPattern))
         focusPianoRoll();
     const bool returnedFromLevels = currentPage == 9 && nextPage == levelsReturnPage;
