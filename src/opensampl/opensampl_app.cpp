@@ -2004,6 +2004,7 @@ void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
     }
     if (!previewPlaying || page.load(std::memory_order_relaxed) != voice->page) {
         previewPlaying = false;
+        chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
         return;
     }
     const auto& sample = *voice->sample;
@@ -2023,6 +2024,15 @@ void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
         }
         previewPosition += step;
     }
+    // The preview may have its own pitch-rendered buffer. Map its playback
+    // position back to the original sample's waveform coordinates.
+    float playhead = -1.f;
+    if (previewPlaying && voice->chopStart >= 0.f && previewPosition >= double(voice->begin) &&
+        previewPosition < double(voice->end) && editTab.load(std::memory_order_relaxed) == 1) {
+        const double progress = (previewPosition - double(voice->begin)) / double(voice->end - voice->begin);
+        playhead = voice->chopStart + float(progress) * (voice->chopEnd - voice->chopStart);
+    }
+    chopPreviewPlayhead.store(playhead, std::memory_order_relaxed);
 }
 
 void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
@@ -5006,6 +5016,15 @@ void OpenSamplApp::browseProgressions(int delta) {
     progressionIndex.store((progressionIndex.load() + delta % count + count) % count);
 }
 
+float OpenSamplApp::chopPlaybackPosition() const {
+    const float preview = chopPreviewPlayhead.load(std::memory_order_relaxed);
+    if (preview >= 0.f) return preview;
+    const int auditionPad = manualAuditionPad.load(std::memory_order_relaxed);
+    if (manualChopMode.load() && manualChopRunning.load() && auditionPad >= 0 && auditionPad < 128)
+        return padPlayhead[size_t(auditionPad)].load(std::memory_order_relaxed);
+    return -1.f;
+}
+
 float OpenSamplApp::chopViewStart(unsigned pad, float span) const {
     const auto& slot = slots[pad];
     const float start = slot.start.load(), end = slot.end.load();
@@ -5025,6 +5044,8 @@ float OpenSamplApp::chopViewStart(unsigned pad, float span) const {
             at = start + (end - start) * slot.chopPositions[size_t(boundary)].load();
         }
         if (at >= 0.f) left = at - span * (right ? .94f : .06f);
+        const float playback = chopPlaybackPosition();
+        if (playback >= 0.f) left = std::clamp(left, playback - span * .94f, playback - span * .06f);
     }
     return std::clamp(left, 0.f, 1.f - span);
 }
@@ -8901,6 +8922,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 // Earlier pads remain audition-only; they cannot insert slices.
                 const bool resumeCapture = physical == assigned - 1 && assigned < 16;
                 if (resumeCapture) {
+                    std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
+                    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+                    chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
                     const int source = std::clamp(manualChopSource.load(), 0, 127);
                     auto& src = slots[size_t(source)];
                     const float boundary = manualSliceStarts[size_t(physical)].load();
@@ -8928,6 +8952,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 // Assigned pads audition only; no boundary insertion or kit mutation.
                 if (resumeCapture) return;
                 manualChopRunning.store(false);
+                manualAuditionPad.store(-1, std::memory_order_relaxed);
+                manualAuditionSerial.fetch_add(1, std::memory_order_release);
                 const auto& kit = sequenceKits[size_t(activePattern.load())];
                 const auto source = unsigned(std::clamp(manualChopSource.load(), 0, 127));
                 const auto* sourceSlot = kit ? &(*kit)[source] : nullptr;
@@ -13611,9 +13637,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             }
             // Follow the audio engine's actual pad playback position in Sample Edit.
             // Respect the current TRIM zoom viewport; hide the cursor when offscreen.
-            const int playbackPad = tab == 1 && manualChopMode.load()
-                ? std::clamp(manualAuditionPad.load(std::memory_order_relaxed), 0, 127) : pad;
-            const float playback = padPlayhead[size_t(playbackPad)].load(std::memory_order_relaxed);
+            const float playback = tab == 1 ? chopPlaybackPosition() :
+                padPlayhead[size_t(pad)].load(std::memory_order_relaxed);
             if (playback >= viewStart && playback <= viewEnd) {
                 const int px = marker(playback);
                 if (px >= 13 && px <= 306) {

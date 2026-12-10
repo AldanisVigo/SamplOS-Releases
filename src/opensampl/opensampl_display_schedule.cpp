@@ -22,6 +22,7 @@ bool OpenSamplApp::display_changed() {
     const bool live = instrumentLive || playing.load(std::memory_order_relaxed) || recording.load(std::memory_order_relaxed) ||
         captureState.load(std::memory_order_relaxed) != 0 ||
         padPlayhead[size_t(pad)].load(std::memory_order_relaxed) >= 0.f ||
+        (currentPage == 1 && editTab.load(std::memory_order_relaxed) == 1 && chopPlaybackPosition() >= 0.f) ||
         (currentPage == 3 && insertVisualMeterType.load(std::memory_order_relaxed) != 0 &&
          insertVisualMeters[1].load(std::memory_order_relaxed) > .001f) ||
         ((currentPage == 3 || currentPage == 6 || currentPage == 8 || looperOpen.load(std::memory_order_relaxed)) &&

@@ -95,8 +95,13 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
 void OpenSamplApp::requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
                                      double pitch, bool reverse) {
     auto request = std::make_shared<PreviewRequest>();
-    request->voice = {std::move(sample), first, last, 1.0, reverse, 1};
+    if (!sample || first >= last || last > sample->frames()) return;
+    const auto frames = sample->frames();
+    request->voice = {std::move(sample), first, last, 1.0, reverse, 1,
+                      float(first) / frames, float(last) / frames};
     request->chopPitch = pitch;
+    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+    chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
     std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>(std::move(request)));
 }
 

@@ -640,6 +640,7 @@ private:
     std::atomic<int> manualSliceCount {0};
     std::atomic<bool> chopFocusRight {false}, chopFollowMarker {true};
     float chopViewStart(unsigned pad, float span) const;
+    float chopPlaybackPosition() const;
     std::atomic<float> chopViewportCentre {0.5f}; // normalized horizontal scroll position
     // Audio-thread cut request: direct chop auditions are monophonic.
     std::atomic<int> manualAuditionPad {-1};
@@ -1403,6 +1404,7 @@ private:
         double rate = 1.0;
         bool reverse = false;
         int page = 5;
+        float chopStart = -1.f, chopEnd = -1.f;
     };
     struct PreviewRequest {
         juce::File file;
@@ -1446,6 +1448,7 @@ private:
     std::shared_ptr<const PreviewRequest> previewServiced; // service thread only
     std::shared_ptr<const PreviewVoice> previewPublished;
     std::shared_ptr<const PreviewVoice> previewAudioVoice; // audio thread only
+    std::atomic<float> chopPreviewPlayhead {-1.f};
     double previewPosition = 0.0; // audio thread only
     bool previewPlaying = false; // audio thread only
     std::atomic<float> previewVolume {0.75f};
