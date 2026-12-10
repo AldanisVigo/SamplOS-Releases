@@ -30,9 +30,10 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
         const float begin = manual ? manualSliceStarts[size_t(i)].load() : edge(i);
         const float end = manual ? manualSliceEnds[size_t(i)].load() : edge(i + 1);
         if (i >= priorCount) {
-            tune.pitch.store(0);
-            tune.fineTune.store(0.f);
-            tune.reverse.store(false);
+            const auto* kit = manual ? sequenceKits[size_t(activePattern.load())].get() : nullptr;
+            tune.pitch.store(kit ? (*kit)[source].pitch : slot.pitch.load());
+            tune.fineTune.store(kit ? (*kit)[source].fineTune : slot.fineTune.load());
+            tune.reverse.store(kit ? (*kit)[source].reverse : slot.reverse.load());
         }
         std::atomic_store(&tune.sample, sample);
         tune.start.store(begin);

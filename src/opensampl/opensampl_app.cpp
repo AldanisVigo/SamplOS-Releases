@@ -1320,6 +1320,9 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
     // Snapshot the source boundaries before writing destinations in the same bank.
     std::array<float, 17> sliceEdges {};
     for (unsigned i = 0; i <= count; ++i) sliceEdges[i] = first + (last - first) * boundary(i);
+    const int sourcePitch = slots[pad].pitch.load();
+    const float sourceFine = slots[pad].fineTune.load();
+    const bool sourceReverse = slots[pad].reverse.load();
     for (unsigned i = 0; i < count; ++i) {
         auto& slot = slots[(pad / 16) * 16 + i];
         std::atomic_store(&slot.sample, sample);
@@ -1336,9 +1339,9 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         // previously had a loop or pitch/speed setting from another sample.
         slot.loop.store(false);
         const auto* tune = stagedChopTune(pad, i, boundaries ? 2 : 1);
-        slot.reverse.store(tune && tune->reverse.load());
-        slot.pitch.store(tune ? tune->pitch.load() : 0);
-        slot.fineTune.store(tune ? tune->fineTune.load() : 0.f);
+        slot.reverse.store(tune ? tune->reverse.load() : sourceReverse);
+        slot.pitch.store(tune ? tune->pitch.load() : sourcePitch);
+        slot.fineTune.store(tune ? tune->fineTune.load() : sourceFine);
         slot.stretch.store(1.0f);
     }
     for (unsigned i = 0; i < count; ++i)
@@ -5069,6 +5072,12 @@ void OpenSamplApp::changeParameter(int delta) {
             sampleToolEdited = false;
             return;
         }
+        if (editTab.load() == 7 && sampleStretchMode == SampleStretchMode::Encoder) {
+            const int step = shiftHeld.load() ? 1 : 5;
+            sampleStretchPercent = std::clamp(sampleStretchPercent + delta * step, 25, 400);
+            sampleStretchMessage.clear();
+            return;
+        }
         if (!shiftHeld.load()) {
             // The encoder always navigates all four Chop parameters. Previously
             // landing on MARKER trapped the wheel in marker adjustment.
@@ -5129,16 +5138,26 @@ void OpenSamplApp::changeParameter(int delta) {
                 typedDrumParametersDirty.store(true, std::memory_order_release);
             }
         }
-        else if (tab == 3) { if(c==0) sl.pitch.store(std::clamp(sl.pitch.load()+delta,-24,24)); else if(c==1) sl.reverse.store(delta>0); else if(c==2) adjust(sl.fineTune,1.0f,-100.0f,100.0f); }
+        else if (tab == 3) { if (c == 1) sl.reverse.store(delta > 0);
+            else if (tuningChops()) {
+                if (c == 0) sl.pitch.store(std::clamp(sl.pitch.load() + delta, -24, 24));
+                else if (c == 2) adjust(sl.fineTune, 1.f, -100.f, 100.f);
+            } else if (c == 0 || c == 2) {
+                const bool pending = hasSamplePitchEdit(unsigned(pad));
+                const int value = c == 0 ? (pending ? samplePitchSemitones : sl.pitch.load()) :
+                    (pending ? samplePitchFineCents : int(std::lround(sl.fineTune.load())));
+                setSamplePitchEdit(unsigned(pad), c, value + delta);
+                return;
+            } }
         else if (tab == 4) {
             auto* v = c==0?&sl.attack:c==1?&sl.decay:c==2?&sl.sustain:&sl.release;
             adjust(*v,c==2?0.02f:0.01f,c==2?0.0f:0.001f,c==2?1.0f:3.0f);
         } else if (tab == 6) {
             if(c==0) adjust(sl.modRate,0.1f,0.1f,20); else if(c==1) adjust(sl.modDepth,0.1f,0,12);
         } else if (tab == 7) {
-            if (sampleStretchVarispeed) {
+            if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 if (c == 0) adjust(sl.stretch, .025f, .25f, 4.f);
-            } else setSampleStretchValue(unsigned(pad), c, sl.stretchValues[size_t(c)] + delta);
+            } else if (sampleStretchMode == SampleStretchMode::TempoKey) setSampleStretchValue(unsigned(pad), c, sl.stretchValues[size_t(c)] + delta);
         }
         else if (tab == 8) { if(c==0) sl.loop.store(delta>0); }
         if (!tuningChops()) publishSampleEditFields(unsigned(pad), tab, c);
@@ -5863,6 +5882,10 @@ void OpenSamplApp::assignManualChopsToNewSequence() {
     // Restore it before constructing the destination kit so sequence 1 keeps
     // its original drums even when the audition pads overlap drum lanes.
     restoreSoundKit(current);
+    const auto& sourceSlot = slots[size_t(std::clamp(manualChopSource.load(), 0, 127))];
+    const int sourcePitch = sourceSlot.pitch.load();
+    const float sourceFine = sourceSlot.fineTune.load();
+    const bool sourceReverse = sourceSlot.reverse.load();
     // Before splitting a shared legacy pad setup into a new chop sequence,
     // materialize the kit for every already-created sequence that still uses
     // the legacy shared pads. Otherwise Arranger playback of those sequences
@@ -5915,9 +5938,9 @@ void OpenSamplApp::assignManualChopsToNewSequence() {
         for (auto& mask : slot.muteTargets) mask.store(0);
         std::atomic_store(&sampleEq6Profiles[size_t(&slot - slots.data())], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
         const auto* tune = stagedChopTune(unsigned(manualChopSource.load()), unsigned(i), 0);
-        if (tune) slot.reverse.store(tune->reverse.load());
-        slot.pitch.store(tune ? tune->pitch.load() : 0);
-        slot.fineTune.store(tune ? tune->fineTune.load() : 0.f);
+        slot.reverse.store(tune ? tune->reverse.load() : sourceReverse);
+        slot.pitch.store(tune ? tune->pitch.load() : sourcePitch);
+        slot.fineTune.store(tune ? tune->fineTune.load() : sourceFine);
         slot.stretch.store(1);
     }
     captureSoundKit(next);
@@ -8543,9 +8566,20 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 }
             }
         } else if (tab == 3) {
-            if (c == 0) sl.pitch.store((fineFader ? std::clamp(sl.pitch.load() + (faderDelta > 0 ? 1 : faderDelta < 0 ? -1 : 0), -24, 24) : int(std::lround(range(-24.0f,24.0f)))));
-            else if (c == 1) sl.reverse.store(switched(sl.reverse.load()));
-            else if (c == 2) sl.fineTune.store(adjusted(sl.fineTune.load(), -100.0f, 100.0f));
+            if (c == 1) sl.reverse.store(switched(sl.reverse.load()));
+            else if (c == 0 || c == 2) {
+                const float limit = c == 0 ? 24.f : 100.f;
+                const bool pending = !tuningChops() && hasSamplePitchEdit(unsigned(pad));
+                const float current = c == 0 ? float(pending ? samplePitchSemitones : sl.pitch.load()) :
+                    (pending ? float(samplePitchFineCents) : sl.fineTune.load());
+                const int value = int(std::lround(adjusted(current, -limit, limit)));
+                if (!tuningChops()) {
+                    setSamplePitchEdit(unsigned(pad), c, value);
+                    return;
+                }
+                if (c == 0) sl.pitch.store(value);
+                else sl.fineTune.store(float(value));
+            }
         } else if (tab == 4) {
             const auto envelopeSeconds = [&](std::atomic<float>& parameter) {
                 parameter.store(adjusted(parameter.load(), 0.001f, 3.0f));
@@ -8561,9 +8595,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             if (c == 0) sl.modRate.store(adjusted(sl.modRate.load(), 0.1f, 20.0f));
             else if (c == 1) sl.modDepth.store(adjusted(sl.modDepth.load(), 0.0f, 12.0f));
         } else if (tab == 7) {
-            if (sampleStretchVarispeed) {
+            if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 if (c == 0) sl.stretch.store(adjusted(sl.stretch.load(), .25f, 4.f));
-            } else {
+            } else if (sampleStretchMode == SampleStretchMode::TempoKey) {
                 const int low = c == 0 ? 0 : c <= 2 ? -1 : -2;
                 const int high = c < 2 ? 271 : 11;
                 const int value = fineFader ? sl.stretchValues[size_t(c)] + (faderDelta > 0) - (faderDelta < 0)
@@ -8815,7 +8849,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             chopMarkerSelected.store(true);
             std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
             std::atomic_store(&previewPublished, std::make_shared<const PreviewVoice>(
-                PreviewVoice{source, first, last, 1.0, false, 1}));
+                PreviewVoice{source, first, last, std::exp2((slot.pitch.load() + slot.fineTune.load() / 100.0) / 12.0), slot.reverse.load(), 1}));
             return;
         }
     }
@@ -8865,8 +8899,14 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 out.start.store(manualSliceStarts[size_t(physical)].load());
                 out.end.store(manualSliceEnds[size_t(physical)].load());
                 out.loop.store(false); out.gated.store(false);
-                out.reverse.store(false); out.pitch.store(0);
-                out.fineTune.store(0.0f); out.stretch.store(1.0f);
+                const auto& kit = sequenceKits[size_t(activePattern.load())];
+                const auto source = unsigned(std::clamp(manualChopSource.load(), 0, 127));
+                const auto* sourceSlot = kit ? &(*kit)[source] : nullptr;
+                const auto* tune = stagedChopTune(source, unsigned(physical), 0);
+                out.reverse.store(tune ? tune->reverse.load() : sourceSlot && sourceSlot->reverse);
+                out.pitch.store(tune ? tune->pitch.load() : sourceSlot ? sourceSlot->pitch : 0);
+                out.fineTune.store(tune ? tune->fineTune.load() : sourceSlot ? sourceSlot->fineTune : 0.f);
+                out.stretch.store(1.0f);
                 padVelocity[dest].store(unsigned(event.midi.value));
                 held[dest].store(true, std::memory_order_release);
                 triggerPitch[dest].store(60);
@@ -10556,7 +10596,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     if (is_button(event.input, SurfaceButton::Sample)) {
         const int previousPage = page.load();
-        if (previousPage == 1) leaveManualChopAudition();
+        if (previousPage == 1) {
+            if (editTab.load() == 3 && !tuningChops()) applySamplePitchEdit(unsigned(selectedPad.load()));
+            leaveManualChopAudition();
+        }
         arrangerMixerOpen.store(false);
         if (shiftHeld.load()) {
             sampleEditToolsReturnPage = previousPage;
@@ -10826,15 +10869,18 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 1) {
         if (editTab.load() >= 10) { sampleEditToolsReturnPage = 0; sampleEditToolsOpen.store(true); }
-        else editTab.store((editTab.load()+9)%10);
+        else if (editTab.load() != 3 || tuningChops() || applySamplePitchEdit(unsigned(selectedPad.load()), 2))
+            editTab.store((editTab.load()+9)%10);
     }
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 1) {
         if (editTab.load() == 7 && shiftHeld.load()) {
-            sampleStretchVarispeed = !sampleStretchVarispeed;
+            sampleStretchMode = sampleStretchMode == SampleStretchMode::TempoKey ? SampleStretchMode::Encoder :
+                sampleStretchMode == SampleStretchMode::Encoder ? SampleStretchMode::Varispeed : SampleStretchMode::TempoKey;
             editControl.store(0);
             return;
         }
         if (editTab.load() == 1 && shiftHeld.load()) {
+            if (sampleStretchTask.valid()) return;
             std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
             chopMarkerSelected.store(false);
             if (manualChopMode.load()) {
@@ -10862,7 +10908,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 sl.chopMarker.store(0);
             }
 
-        } else if (editTab.load() < 10) editTab.store((editTab.load()+1)%10);
+        } else if (editTab.load() < 10 &&
+                   (editTab.load() != 3 || tuningChops() || applySamplePitchEdit(unsigned(selectedPad.load()), 4)))
+            editTab.store((editTab.load()+1)%10);
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 &&
              (editTab.load() == 10 || editTab.load() == 11)) {
@@ -10872,10 +10920,12 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         padMuteTargetsOpen = true;
         padMuteTargetBank = activeBank.load();
     }
-    else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 7 && !sampleStretchVarispeed) {
+    else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 7 && sampleStretchMode != SampleStretchMode::Varispeed) {
         const auto pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
         if (shiftHeld.load()) { sampleStretchMessage.clear(); startTuneAnalysis(pad); }
-        else startSampleStretch(pad);
+        else if (sampleStretchMode == SampleStretchMode::TempoKey) startSampleStretch(pad);
+        else if (sampleStretchPercent != 100) startSampleStretch(pad, sampleStretchPercent / 100.0);
+        else sampleStretchMessage = "ALREADY AT TARGET";
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 0) {
         const int pad = selectedPad.load();
@@ -10883,6 +10933,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         else notice.store(2);
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 1) {
+        if (sampleStretchTask.valid()) return;
         if (shiftHeld.load()) {
             if (thresholdChopMode) return;
             auto& sl = slots[size_t(selectedPad.load())];
@@ -10897,7 +10948,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         } else chopRequested.store(selectedPad.load());
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 3) {
-        startTuneAnalysis(unsigned(std::clamp(selectedPad.load(), 0, 127)));
+        const auto pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
+        if (shiftHeld.load() || tuningChops()) startTuneAnalysis(pad);
+        else applySamplePitchEdit(pad);
     }
     else if (page.load() == 7 && flexerLaneSelected &&
              (is_button(event.input, SurfaceButton::TopLeft) ||
@@ -12929,7 +12982,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             shifted[5] = thresholdChopMode ? "" : "S: MERGE";
         } else {
             controls[3] = "B1 PREV"; controls[4] = "B2 NEXT";
-            controls[5] = editTab.load() == 0 ? "B3 NORMALIZE" : editTab.load() == 3 ? "B3 ANALYZE" : "";
+            controls[5] = editTab.load() == 0 ? "B3 NORMALIZE" : editTab.load() == 3 ? "B3 APPLY PITCH" : "";
             if (editTab.load() == 0) controls[1] = "K2 ZOOM";
             if (editTab.load() == 2) {
                 controls[0] = "K1 FADE IN";
@@ -12943,7 +12996,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             }
             if (editTab.load() == 7) {
                 shifted[4] = "S: ALGORITHM";
-                if (!sampleStretchVarispeed) {
+                if (sampleStretchMode != SampleStretchMode::Varispeed) {
                     controls[5] = "B3 RENDER";
                     shifted[5] = "S: ANALYZE";
                 }
@@ -13568,7 +13621,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             values[2] = target < 0 ? juce::String("OFF") :
                 juce::String::charToString(juce::juce_wchar('A' + target / 16)) + juce::String(target % 16 + 1);
         } else if(tab==3) {
-            labels[0]="PITCH";labels[1]="REVERSE";labels[2]="FINE";values[0]=juce::String(slot.pitch.load())+" ST";values[1]=slot.reverse.load()?"ON":"OFF";values[2]=juce::String(slot.fineTune.load(),0)+"ct";
+            const bool pending = !sliceTune && hasSamplePitchEdit(unsigned(pad));
+            labels[0]="PITCH";labels[1]="REVERSE";labels[2]="FINE";
+            values[0]=juce::String(pending ? samplePitchSemitones : slot.pitch.load())+" ST";
+            values[1]=slot.reverse.load()?"ON":"OFF";
+            values[2]=juce::String(pending ? float(samplePitchFineCents) : slot.fineTune.load(),0)+"ct";
             labels[3] = "KEY / BPM";
             const bool matches = selectedSample && selectedSample == analyzedSample &&
                 analyzedStart == slot.start.load() && analyzedEnd == slot.end.load();
@@ -13590,9 +13647,12 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             labels[0]="LFO RATE";labels[1]="DEPTH";
             values[0]=juce::String(slot.modRate.load(),1)+"Hz";values[1]=juce::String(slot.modDepth.load(),1)+"ST";
         } else if(tab==7) {
-            if (sampleStretchVarispeed) {
+            if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 labels[0]="SPEED"; values[0]=juce::String(slot.stretch.load(),2)+"x";
                 labels[1]="MODE"; values[1]="VARISPEED";
+            } else if (sampleStretchMode == SampleStretchMode::Encoder) {
+                labels[0]="LENGTH"; values[0]=juce::String(sampleStretchPercent)+"%";
+                labels[1]="MODE"; values[1]="ENCODER";
             } else {
                 static constexpr const char* keys[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
                 labels[0] = "FROM BPM"; labels[1] = "TO BPM"; labels[2] = "FROM KEY"; labels[3] = "TO KEY";
@@ -13622,12 +13682,15 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                  accent, juce::Justification::centredRight);
         }
         text(tab==1 ? (thresholdChopMode ? "SHIFT+B2: MODE  |  B3: ASSIGN" :
-             "SHIFT+B2: MODE  |  PUSH: SELECT MARKER") : tab==3 ? "B3: DETECT KEY AND BPM IN TRIM RANGE" : tab==2 ?
+             "SHIFT+B2: MODE  |  PUSH: SELECT MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
+             sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
              "FADE IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%   /   FADE OUT " +
              juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%" :
-             tab == 7 && !sampleStretchVarispeed ? (sampleStretchTask.valid() ? "RENDERING STRETCH..." :
+             tab == 7 && sampleStretchMode != SampleStretchMode::Varispeed ? (sampleStretchTask.valid() ? "RENDERING STRETCH..." :
                  sampleStretchMessage.isNotEmpty() ? sampleStretchMessage :
-                 tuneAnalysis.valid() ? "DETECTING KEY AND BPM..." : "PITCH-PRESERVING  |  B3 RENDER") :
+                 tuneAnalysis.valid() ? "DETECTING KEY AND BPM..." :
+                 sampleStretchMode == SampleStretchMode::Encoder ? "TURN: LENGTH  |  SHIFT: FINE  |  B3 RENDER" :
+                 "PITCH-PRESERVING  |  B3 RENDER") :
                  "LEFT/RIGHT: TAB  WHEEL: SELECT  FADER: VALUE",9,225,tab == 1 ? 224 : 305,12,8.5f,dim);
     } else if (pg == 2) {
         const bool piano = fromStudio ? studioView.load() == 3 : gridMode.load() != 0;
@@ -15523,6 +15586,7 @@ void OpenSamplApp::audioPlaybackWorker() {
 // of requiring the performer to place one manually with B1.
 void OpenSamplApp::prepareArrangerMidiTake() {
     if (!usesArrangerPlayback(page.load())) return;
+    discardEmptyArrangerMidiTake();
     levelsRecordClipId.store(0);
     pendingMidiTakeSeek.store(-1);
     const int track = playlistTrack.load();
@@ -15580,6 +15644,8 @@ void OpenSamplApp::prepareArrangerMidiTake() {
         clip.loopLength = clip.sourceLength;
         id = playlist.add(std::move(clip));
         if (!id) { notice.store(2); return; }
+        provisionalTakeClip = id;
+        provisionalTakePreviousSequence = active;
 
         const auto src = size_t(source), dest = size_t(pattern);
         if (source == active) captureSoundKit(source);
@@ -15621,6 +15687,34 @@ void OpenSamplApp::prepareArrangerMidiTake() {
         arrangerSeekTick.store(at, std::memory_order_release);
     }
     playlistMode.store(true);
+}
+
+void OpenSamplApp::discardEmptyArrangerMidiTake() {
+    if (!provisionalTakeClip || editTakeActive() ||
+        repeatRead.load(std::memory_order_acquire) != repeatWrite.load(std::memory_order_acquire) ||
+        levelRecordRead.load(std::memory_order_acquire) != levelRecordWrite.load(std::memory_order_acquire)) return;
+    const auto id = std::exchange(provisionalTakeClip, 0);
+    const int previous = std::exchange(provisionalTakePreviousSequence, -1);
+    const auto* clip = playlist.find(id);
+    if (!clip || clip->kind != opensampl_playlist::Kind::Pattern) return;
+    const int sequence = opensampl_playlist::sequenceIndex(clip->source);
+    if (sequence < 0) return;
+    const auto number = std::to_string(sequence + 1);
+    if (std::any_of(playlist.clips().begin(), playlist.clips().end(), [&](const auto& other) {
+        return other.id != id && clipUsesSequence(other, number);
+    }) || std::any_of(classicSong.begin(), classicSong.end(),
+        [sequence](const auto& entry) { return entry.sequence == sequence; })) return;
+    {
+        std::lock_guard<std::mutex> lock(editMutex);
+        if (std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
+            [sequence](const auto& note) { return note.pattern == sequence; })) return;
+    }
+    for (const auto& lane : patterns[size_t(sequence)])
+        for (const auto& step : lane) if (step.load()) return;
+    if (activePattern.load() == sequence && previous >= 0 && sequenceCreated[size_t(previous)].load())
+        chooseSequence(previous, !playing.load());
+    deleteSequence(sequence);
+    if (levelsRecordClipId.load() == id) levelsRecordClipId.store(0);
 }
 
 int64_t OpenSamplApp::arrangerLoopEndTick() const noexcept {
@@ -16616,6 +16710,9 @@ bool OpenSamplApp::resetEmptyProject() {
     gridEditPattern = -1;
     arrangerTrackDeleteTarget = -1;
     pendingArrangerPlacement.reset();
+    provisionalTakeClip = 0;
+    provisionalTakePreviousSequence = -1;
+    samplePitchSource.reset();
     playlist = opensampl_playlist::Playlist{};
     insertAutomationClips.clear();
     selectedInsertAutomationClip = 0;
@@ -17757,6 +17854,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     gridEditPattern = -1;
     arrangerTrackDeleteTarget = -1;
     pendingArrangerPlacement.reset();
+    provisionalTakeClip = 0;
+    provisionalTakePreviousSequence = -1;
+    samplePitchSource.reset();
     playlist = std::move(loadedPlaylist); playlistMode.store(page.load() == 7 || (page.load() == 3 && arrangerMixerOpen.load())); arrangerLoopEnabled.store(loadedLoopEnabled); arrangerLoopStartBar.store(loadedLoopStartBar); arrangerLoopBars.store(loadedLoopBars); arrangerLoopEditing.store(false); arrangerFollowPlayhead.store(true); arrangerFollowK2Last = -1;
     for (size_t i = 0; i < playlistTrackTypes.size(); ++i)
         playlistTrackTypes[i].store(loadedTrackTypes[i]);
@@ -18886,6 +18986,10 @@ void OpenSamplApp::service(Hardware& hardware) {
         }
         levelRecordRead.store(levelRead,std::memory_order_release);
         publishMidi();
+    }
+    {
+        std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+        discardEmptyArrangerMidiTake();
     }
     const int undoRequest = pendingTakeUndo.exchange(0);
     if (undoRequest != 0) {

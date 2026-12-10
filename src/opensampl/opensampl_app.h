@@ -516,16 +516,25 @@ private:
         std::shared_ptr<const Sample> sample;
         juce::String message;
         int tempo = 0, key = -1;
+        bool pitchOnly = false;
     };
     std::future<SampleStretchResult> sampleStretchTask;
     std::shared_ptr<const Sample> sampleStretchSource;
     int sampleStretchPad = 0, sampleStretchSequence = 0;
-    bool sampleStretchVarispeed = false;
+    enum class SampleStretchMode { TempoKey, Encoder, Varispeed };
+    SampleStretchMode sampleStretchMode = SampleStretchMode::TempoKey;
+    int sampleStretchPercent = 100;
+    int samplePitchPad = -1, samplePitchSequence = -1, samplePitchNextTab = -1;
+    int samplePitchSemitones = 0, samplePitchFineCents = 0;
+    std::shared_ptr<const Sample> samplePitchSource;
+    bool hasSamplePitchEdit(unsigned pad) const;
+    void setSamplePitchEdit(unsigned pad, int control, int value);
+    bool applySamplePitchEdit(unsigned pad, int nextTab = -1);
     // BPM 0 is Auto/Project and target -1 is Keep. Key -1 is Auto/Keep, -2 is Scales.
     static constexpr std::array<int, 4> defaultStretchValues {{0, 0, -1, -1}};
     juce::String sampleStretchMessage;
     void setSampleStretchValue(unsigned pad, int control, int value);
-    void startSampleStretch(unsigned pad);
+    bool startSampleStretch(unsigned pad, double ratio = 0.0, double pitch = 0.0);
     void serviceSampleStretch();
     void startTuneAnalysis(unsigned pad);
     void trimSelectedSample();
@@ -1079,6 +1088,9 @@ private:
     int levelsReturnPage = 0, levelsReturnInstrumentPage = 0; // Surface thread only.
     std::atomic<bool> levelsFromArranger {false}; // Keep Arranger audio active while 16 Levels is open.
     std::atomic<uint64_t> levelsRecordClipId {0};
+    uint64_t provisionalTakeClip = 0;
+    int provisionalTakePreviousSequence = -1;
+    void discardEmptyArrangerMidiTake();
     std::atomic<int64_t> levelsRecordClipStart {0}; // Absolute clip start for 16 Levels MIDI recording.
     std::atomic<int> levelsLastPad {-1};
     struct ExternalNote { size_t port; int channel, note, velocity; };

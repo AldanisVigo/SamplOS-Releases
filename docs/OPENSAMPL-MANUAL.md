@@ -191,10 +191,10 @@ Select MUTE GROUP and choose OFF or a group from 1 to 16. Set the same group on 
 ### TUNE — Pitch, reverse and fine-tune
 Select PITCH, then hold SHIFT and turn the encoder right to raise the sample in semitones or left to lower it. The range is −24 to +24. Set +12 for an octave up, −12 for an octave down, or 0 for the original pitch setting.
 
-Use FINE for smaller changes in cents. For a backward swell, select REVERSE and turn it ON. Pitch changes on a sample also change its playback speed.
+Use FINE for smaller changes in cents. For a backward swell, select REVERSE and turn it ON. Press B3 to render the pitch change at the original duration. Leaving TUNE for an adjacent tab also applies the edit before switching. The processed audio is saved to OpenSampl/Stretched and assigned to the pad, so chops made afterward use the new pitch. The original WAV stays on the card.
 
 ### TUNE — Detect key and tempo
-Set the trim markers around the part you want analyzed, then press B3 in TUNE. Read the result in KEY / BPM. A drum break can show a BPM even when its key is unknown. For an untrimmed factory break with a tempo in its filename, SamplOS uses that tempo if the file length fits the beat grid. A question mark means SamplOS couldn't identify that value reliably. Try a longer musical phrase for key or a steady loop for tempo. Use those results to guide your pitch and speed adjustments.
+Set the trim markers around the part you want analyzed, then press SHIFT + B3 in TUNE. Read the result in KEY / BPM. A drum break can show a BPM even when its key is unknown. For an untrimmed factory break with a tempo in its filename, SamplOS uses that tempo if the file length fits the beat grid. A question mark means SamplOS couldn't identify that value reliably. Try a longer musical phrase for key or a steady loop for tempo. Use those results to guide your pitch and speed adjustments.
 
 ### ENV — Shape the sample volume
 ATTACK is the time to fade in. DECAY is how long the level takes to fall to SUSTAIN. SUSTAIN is a level percentage. RELEASE sets how long the level fades after note-off. The graph shows the envelope as you change the fields.
@@ -212,7 +212,7 @@ Use the encoder to select a field and the fader or SHIFT + encoder to change it.
 
 Press SHIFT + B3 to check the detected tempo and key. Press B3 Render to process the sample in the background. The new WAV goes into OpenSampl/Stretched and is assigned to the pad. The original WAV remains available. If detection is inconclusive, enter the source BPM or root manually. The rendered WAV and pad settings save with the kit. Use SHIFT + Minus to restore the previous audio.
 
-SHIFT + B2 switches to Varispeed. Use Speed to change pitch and tempo together, from 0.25x to 4.00x.
+Press SHIFT + B2 to cycle through Tempo/Key, Encoder and Varispeed. In Encoder mode, turn the encoder to set the new length as a percentage. Hold SHIFT for 1% adjustments. Press B3 Render to change the length while preserving pitch. In Varispeed, use Speed to change pitch and tempo together, from 0.25x to 4.00x.
 
 ### LOOP — Repeat a trimmed region
 Set Start and End in TRIM around the sound or the exact bars you want to repeat. Go to LOOP, select LOOP and set it to ON. You can also press LOOP outside Arranger to open this tab. Tap the pad to check the seam.
@@ -287,7 +287,7 @@ Sequence notes, sounds, inserts, tempo and meter belong to that sequence. Choose
 ### Tempo, meter and swing
 With playback stopped, SHIFT + Pad 5 opens MotherDucky on Main and Sequence Timing in the grid. Main opens on Time Signature. The grid opens on Tempo. Push the encoder to switch fields, turn to edit, then press B2 to apply. B3 puts sequence tempo back on Follow Project.
 
-K3 on Main adjusts swing without rewriting notes. TAP TEMPO follows the current playback context. K2 in the sequencer adjusts sequence tempo and K3 sets length.
+K3 on Main adjusts swing without rewriting notes. Tap TAP TEMPO at least three times to set the project BPM. Hold the button to open Project Timing. A sequence with an explicit tempo override keeps its own tempo. K2 in the sequencer adjusts sequence tempo and K3 sets length.
 
 ### Record cleanly
 SEQ REC arms recording. PLAY starts transport and STOP ends the take. Enable Count-in with SHIFT + Pad 4. SHIFT + TAP TEMPO toggles the click.
@@ -694,7 +694,7 @@ The clip can grow across bars as you record. Press STOP to finish. To edit its n
 
 ### Record a new part on the same track
 
-Put the Arranger cursor on an empty square and press SEQ REC. The new clip starts there with a new sequence and an empty note grid. It copies the pad layout, inserts and instrument from the preceding sequence clip on that track. If there is no preceding clip, it uses the next sequence clip on that track or the current sequence on an empty track. If you pick a sequence manually before starting, the new clip copies that sequence’s kit and starts with an empty note grid.
+Put the Arranger cursor on an empty square and press SEQ REC. The new clip starts there with a new sequence and an empty note grid. It copies the pad layout, inserts and instrument from the preceding sequence clip on that track. If there is no preceding clip, it uses the next sequence clip on that track or the current sequence on an empty track. If you pick a sequence manually before starting, the new clip copies that sequence’s kit and starts with an empty note grid. Ending the take without recording any notes removes the provisional clip and sequence.
 
 Start on a square occupied by a sequence clip to record into that clip. It extends as you record past its end, up to the Arranger loop end when looping is enabled.
 

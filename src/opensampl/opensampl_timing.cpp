@@ -31,7 +31,7 @@ int OpenSamplApp::projectBarTicks() const {
 
 bool OpenSamplApp::projectTimingAvailable() const {
     const auto currentPage = page.load();
-    return (currentPage == 0 || currentPage == 2 || currentPage == 7) &&
+    return (currentPage == 0 || currentPage == 1 || currentPage == 2 || currentPage == 3 || currentPage == 7 || currentPage == 9) &&
         !settingsOpen && !lyricsOpen && !instrumentPage.load() && !sequenceSelector.load() &&
         !flexerOpen.load() && !manualOpen && !arrangerRecordWarning.load() && !automationEditorOpen &&
         !playlistTrackTypeEditing.load() && deviceDialog == DeviceDialog::None &&
@@ -56,8 +56,7 @@ void OpenSamplApp::registerTempoTap(Clock::time_point now) {
         if (elapsedSeconds > 0.0) {
             const int tappedBpm = int(std::lround(
                 60.0 * double(tempoTapCount - 1) / elapsedSeconds));
-            if (usesArrangerPlayback(page.load())) bpm.store(std::clamp(tappedBpm, 30, 300));
-            else sequenceTempo[size_t(activePattern.load())].store(std::clamp(tappedBpm, 30, 300));
+            bpm.store(std::clamp(tappedBpm, 30, 300));
         }
     }
 }
@@ -176,6 +175,8 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
         if (alternate && !project) draftTempo = 0;
         if (apply && project) {
             bpm.store(draftTempo);
+            tempoHeld = false;
+            tempoTapCount = 0;
             projectMeter.store(draftMeter);
             playlistFineOffset.store(std::min(playlistFineOffset.load(), projectBarTicks() - 1));
             timingEditor = TimingEditor::Closed;

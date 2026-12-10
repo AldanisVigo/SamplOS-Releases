@@ -245,20 +245,51 @@ void OpenSamplApp::setSampleStretchValue(unsigned pad, int control, int value) {
     sampleStretchMessage.clear();
 }
 
-void OpenSamplApp::startSampleStretch(unsigned pad) {
+bool OpenSamplApp::hasSamplePitchEdit(unsigned pad) const {
+    return samplePitchPad == int(pad) && samplePitchSequence == activePattern.load() &&
+        samplePitchSource && samplePitchSource == std::atomic_load(&slots[pad].sample);
+}
+
+void OpenSamplApp::setSamplePitchEdit(unsigned pad, int control, int value) {
     if (sampleStretchTask.valid()) return;
+    if (!hasSamplePitchEdit(pad)) {
+        samplePitchPad = int(pad);
+        samplePitchSequence = activePattern.load();
+        samplePitchSource = std::atomic_load(&slots[pad].sample);
+        samplePitchSemitones = slots[pad].pitch.load();
+        samplePitchFineCents = int(std::lround(slots[pad].fineTune.load()));
+    }
+    if (control == 0) samplePitchSemitones = std::clamp(value, -24, 24);
+    else samplePitchFineCents = std::clamp(value, -100, 100);
+    sampleStretchMessage.clear();
+}
+
+bool OpenSamplApp::applySamplePitchEdit(unsigned pad, int nextTab) {
+    if (!hasSamplePitchEdit(pad)) return true;
+    const double pitch = samplePitchSemitones + samplePitchFineCents / 100.0;
+    if (pitch == 0.0 && slots[pad].pitch.load() == 0 && slots[pad].fineTune.load() == 0.f) {
+        samplePitchSource.reset();
+        return true;
+    }
+    if (startSampleStretch(pad, 1.0, pitch)) samplePitchNextTab = nextTab;
+    return false;
+}
+
+bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) {
+    if (sampleStretchTask.valid()) return false;
+    const bool pitchOnly = hasSamplePitchEdit(pad) && ratio == 1.0;
     const auto& slot = slots[pad];
     const auto source = std::atomic_load(&slot.sample);
     if (!source || source->frames() < 64) {
         sampleStretchMessage = "LOAD A SAMPLE FIRST";
-        return;
+        return false;
     }
     const auto folder = sampleStorageRoot().getChildFile("OpenSampl/Stretched");
     const auto values = slot.stretchValues;
     const auto begin = size_t(slot.start.load() * source->frames());
     const auto end = std::min(source->frames(), size_t(slot.end.load() * source->frames()));
-    const int tempo = values[1] < 0 ? 0 : values[1] ? values[1] + 29 : bpm.load();
-    const int targetKey = values[3] == -2 ? levelsRoot.load() : values[3];
+    const int tempo = ratio > 0.0 ? 0 : values[1] < 0 ? 0 : values[1] ? values[1] + 29 : bpm.load();
+    const int targetKey = ratio > 0.0 ? -1 : values[3] == -2 ? levelsRoot.load() : values[3];
     const bool needsBpm = tempo > 0 && values[0] == 0;
     const bool needsKey = targetKey >= 0 && values[2] < 0;
     sampleStretchSource = source;
@@ -274,14 +305,14 @@ void OpenSamplApp::startSampleStretch(unsigned pad) {
             const int originalKey = values[2] < 0 ? analysis.root : values[2];
             if (tempo > 0 && !originalTempo) return {nullptr, "BPM UNKNOWN: SET FROM BPM"};
             if (targetKey >= 0 && originalKey < 0) return {nullptr, "KEY UNKNOWN: SET FROM KEY"};
-            const int semitones = targetKey < 0 ? 0 : (targetKey - originalKey + 18) % 12 - 6;
-            if ((!tempo || originalTempo == tempo) && !semitones) return {nullptr, "ALREADY AT TARGET"};
+            const double semitones = ratio > 0.0 ? pitch : targetKey < 0 ? 0 : (targetKey - originalKey + 18) % 12 - 6;
+            if ((!tempo || originalTempo == tempo) && !semitones && (ratio == 0.0 || (ratio == 1.0 && !pitchOnly))) return {nullptr, "ALREADY AT TARGET"};
             auto pcm = opensampl_sample_stretch::render(source->stereo, source->rate,
-                                                       tempo ? double(originalTempo) / tempo : 1.0, semitones);
+                                                       ratio > 0.0 ? ratio : tempo ? double(originalTempo) / tempo : 1.0, semitones);
             if (pcm.empty()) return {nullptr, "RANGE TOO LARGE OR SAMPLE TOO SHORT"};
             if (!folder.createDirectory()) return {nullptr, "COULD NOT OPEN SD FOLDER"};
             const auto file = folder.getNonexistentChildFile(juce::File(source->path)
-                .getFileNameWithoutExtension().substring(0, 100) + "-stretch", ".wav", false);
+                .getFileNameWithoutExtension().substring(0, 100) + (pitchOnly ? "-pitch" : "-stretch"), ".wav", false);
             const juce::TemporaryFile temporary(file);
             const uint32_t rate = uint32_t(source->rate);
             if (!writeFloatWav(temporary.getFile(), pcm.data(), pcm.size() / 2, rate) ||
@@ -292,12 +323,14 @@ void OpenSamplApp::startSampleStretch(unsigned pad) {
             rendered->rate = source->rate;
             rendered->name = file.getFileName();
             rendered->path = file.getFullPathName();
-            return {std::move(rendered), "STRETCHED SAMPLE ASSIGNED", tempo, targetKey};
+            return {std::move(rendered), pitchOnly ? "PITCH APPLIED" : "STRETCHED SAMPLE ASSIGNED", tempo, targetKey, pitchOnly};
         });
     } catch (const std::exception&) {
         sampleStretchSource.reset();
         sampleStretchMessage = "COULD NOT START STRETCH";
+        return false;
     }
+    return true;
 }
 
 void OpenSamplApp::serviceSampleStretch() {
@@ -317,18 +350,28 @@ void OpenSamplApp::serviceSampleStretch() {
             EditHistoryScope history(*this);
             std::atomic_store(&slots[pad].sample, std::move(result.sample));
             auto& slot = slots[pad];
-            slot.stretch.store(1.f);
+            if (result.pitchOnly) {
+                slot.pitch.store(0);
+                slot.fineTune.store(0.f);
+                samplePitchSource.reset();
+                clearChopTune();
+                if (page.load() == 1 && editTab.load() == 3 && selectedPad.load() == int(pad) && samplePitchNextTab >= 0)
+                    editTab.store(samplePitchNextTab);
+            } else slot.stretch.store(1.f);
             if (result.tempo) slot.stretchValues[0] = result.tempo - 29;
             if (result.key >= 0) slot.stretchValues[2] = result.key;
             auto& kit = sequenceKits[size_t(sampleStretchSequence)];
             if (!kit) captureSoundKitPad(sampleStretchSequence, pad, false);
             (*kit)[pad].sample = std::atomic_load(&slot.sample);
-            (*kit)[pad].stretch = 1.f;
+            (*kit)[pad].stretch = slot.stretch.load();
+            (*kit)[pad].pitch = slot.pitch.load();
+            (*kit)[pad].fineTune = slot.fineTune.load();
             (*kit)[pad].stretchValues = slot.stretchValues;
             publishSequenceSoundKit(sampleStretchSequence);
             typedDrumParametersDirty.store(true, std::memory_order_release);
         }
     }
+    samplePitchNextTab = -1;
     sampleStretchSource.reset();
 }
 

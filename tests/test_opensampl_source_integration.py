@@ -5,11 +5,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CPP = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
 HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
+CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_cut_tools.cpp').read_text()
 
 class OpenSamplSourceIntegration(unittest.TestCase):
     def test_pitch_applies_to_playback_and_is_bounded(self):
         self.assertIn('std::exp2((double(sound ? sound->pitch : slots[pad].pitch.load', CPP)
-        self.assertIn('sl.pitch.store(std::clamp(sl.pitch.load()+delta,-24,24))', CPP)
+        self.assertIn('samplePitchSemitones = std::clamp(value, -24, 24)', CUT_TOOLS)
+        self.assertIn('startSampleStretch(pad, 1.0, pitch)', CUT_TOOLS)
         self.assertIn('std::atomic<int> pitch {0}', HEADER)
 
     def test_pitch_round_trip_in_current_project(self):

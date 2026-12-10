@@ -11,10 +11,10 @@ namespace opensampl_sample_stretch {
 // Offline, stereo-linked waveform similarity overlap-add. A shared alignment
 // for both channels preserves stereo placement at every crossfade.
 inline std::vector<float> render(const std::vector<float>& input, double rate,
-                                 double tempoRatio, int semitones) {
+                                 double tempoRatio, double semitones) {
     const size_t frames = input.size() / 2;
     if (frames < 64 || !std::isfinite(rate) || rate < 8000 || rate > 192000 ||
-        tempoRatio < .25 || tempoRatio > 4. || std::abs(semitones) > 24) return {};
+        tempoRatio < .25 || tempoRatio > 4. || !std::isfinite(semitones) || std::abs(semitones) > 25) return {};
     const double pitchRatio = std::exp2(semitones / 12.0);
     const double outputLength = std::round(frames * tempoRatio);
     const double intermediateLength = std::round(outputLength * pitchRatio);
