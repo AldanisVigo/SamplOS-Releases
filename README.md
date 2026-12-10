@@ -1,4 +1,12 @@
-# sample-base
+# SamplOS development
+
+The latest MPC test build is **v0.1.0-beta.157-instruments.15**. This release improves Large Text legibility on the 320 × 240 display, makes SHIFT actions easier to read, and gives the Stretch tab and grid editing hints more space.
+
+- [Changelog](CHANGELOG.md)
+- [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
+- [Public installer releases](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest)
+
+## sample-base
 
 An open-source, standalone JUCE application base for **MPC Sample AC50 firmware 1.3.0.12**.
 It draws its own screen, reads the physical pads and makes simple beeps and
