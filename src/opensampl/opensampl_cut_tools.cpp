@@ -323,7 +323,7 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
             rendered->rate = source->rate;
             rendered->name = file.getFileName();
             rendered->path = file.getFullPathName();
-            return {std::move(rendered), pitchOnly ? "PITCH APPLIED" : "STRETCHED SAMPLE ASSIGNED", tempo, targetKey, pitchOnly};
+            return {std::move(rendered), pitchOnly ? "PITCH APPLIED" : "STRETCHED SAMPLE ASSIGNED", tempo, targetKey, pitchOnly, ratio > 0.0 && !pitchOnly};
         });
     } catch (const std::exception&) {
         sampleStretchSource.reset();
@@ -357,7 +357,10 @@ void OpenSamplApp::serviceSampleStretch() {
                 clearChopTune();
                 if (page.load() == 1 && editTab.load() == 3 && selectedPad.load() == int(pad) && samplePitchNextTab >= 0)
                     openSampleEditTool(samplePitchNextTab);
-            } else slot.stretch.store(1.f);
+            } else {
+                slot.stretch.store(1.f);
+                if (result.lengthOnly) sampleStretchPercent = 100;
+            }
             if (result.tempo) slot.stretchValues[0] = result.tempo - 29;
             if (result.key >= 0) slot.stretchValues[2] = result.key;
             auto& kit = sequenceKits[size_t(sampleStretchSequence)];

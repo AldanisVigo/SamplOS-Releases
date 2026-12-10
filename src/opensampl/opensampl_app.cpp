@@ -5087,6 +5087,7 @@ void OpenSamplApp::changeParameter(int delta) {
             return;
         }
         if (editTab.load() == 7 && sampleStretchMode == SampleStretchMode::Encoder) {
+            if (sampleStretchTask.valid()) return;
             const int step = shiftHeld.load() ? 1 : 5;
             sampleStretchPercent = std::clamp(sampleStretchPercent + delta * step, 25, 400);
             sampleStretchMessage.clear();
@@ -8635,6 +8636,14 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (!tuningChops()) publishSampleEditFields(unsigned(pad), tab, c);
         return;
     }
+    if (page.load() == 1 && editTab.load() == 7 && sampleStretchMode == SampleStretchMode::Encoder &&
+        trimStartKnob && !event.syncing) {
+        if (!sampleStretchTask.valid() && previousTrimValue >= 0 && trimValue != previousTrimValue) {
+            sampleStretchPercent = std::clamp(sampleStretchPercent + trimValue - previousTrimValue, 25, 400);
+            sampleStretchMessage.clear();
+        }
+        return;
+    }
     // Sample editor controls are outside sequence-selector routing so they
     // remain active in the normal Chop window.
     if (page.load() == 1 && editTab.load() <= 1 && !event.syncing &&
@@ -10786,6 +10795,14 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         else if (page.load() == 1) {
             if (editTab.load() == 1) chopMarkerSelected.store(!chopMarkerSelected.load());
+            else if (editTab.load() == 7) {
+                if (!sampleStretchTask.valid()) {
+                    sampleStretchMode = sampleStretchMode == SampleStretchMode::Encoder ?
+                        SampleStretchMode::TempoKey : SampleStretchMode::Encoder;
+                    editControl.store(0);
+                    sampleStretchMessage.clear();
+                }
+            }
             else if (editTab.load() == 5) sampleEq6Parameter = opensampl_fx::stepEq6Parameter(sampleEq6Parameter, 1);
             else editControl.store((editControl.load()+1)%4);
         }
@@ -10892,6 +10909,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 1) {
         if (editTab.load() == 7 && shiftHeld.load()) {
+            if (sampleStretchTask.valid()) return;
+            sampleStretchMessage.clear();
             sampleStretchMode = sampleStretchMode == SampleStretchMode::TempoKey ? SampleStretchMode::Encoder :
                 sampleStretchMode == SampleStretchMode::Encoder ? SampleStretchMode::Varispeed : SampleStretchMode::TempoKey;
             editControl.store(0);
@@ -13013,7 +13032,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 controls[5] = editTab.load() == 12 ? "" : "B3 APPLY";
             }
             if (editTab.load() == 7) {
-                shifted[4] = "S: ALGORITHM";
+                shifted[4] = "S: MODE";
+                if (sampleStretchMode == SampleStretchMode::Encoder) controls[0] = "K1 LENGTH";
                 if (sampleStretchMode != SampleStretchMode::Varispeed) {
                     controls[5] = "B3 RENDER";
                     shifted[5] = "S: ANALYZE";
@@ -13670,7 +13690,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 labels[1]="MODE"; values[1]="VARISPEED";
             } else if (sampleStretchMode == SampleStretchMode::Encoder) {
                 labels[0]="LENGTH"; values[0]=juce::String(sampleStretchPercent)+"%";
-                labels[1]="MODE"; values[1]="ENCODER";
+                labels[1]="MODE"; values[1]="LENGTH";
+                if (selectedSample) {
+                    labels[2]="NEW LENGTH";
+                    const double duration = selectedSample->frames() / selectedSample->rate *
+                        (slot.end.load() - slot.start.load()) * sampleStretchPercent / 100.0;
+                    values[2]=juce::String(duration, 2)+"s";
+                }
             } else {
                 static constexpr const char* keys[] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
                 labels[0] = "FROM BPM"; labels[1] = "TO BPM"; labels[2] = "FROM KEY"; labels[3] = "TO KEY";
@@ -13707,8 +13733,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
              tab == 7 && sampleStretchMode != SampleStretchMode::Varispeed ? (sampleStretchTask.valid() ? "RENDERING STRETCH..." :
                  sampleStretchMessage.isNotEmpty() ? sampleStretchMessage :
                  tuneAnalysis.valid() ? "DETECTING KEY AND BPM..." :
-                 sampleStretchMode == SampleStretchMode::Encoder ? "TURN: LENGTH  |  SHIFT: FINE  |  B3 RENDER" :
-                 "PITCH-PRESERVING  |  B3 RENDER") :
+                 sampleStretchMode == SampleStretchMode::Encoder ? "TURN: LENGTH   |   PUSH: BPM MODE" :
+                 "TURN: FIELD   |   PUSH: LENGTH MODE") :
+                 tab == 7 ? "PUSH: LENGTH MODE   |   SHIFT+B2: MODE" :
                  "LEFT/RIGHT: TAB  WHEEL: SELECT  FADER: VALUE",9,225,tab == 1 ? 224 : 305,12,8.5f,dim);
     } else if (pg == 2) {
         const bool piano = fromStudio ? studioView.load() == 3 : gridMode.load() != 0;

@@ -517,13 +517,13 @@ private:
         std::shared_ptr<const Sample> sample;
         juce::String message;
         int tempo = 0, key = -1;
-        bool pitchOnly = false;
+        bool pitchOnly = false, lengthOnly = false;
     };
     std::future<SampleStretchResult> sampleStretchTask;
     std::shared_ptr<const Sample> sampleStretchSource;
     int sampleStretchPad = 0, sampleStretchSequence = 0;
     enum class SampleStretchMode { TempoKey, Encoder, Varispeed };
-    SampleStretchMode sampleStretchMode = SampleStretchMode::TempoKey;
+    SampleStretchMode sampleStretchMode = SampleStretchMode::Encoder;
     int sampleStretchPercent = 100;
     int samplePitchPad = -1, samplePitchSequence = -1, samplePitchNextTab = -1;
     int samplePitchSemitones = 0, samplePitchFineCents = 0;

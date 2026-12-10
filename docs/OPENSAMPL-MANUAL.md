@@ -208,11 +208,13 @@ The EQ tab shows the six-band EQ6 response and the live spectrum of the selected
 LFO RATE sets how many times per second the pitch moves back and forth. DEPTH sets the size of that swing in semitones. Start with a low depth and try a slow rate on a held sample. Raise the rate for a faster vibrato. Set DEPTH to 0 to remove the modulation.
 
 ### STRETCH — Match tempo and pitch separately
-Use the encoder to select a field and the fader or SHIFT + encoder to change it. Set From BPM to Auto to detect tempo in the trimmed region, or enter the original BPM. Set To BPM to Project, a BPM you enter, or Keep for pitch-only changes. Set From Key to Auto or enter the original root. Set To Key to Keep, a root you choose, or Scale to use the current 16 Levels root. Transposing shifts the whole sample and keeps its original mode and intervals.
+Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the sample. 100% is its current length. Hold SHIFT and turn the encoder for 1% adjustments. Press B3 Render to apply while preserving pitch.
+
+Push the encoder to switch between Length and BPM/Key. In BPM/Key, turn it to select a field and use the fader or SHIFT + encoder to change it. Set From BPM to Auto to detect tempo in the trimmed region, or enter the original BPM. Set To BPM to Project, a BPM you enter, or Keep for pitch-only changes. Set From Key to Auto or enter the original root. Set To Key to Keep, a root you choose, or Scale to use the current 16 Levels root. Transposing shifts the whole sample and keeps its original mode and intervals.
 
 Press SHIFT + B3 to check the detected tempo and key. Press B3 Render to process the sample in the background. The new WAV goes into OpenSampl/Stretched and is assigned to the pad. The original WAV remains available. If detection is inconclusive, enter the source BPM or root manually. The rendered WAV and pad settings save with the kit. Use SHIFT + Minus to restore the previous audio.
 
-Press SHIFT + B2 to cycle through Tempo/Key, Encoder and Varispeed. In Encoder mode, turn the encoder to set the new length as a percentage. Hold SHIFT for 1% adjustments. Press B3 Render to change the length while preserving pitch. In Varispeed, use Speed to change pitch and tempo together, from 0.25x to 4.00x.
+Press SHIFT + B2 to cycle through Length, BPM/Key and Varispeed. In Varispeed, use Speed to change pitch and tempo together, from 0.25x to 4.00x.
 
 ### LOOP — Repeat a trimmed region
 Set Start and End in TRIM around the sound or the exact bars you want to repeat. Go to LOOP, select LOOP and set it to ON. You can also press LOOP outside Arranger to open this tab. Tap the pad to check the seam.
