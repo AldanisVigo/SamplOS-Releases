@@ -1276,7 +1276,7 @@ After recording a complete loop, press STOP, then press SHIFT + B3. Choose **Arr
 
 ### Text Size
 
-Hold SHIFT and press Pad 8 to open Settings. Scroll to Text Size and press B2 or push the encoder to switch between Standard and Large. Large makes small labels taller and increases contrast in dense readouts. The Arranger keeps the same timeline, track rows and controls. Large is the default. SamplOS saves your choice on the SD card. The on-board manual uses a consistent reading size in both modes. Turn the encoder or press B2 and B3 to move through continuation pages. On an illustrated page, push the encoder to fit the whole image to the screen. Press B1 or push again to return.
+Hold SHIFT and press Pad 8 to open Settings. Scroll to Text Size and press B2 or push the encoder to switch between Standard and Large. Large uses bigger text and higher contrast in dense readouts. Look for the button or knob ID below its action. Hold SHIFT to bring alternate commands into the main row. Large is the default. SamplOS saves your choice on the SD card. The on-board manual uses a consistent reading size in both modes. Turn the encoder or press B2 and B3 to move through continuation pages. On an illustrated page, push the encoder to fit the whole image to the screen. Press B1 or push again to return.
 
 ### Find the settings
 Press SHIFT + Pad 8. Turn the wheel or use minus and plus to move. B2 or push changes a setting or opens its page. Count-in, metronome, Record Quantize and Full Level update immediately. B1 goes back.

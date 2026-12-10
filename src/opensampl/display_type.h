@@ -13,28 +13,24 @@ inline thread_local bool largeText = false;
 
 inline float readableHeight(float height, float limit = 100.f) {
     if (!largeText || height <= 0.f || height >= 20.f) return height;
-    const float enlarged = height + std::clamp((20.f - height) * .23f, 0.f, 2.25f);
-    return std::clamp(limit, height, enlarged);
+    return std::min(limit, height + std::min(3.f, (20.f - height) * .4f));
 }
 
 inline juce::FontOptions type(float height, float limit = 100.f) {
     const float readable = readableHeight(height, limit);
     const auto options = juce::FontOptions(readable,
         largeText && height <= 10.f ? juce::Font::bold : juce::Font::plain);
-    // Hold the approximate horizontal footprint for compact legends and tabs.
-    return readable > height ? options.withHorizontalScale(height / readable) : options;
+    return options;
 }
 
 inline juce::FontOptions type(const juce::Typeface::Ptr& face, float height, float limit = 100.f) {
     const float readable = readableHeight(height, limit);
-    const auto options = juce::FontOptions(face).withHeight(readable);
-    return readable > height ? options.withHorizontalScale(height / readable) : options;
+    return juce::FontOptions(face).withHeight(readable);
 }
 
 inline juce::FontOptions type(const juce::String& family, float height, int style) {
     const float readable = readableHeight(height);
-    const auto options = juce::FontOptions(family, readable, style);
-    return readable > height ? options.withHorizontalScale(height / readable) : options;
+    return juce::FontOptions(family, readable, style);
 }
 
 inline void transportRhythm(juce::Graphics& g, bool metronome, bool moving, bool countIn,

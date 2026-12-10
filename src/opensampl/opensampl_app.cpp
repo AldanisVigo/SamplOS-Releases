@@ -7130,7 +7130,7 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
             text(enabled ? "ON" : "OFF", 255, y + 1, 42, 24, 10, enabled ? accent : muted, juce::Justification::centred);
         } else if (i == settingsTextSizeRow) {
             text("Text Size", 22, y + 1, 220, 15, 14, selected ? accent : ink);
-            text("Larger labels within the same screen layout", 22, y + 15, 220, 11, 9, muted);
+            text("Bigger labels and brighter text", 22, y + 15, 220, 11, 9, muted);
             text(largeDisplayText.load() ? "LARGE" : "STANDARD", 231, y + 1, 71, 24, 10,
                  accent, juce::Justification::centred);
         } else if (i == settingsStudioRow) {
@@ -11825,7 +11825,8 @@ void OpenSamplApp::drawNavigation(juce::Graphics& g, int tab) {
             g.drawEllipse(cx - 3.1f, cy - 3.1f, 6.2f, 6.2f, 1.f);
             g.drawEllipse(cx - 1.1f, cy - 1.1f, 2.2f, 2.2f, .8f);
         }
-        text(pages[i], x + 15, 31, (i + 1) * 320 / navigationTabs - x - 15, 13,
+        text(i == 5 && opensampl_display::largeText ? "FILES" : pages[i],
+             x + 15, 31, (i + 1) * 320 / navigationTabs - x - 15, 13,
              i == 5 ? 7.f : 8.f, i == tab ? mainWhite : juce::Colour(0xffc4cad6));
     }
 
@@ -12405,12 +12406,15 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     const auto bg = juce::Colour(0xff101216), panel = juce::Colour(0xff22262d);
     const auto line = juce::Colour(0xff8b3037), fg = juce::Colour(0xfff0f0eb);
     const auto dim = juce::Colour(opensampl_display::largeText ? 0xffc4cad3 : 0xffa3a9b0);
-    const auto accent = juce::Colour(0xffe23b42);
+    const auto accent = opensampl_display::largeText ? opensampl_popup::accent : opensampl_popup::red;
     const auto blue = juce::Colour(0xff5db7d8);
     auto text = [&](const juce::String& value, int x, int y, int w, int h, float size, juce::Colour colour, juce::Justification align = juce::Justification::centredLeft) {
         g.setColour(colour);
         g.setFont(juce::Font(opensampl_display::type(font, size, float(h))));
-        g.drawText(value, x, y, w, h, align, true);
+        if (opensampl_display::largeText)
+            g.drawFittedText(value, x, y, w, h, align, 1, .83f);
+        else
+            g.drawText(value, x, y, w, h, align, true);
     };
     auto box = [&](int x, int y, int w, int h, juce::Colour fill, bool selected = false) {
         g.setColour(fill); g.fillRoundedRectangle(float(x), float(y), float(w), float(h), 3.0f);
@@ -13172,6 +13176,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     }
     const int stripY = pg == 7 ? opensampl_remote::arrangerControlsTop : 45;
     const float iconY = float(stripY - 45);
+    const bool largeLegend = opensampl_display::largeText && !fromStudio;
     if (referenceTheme) {
         mainGradient({4.f, float(stripY + (pg == 7 ? 0 : 2)), 312.f, pg == 7 ? 21.f : 19.f}, 4.f, 0xff18141b, 0xff040405);
         g.setColour(pg == 7 ? juce::Colour(0xff525661) : mainRed.withAlpha(.65f));
@@ -13183,7 +13188,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     for (int i=0;i<6;++i) {
         const int x = i*53+2;
         if (i) { g.setColour(referenceTheme ? mainRed.withAlpha(.56f) : line.withAlpha(.65f)); g.fillRect(x-2,stripY + 3,1,pg == 7 ? 16 : 15); }
-        const int iconWidth = pg == 7 && i >= 3 && !noteRepeatActive() ? 10 : 0;
+        const int iconWidth = !largeLegend && pg == 7 && i >= 3 && !noteRepeatActive() ? 10 : 0;
         if (iconWidth) {
             const float iconX = float(x + 4);
             g.setColour(mainRed);
@@ -13209,13 +13214,49 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             (pg == 3 && i == 0) ? "K1 VOL" : (pg == 3 && i == 1) ? "K2 PAN" :
             (pg == 3 && i == 4) ? "B2 MUTE" : (pg == 3 && i == 5) ? "B3 SOLO" :
             (pg == 7 && i == 3) ? "PUSH SELECT" : (pg == 7 && i == 4) ? "B2 MOVE" :
-            (pg == 7 && i == 5) ? "S+FADER ZOOM" : "") : pg == 7 ? controls[i].replace("FOLLOW ", "FOL ") : controls[i];
-        text(primary,x + iconWidth,stripY + 1,51 - iconWidth,10,pg == 7 ? 8.5f : 7.f,(noteRepeatActive() && i>=3 && noteRepeatDivision.load()==repeatButtonDivision(i - 3, repeatButtonRate)) ? juce::Colours::yellow : (i >= 3 ? (opensampl_display::largeText ? opensampl_popup::accent :
-                      referenceTheme ? mainRed : accent) : (referenceTheme ? mainWhite : fg)),juce::Justification::centred);
-        const auto secondary = (fromStudio ? juce::String{} : shifted[i]).isNotEmpty() ? (fromStudio ? juce::String{} : shifted[i]) : juce::String("S: -");
-        text(pg == 7 && secondary == "S: TRACK COLOR" ? juce::String("S: COLOR") : secondary,
-             x, stripY + 11, 51, 9, pg == 7 ? 8.f : 7.f,
-             pg == 7 ? juce::Colour(0xffc4cad6) : dim, juce::Justification::centred);
+            (pg == 7 && i == 5) ? "S+FADER ZOOM" : "") : pg == 7 && !largeLegend ? controls[i].replace("FOLLOW ", "FOL ") : controls[i];
+        const bool selectedRate = noteRepeatActive() && i >= 3 &&
+            noteRepeatDivision.load() == repeatButtonDivision(i - 3, repeatButtonRate);
+        const auto actionColour = selectedRate ? juce::Colours::yellow :
+            i >= 3 ? (opensampl_display::largeText ? opensampl_popup::accent :
+            referenceTheme ? mainRed : accent) : (referenceTheme ? mainWhite : fg);
+        const auto secondary = fromStudio ? juce::String{} : shifted[i];
+        if (largeLegend) {
+            const auto key = juce::String(i < 3 ? "K" : "B") + juce::String(i % 3 + 1);
+            const auto action = primary.startsWith(key + " ") ? primary.substring(3) : primary;
+            const bool shiftedAction = shiftHeld.load() && secondary.isNotEmpty() &&
+                !selectedRate && !(noteRepeatActive() && i >= 3) &&
+                !(pg == 0 && i == 2) && !(pg == 5 || (pg == 9 && i < 3));
+            auto activeLabel = shiftedAction ? secondary : action;
+            auto hint = shiftedAction ? key + " SHIFT" : secondary;
+            if (shiftedAction && secondary.startsWith("S: ")) activeLabel = secondary.substring(3);
+            if (shiftedAction && secondary.startsWith("S+")) hint = "SHIFT";
+            if (!shiftedAction && hint.isNotEmpty() && action.isNotEmpty() && action != "-") {
+                const bool shortcut = hint.startsWith("S:") || hint.startsWith("S+") ||
+                    (i >= 4 && pg == 4);
+                hint = key + (shortcut ? " SHIFT" : " " + hint);
+            }
+            if (hint.isEmpty()) hint = action.isNotEmpty() && action != "-" ? key : "";
+            if (pg == 5 && !noteRepeatActive()) {
+                if (i == 0 || i == 2) hint = key; // The action row conveys preview state.
+                if (i == 1) hint = browserForAudioTrack.load() ? "PAD 8 ROOT" : "S+PAD PITCH";
+            }
+            if (activeLabel == "-") activeLabel.clear();
+            if (activeLabel == "MUTE TARGETS") activeLabel = "TARGETS";
+            else if (activeLabel == "APPLY PITCH") activeLabel = "APPLY";
+            else if (activeLabel == "PIANO/DRUM") activeLabel = "GRID TYPE";
+            else if (activeLabel == "S: TRACK COLOR" || activeLabel == "TRACK COLOR") activeLabel = "COLOR";
+            const int width = 51;
+            g.setColour(actionColour);
+            g.setFont(juce::Font(juce::FontOptions(font).withHeight(11.f)));
+            g.drawFittedText(activeLabel, x, stripY + 1, width, 11, juce::Justification::centred, 1, .78f);
+            text(hint, x, stripY + 12, width, 9, 8.f, dim, juce::Justification::centred);
+        } else {
+            text(primary, x + iconWidth, stripY + 1, 51 - iconWidth, 10, pg == 7 ? 8.5f : 7.f,
+                 actionColour, juce::Justification::centred);
+            text(secondary.isNotEmpty() ? secondary : juce::String("S: -"),
+                 x, stripY + 11, 51, 9, pg == 7 ? 8.f : 7.f, dim, juce::Justification::centred);
+        }
     }
     const bool sliceTune = !fromStudio && tuningChops();
     const auto& slot = sliceTune ? chopTuneSlots[size_t(chopTuneSelected)] : slots[size_t(pad)];
@@ -13543,10 +13584,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             }
             return;
         }
+        constexpr int largeTabWidths[] = {30, 32, 27, 31, 27, 24, 29, 46, 31, 33};
+        int tabX = 5;
         for (int i=0;i<10;++i) {
-            const int x=5+i*31;
-            box(x,69,30,14,i==tab?accent:panel);
-            text(tabs[i],x,70,30,12,i==7?6.8f:8.2f,fg,juce::Justification::centred);
+            const int width = (largeLegend ? largeTabWidths[i] : 31) - 1;
+            box(tabX, 69, width, 14, i == tab ? (largeLegend ? opensampl_popup::selected : accent) : panel);
+            text(tabs[i], tabX, 70, width, 12, i == 7 && !largeLegend ? 6.8f : 8.2f,
+                 fg, juce::Justification::centred);
+            tabX += width + 1;
         }
         if (tab == 9) {
             drawStems(g, sample);
@@ -13769,8 +13814,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             text("ZOOM " + juce::String(slot.zoom.load(), 1) + "x", 238, 225, 72, 12, 8.5f,
                  accent, juce::Justification::centredRight);
         }
-        text(tab==1 ? (thresholdChopMode ? "SHIFT+B2: MODE  |  B3: ASSIGN" :
-             "SHIFT+B2: MODE  |  PUSH: SELECT MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
+        text(tab==1 ? (thresholdChopMode ? "SHIFT+B2 MODE  |  B3 ASSIGN" :
+             "SHIFT+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
              sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
              "FADE IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%   /   FADE OUT " +
              juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%" :
@@ -13809,8 +13854,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             tool == gridMoveTool ? "TURN MOVE   |   SHIFT+TURN FINE   |   B1 CLEAR" :
             tool == gridLengthTool ? "SHIFT+TURN LENGTH   |   B1 CLEAR" :
             tool == gridPanTool ? "K1 / TURN PAN   |   SHIFT+TURN ROW" :
-            "PUSH SELECT   |   SHIFT+PUSH MULTI   |   S+ERASE CLEAR";
-        text(gesture, 10, 225, 300, 10, 8, dim);
+            "PUSH SELECT  |  SHIFT+PUSH MULTI  |  SHIFT+ERASE CLEAR";
+        if (opensampl_display::largeText) {
+            g.setColour(juce::Colour(0xff1d2228));
+            g.fillRect(0, 227, 320, 13);
+            text(gesture, 10, 227, 300, 13, 9, fg);
+        } else {
+            text(gesture, 10, 225, 300, 10, 8, dim);
+        }
         const int left=53,top=85,cellW=16;
         const int visibleRows=fromStudio ? 8 : gridVisibleRows.load();
         const int cellH=128/visibleRows;
@@ -13834,7 +13885,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 });
                 const juce::String value = mixed ? "MIXED" : first->pan == 0 ? "CENTER" :
                     juce::String(first->pan < 0 ? "L " : "R ") + juce::String(std::abs(first->pan));
-                text(value, 205, 225, 102, 10, 8, accent, juce::Justification::centredRight);
+                text(value, 205, opensampl_display::largeText ? 214 : 225, 102, 11, 9,
+                     accent, juce::Justification::centredRight);
             }
         }
         std::vector<midi_grid::Note> studioDisplayNotes;
