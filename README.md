@@ -6,6 +6,8 @@ The latest MPC build is **v0.1.0-beta.157-instruments.17**. Built-in mic pad tak
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Public installer releases](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest)
 
+The fullscreen Remote update is currently a test build. On firmware 1.4, the viewer can fill the browser window and enter fullscreen with whole-pixel scaling of the native MPC display. The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
 ## sample-base
 
 An open-source, standalone JUCE application base for **MPC Sample AC50 firmware 1.3.0.12**.

@@ -25,6 +25,13 @@ To boot only the stock app, power the MPC off, remove the card and power
 it back on. You can also remove this release's autorun folder and root script
 on your computer. Keep saved projects on the card when removing autorun.
 
+USB Network Remote (MPC firmware 1.4)
+-------------------------------------
+Connect a USB-C data cable and open USB Network Remote in SamplOS Settings.
+Select View or Control, then open http://192.168.155.1:8080/ on the connected
+computer. Select Full screen to enlarge the native 320 x 240 display without
+smoothing. Press Esc to leave fullscreen. Keep only one viewer open.
+
 Optional sample separation
 --------------------------
 With the card attached to your computer, run the included helper:
