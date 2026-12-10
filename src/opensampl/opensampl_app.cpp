@@ -1333,14 +1333,22 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
             if (!pitchedSlices[i]) return false;
         }
     }
+    const unsigned firstPad = (pad / 16) * 16;
+    std::array<int, opensampl_mute_group::maxGroup + 1> groupUse {};
+    for (unsigned i = 0; i < slots.size(); ++i) {
+        if (i >= firstPad && i < firstPad + count) continue;
+        const int group = slots[i].muteGroup.load();
+        if (group > 0 && group <= opensampl_mute_group::maxGroup) ++groupUse[size_t(group)];
+    }
+    const int chopGroup = int(std::min_element(groupUse.begin() + 1, groupUse.end()) - groupUse.begin());
     for (unsigned i = 0; i < count; ++i) {
-        auto& slot = slots[(pad / 16) * 16 + i];
+        auto& slot = slots[firstPad + i];
         std::atomic_store(&slot.sample, pitchedSlices[i] ? pitchedSlices[i] : sample);
         slot.start.store(pitchedSlices[i] ? 0.f : sliceEdges[i]);
         slot.end.store(pitchedSlices[i] ? 1.f : sliceEdges[i + 1]);
         slot.gated.store(false);
         slot.mono.store(true);
-        slot.muteGroup.store(0); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
+        slot.muteGroup.store(chopGroup); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
         slot.fadeIn.store(0.f); slot.fadeOut.store(0.f);
         slot.articulation.store(0); slot.articulationRate.store(3); slot.articulationHits.store(3);
         for (auto& mask : slot.muteTargets) mask.store(0);
@@ -1354,7 +1362,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         slot.stretch.store(1.0f);
     }
     for (unsigned i = 0; i < count; ++i)
-        captureSoundKitPad(activePattern.load(std::memory_order_relaxed), (pad / 16) * 16 + i);
+        captureSoundKitPad(activePattern.load(std::memory_order_relaxed), firstPad + i);
     publishTypedDrumKit();
     return true;
 }
@@ -5977,7 +5985,7 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
         slot.start.store(pitched ? 0.f : manualSliceStarts[size_t(i)].load());
         slot.end.store(pitched ? 1.f : manualSliceEnds[size_t(i)].load());
         slot.mono.store(true);
-        slot.gated.store(false); slot.loop.store(false); slot.reverse.store(false); slot.muteGroup.store(0); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
+        slot.gated.store(false); slot.loop.store(false); slot.reverse.store(false); slot.muteGroup.store(1); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
         slot.fadeIn.store(0.f); slot.fadeOut.store(0.f);
         slot.articulation.store(0); slot.articulationRate.store(3); slot.articulationHits.store(3);
         for (auto& mask : slot.muteTargets) mask.store(0);
