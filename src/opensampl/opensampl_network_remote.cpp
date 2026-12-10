@@ -26,9 +26,9 @@ body{font:16px system-ui;color:#f3eded;background:#181215;margin:0;min-height:10
 header,#controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 16px}
 h1{font-size:18px;margin:0}#status{margin:0;font-size:14px}
 #fullscreen{margin-left:auto}
-#stage{display:grid;place-items:center;min-width:0;min-height:0;overflow:hidden;background:#100c0e}
+#stage{position:relative;min-width:0;min-height:0;overflow:hidden;background:#100c0e}
 #stage:fullscreen{width:100%;height:100%}
-canvas{display:block;width:0;height:0;image-rendering:pixelated;touch-action:none}
+canvas{position:absolute;display:block;width:0;height:0;image-rendering:pixelated;touch-action:none}
 button{background:#392427;color:inherit;border:1px solid #784348;border-radius:5px;padding:8px 12px}
 </style>
 <header>
@@ -47,15 +47,36 @@ button{background:#392427;color:inherit;border:1px solid #784348;border-radius:5
 const screen=document.querySelector('#screen'), status=document.querySelector('#status');
 const stage=document.querySelector('#stage'), fullscreen=document.querySelector('#fullscreen');
 let request=Promise.resolve(), held=false, busy=false;
-const ctx=screen.getContext('2d',{alpha:false}), pixels=ctx.createImageData(320,240);
-const frameBytes=320*240*3, buffer=new Uint8Array(frameBytes);
+const frameWidth=320, frameHeight=240;
+const source=document.createElement('canvas');
+source.width=frameWidth;source.height=frameHeight;
+const sourceContext=source.getContext('2d',{alpha:false});
+const screenContext=screen.getContext('2d',{alpha:false});
+const pixels=sourceContext.createImageData(frameWidth,frameHeight);
+const frameBytes=frameWidth*frameHeight*3, buffer=new Uint8Array(frameBytes);
+let hasFrame=false;
+function paint(){
+  if(!hasFrame) return;
+  screenContext.imageSmoothingEnabled=false;
+  screenContext.drawImage(source,0,0,screen.width,screen.height);
+}
 function sizeScreen(){
   const density=window.devicePixelRatio || 1;
   const bounds=stage.getBoundingClientRect();
-  const fit=Math.min(bounds.width*density/screen.width,bounds.height*density/screen.height);
-  const scale=(fit >= 1 ? Math.floor(fit) : fit)/density;
-  screen.style.width=screen.width*scale+'px';
-  screen.style.height=screen.height*scale+'px';
+  const fit=Math.min(bounds.width*density/frameWidth,bounds.height*density/frameHeight);
+  const scale=fit >= 1 ? Math.floor(fit) : fit;
+  const width=Math.max(1,Math.floor(frameWidth*scale));
+  const height=Math.max(1,Math.floor(frameHeight*scale));
+  const left=Math.round((bounds.left+bounds.width/2)*density-width/2);
+  const top=Math.round((bounds.top+bounds.height/2)*density-height/2);
+  screen.style.width=width/density+'px';
+  screen.style.height=height/density+'px';
+  screen.style.left=left/density-bounds.left+'px';
+  screen.style.top=top/density-bounds.top+'px';
+  if(screen.width!==width || screen.height!==height){
+    screen.width=width;screen.height=height;
+    paint();
+  }
 }
 const resize=new ResizeObserver(sizeScreen);
 resize.observe(stage);
@@ -70,7 +91,9 @@ function draw(){
   for(let i=0,j=0;i<buffer.length;i+=3,j+=4){
     pixels.data[j]=buffer[i];pixels.data[j+1]=buffer[i+1];pixels.data[j+2]=buffer[i+2];pixels.data[j+3]=255;
   }
-  ctx.putImageData(pixels,0,0);
+  sourceContext.putImageData(pixels,0,0);
+  hasFrame=true;
+  paint();
 }
 function send(action,x=0,y=0) {
   request=request.then(async()=>{
