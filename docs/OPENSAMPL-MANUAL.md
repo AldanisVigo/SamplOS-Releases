@@ -70,6 +70,8 @@ is saved with the pad in the current sequence.
 ### Capture a sound
 On Main with a Sample Kit, press SAMPLE REC, then tap the destination pad to start recording. Tap that pad again or press STOP to finish. The destination is already selected in Assign Recording. Tap another pad to add it. You can also push the encoder to start without preselecting a destination and push it again to finish. Tap a selected pad again to deselect it, or use PAD BANK to choose destinations in another bank. Press B2 or push the encoder to assign. If a destination already has a sample, confirm overwrite with B2 or press B3 to change the selection. B1 cancels. The take is saved once to the SD card's Recordings folder when you assign it. Main’s pad recorder keeps built-in mic monitoring off by default. To hear the mic, turn monitoring on manually with B3 on the IN channel in the Arranger Mixer. Press SHIFT + SAMPLE to choose the input, then turn the encoder and press B3 or push to apply. Stop an active take before changing the input.
 
+With the built-in mic, SamplOS automatically skips the first 40 ms after a pad starts recording and removes 30 ms before a pad stops it. Give the sound a brief pause at either end so the cleanup has room around the pad strikes. For full-length capture, start with the encoder and finish with STOP or the encoder.
+
 From other screens outside Arranger, SAMPLE REC opens the sample recorder. Push the encoder to start and again to stop and save the take to the SD card.
 
 In Arranger, an audio-track browser loads an audio clip to the timeline. Elsewhere the sound browser assigns to a pad. A shared SD card must be returned to the MPC before it can load or write files.

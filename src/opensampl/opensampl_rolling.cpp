@@ -44,6 +44,8 @@ bool OpenSamplApp::mainSampleRecorderSurface(const SurfaceEvent& event) {
     const bool wheel = is_button(event.input, SurfaceButton::WheelPush);
     if (state == 0 && (wheel || padPress)) {
         mainSampleRecordPad = padPress ? rollingBank * 16 + event.pad : -1;
+        mainSampleRecordMicPadStart = padPress && arrangerInputSource.load() == ArrangerInputSource::Mic;
+        mainSampleRecordMicPadStop.reset();
         capturedFrames.store(0);
         captureState.store(1, std::memory_order_release);
     } else if (state == 0 && is_button(event.input, SurfaceButton::TopLeft)) {
@@ -53,6 +55,8 @@ bool OpenSamplApp::mainSampleRecorderSurface(const SurfaceEvent& event) {
     } else if (state == 1 && (wheel || (padPress && mainSampleRecordPad == rollingBank * 16 + event.pad) ||
                              is_button(event.input, SurfaceButton::Stop) ||
                              is_button(event.input, SurfaceButton::SampleRecord))) {
+        if (padPress && arrangerInputSource.load() == ArrangerInputSource::Mic)
+            mainSampleRecordMicPadStop = capturedFrames.load(std::memory_order_relaxed);
         captureState.store(2, std::memory_order_release);
     }
     return true;
@@ -71,12 +75,35 @@ void OpenSamplApp::prepareRecordedSampleAssignment(size_t frames) {
         rollingStage.store(RollingStage::Error);
         return;
     }
-    rollingTake.resize(frames);
+    // The mic can hear the start pad after the note-on and the stop pad
+    // before its note-on. Use the stop event's frame position, since the
+    // audio callback can finish writing its current block after that event.
+    constexpr size_t startGuard = audio_rate * 40 / 1000;
+    constexpr size_t stopGuard = audio_rate * 30 / 1000;
+    constexpr size_t edgeFade = audio_rate * 2 / 1000;
+    const size_t first = mainSampleRecordMicPadStart ? startGuard : 0;
+    const size_t stop = std::min(frames, mainSampleRecordMicPadStop.value_or(frames));
+    const size_t end = mainSampleRecordMicPadStop ? stop - std::min(stop, stopGuard) : frames;
+    if (end <= first) {
+        rollingMessage = "Take too short after pad noise cleanup.";
+        rollingStage.store(RollingStage::Error);
+        return;
+    }
+
+    const size_t length = end - first;
+    const size_t fade = std::min(edgeFade, length / 2);
+    rollingTake.resize(length);
     const auto pcm16 = [](float sample) {
         return uint32_t(uint16_t(int16_t(std::lrint(std::clamp(sample, -1.f, 1.f) * 32767.f))));
     };
-    for (size_t i = 0; i < frames; ++i)
-        rollingTake[i] = pcm16(captureBuffer[i * 2]) | (pcm16(captureBuffer[i * 2 + 1]) << 16);
+    for (size_t i = 0; i < length; ++i) {
+        float gain = 1.f;
+        if (first != 0 && i < fade) gain = float(i) / float(fade);
+        if (mainSampleRecordMicPadStop && length - 1 - i < fade)
+            gain = float(length - 1 - i) / float(fade);
+        const auto at = (first + i) * 2;
+        rollingTake[i] = pcm16(captureBuffer[at] * gain) | (pcm16(captureBuffer[at + 1] * gain) << 16);
+    }
     rollingStage.store(RollingStage::Select);
 }
 

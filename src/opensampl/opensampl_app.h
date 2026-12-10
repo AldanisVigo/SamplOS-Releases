@@ -445,6 +445,8 @@ private:
     int rollingBank = 0, rollingSequence = 0;
     std::atomic<bool> mainSampleRecorder {false};
     int mainSampleRecordPad = -1;
+    bool mainSampleRecordMicPadStart = false;
+    std::optional<size_t> mainSampleRecordMicPadStop;
     bool assignRecordedSample = false;
     bool mainSampleRecorderSurface(const SurfaceEvent&);
     void prepareRecordedSampleAssignment(size_t frames);
