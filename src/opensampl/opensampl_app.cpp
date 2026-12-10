@@ -2519,9 +2519,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
     }
     activeVoiceCount = survivingVoices;
-    const bool padRecorderMonitor = page.load(std::memory_order_relaxed) == 6 &&
+    const auto inputSource = arrangerInputSource.load(std::memory_order_acquire);
+    const bool padRecorderActive = page.load(std::memory_order_relaxed) == 6 &&
         mainSampleRecorder.load(std::memory_order_relaxed) && captureState.load(std::memory_order_relaxed) <= 1;
-    const bool inputMonitorEnabled = (arrangerInputMonitor.load(std::memory_order_relaxed) || padRecorderMonitor) &&
+    // The built-in mic can feed back through the speaker. Only the IN
+    // channel's explicit monitor switch may route it to the output.
+    const bool autoMonitor = padRecorderActive && inputSource != ArrangerInputSource::Mic;
+    const bool inputMonitorEnabled = (arrangerInputMonitor.load(std::memory_order_relaxed) || autoMonitor) &&
         !arrangerInputMute.load(std::memory_order_relaxed);
     const bool arpMode = page.load(std::memory_order_relaxed) == 9 &&
         levelsMode.load(std::memory_order_relaxed) == levelsArpMode;
@@ -2538,7 +2542,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     }
     const bool mixHasActivity = survivingVoices || startingVocal || exportForBlock || idleRepeat ||
         levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
-        (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderMonitor));
+        (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderActive));
     if (startingLooperArrangement || (mixFxStopped && !stoppedThisBlock && mixHasActivity))
         mixFxStopped = false;
     if (!mixFxStopped) stopMonitorUntilActivity = false;
@@ -2557,7 +2561,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const int looperInstrumentSequence = resampleLooperInstrument ? activePattern.load(std::memory_order_relaxed) : -1;
     const auto looperInstrument = resampleLooperInstrument
         ? std::atomic_load(&sequenceInstruments[size_t(looperInstrumentSequence)]) : nullptr;
-    const bool monitorLooper = !exportForBlock && !looperResampleInstrument.load(std::memory_order_relaxed) && looperMonitor.load(std::memory_order_relaxed) &&
+    const bool monitorLooper = !exportForBlock &&
+        !(padRecorderActive && inputSource == ArrangerInputSource::Mic) &&
+        !looperResampleInstrument.load(std::memory_order_relaxed) && looperMonitor.load(std::memory_order_relaxed) &&
         (looperOpen.load(std::memory_order_relaxed) || renderLoop);
     const bool processLooper = renderLoop || monitorLooper;
     const bool loopClickOn = renderLoop && loopState != LooperState::Paused &&
@@ -2565,7 +2571,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool looperOwnsClick = !exportForBlock &&
         (looperOpen.load(std::memory_order_relaxed) || loopClickOn || loopCountIn);
     const bool tickLooper = renderLoop;
-    const bool monitorForBlock = (!stopMonitorUntilActivity || padRecorderMonitor) && inputMonitorEnabled && !monitorLooper;
+    const bool monitorForBlock = (!stopMonitorUntilActivity || padRecorderActive) && inputMonitorEnabled && !monitorLooper;
     const bool recordWetForBlock = arrangerRecordWet.load(std::memory_order_relaxed);
     const bool processInputFx = monitorForBlock || (capturing && recordWetForBlock);
     if (mixFxStopped && !capturing && !monitorForBlock && !processLooper) {
@@ -2928,7 +2934,6 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     recordStage(0, 0); // legacy triggers, scheduling, and parameter snapshots
     // Block-rate control snapshot: avoid repeated atomic loads on every audio
     // sample. No allocation, locks, or change to the signal-processing math.
-    const auto inputSource = arrangerInputSource.load(std::memory_order_acquire);
     std::array<float, audio_frames * 2> usbInput;
     bool usbReady = false;
     if (inputSource == ArrangerInputSource::Usb || inputSource == ArrangerInputSource::Interface) {
@@ -7480,6 +7485,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 std::memory_order_release);
         return;
     }
+    if (!event.syncing && shiftHeld.load() && event.input.pressed &&
+        is_button(event.input, SurfaceButton::Sample)) {
+        openInputSourcePicker();
+        return;
+    }
     if (bounceConfirmTrack.load() >= 0 && !is_control(event.input, SurfaceControl::MainVolume)) {
         if (!event.syncing && is_control(event.input, SurfaceControl::Wheel)) {
             bounceConfirmTrack.store(std::clamp(bounceConfirmTrack.load() + event.input.delta, 0, arrangerTrackCount - 1));
@@ -8300,11 +8310,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 bounceSelection.store(uint32_t(1) << track);
                 bounceConfirmTrack.store(track);
             } else if (event.input.pressed && track == 32) {
-                const int pending = arrangerInputSourceRequest.load(std::memory_order_acquire);
-                const auto source = pending >= 0 ? ArrangerInputSource(pending) : arrangerInputSource.load();
-                const auto choice = std::find(arrangerInputChoices.begin(), arrangerInputChoices.end(), source);
-                arrangerInputSourceChoice = choice == arrangerInputChoices.end() ? 0 :
-                    int(choice - arrangerInputChoices.begin());
+                openInputSourcePicker();
             }
             return;
         }
@@ -10670,13 +10676,20 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             leaveManualChopAudition();
         }
         arrangerMixerOpen.store(false);
-        if (shiftHeld.load()) {
-            sampleEditToolsReturnPage = previousPage;
-            page.store(1);
-            sampleEditToolsOpen.store(true);
-        } else page.store(0);
+        page.store(0);
     }
     else if (is_button(event.input, SurfaceButton::Chop)) {
+        if (shiftHeld.load()) {
+            sampleEditToolsReturnPage = page.load();
+            if (page.load() == 1) {
+                if (editTab.load() == 3 && !tuningChops()) applySamplePitchEdit(unsigned(selectedPad.load()));
+                leaveManualChopAudition();
+            }
+            arrangerMixerOpen.store(false);
+            page.store(1);
+            sampleEditToolsOpen.store(true);
+            return;
+        }
         if (page.load() != 1 || editTab.load() != 3 || tuningChops() ||
             applySamplePitchEdit(unsigned(selectedPad.load()), 1))
             openSampleEditTool(1);
@@ -11529,9 +11542,48 @@ opensampl_fx::AnalogReadout OpenSamplApp::analogReadout(int type, int meterType)
     return result;
 }
 
+void OpenSamplApp::openInputSourcePicker() {
+    const int pending = arrangerInputSourceRequest.load(std::memory_order_acquire);
+    const auto source = pending >= 0 ? ArrangerInputSource(pending) : arrangerInputSource.load();
+    const auto choice = std::find(arrangerInputChoices.begin(), arrangerInputChoices.end(), source);
+    arrangerInputSourceChoice = choice == arrangerInputChoices.end() ? 0 :
+        int(choice - arrangerInputChoices.begin());
+}
+
+void OpenSamplApp::drawInputSourcePicker(juce::Graphics& g) {
+    using namespace opensampl_popup;
+    const auto text = [&](const juce::String& value, int x, int y, int w, int h, float size, juce::Colour colour) {
+        g.setColour(colour);
+        g.setFont(juce::Font(opensampl_display::type(size, float(h))));
+        g.drawFittedText(value, x, y, w, h, juce::Justification::centredLeft, 1);
+    };
+    opensampl_popup::screen(g);
+    opensampl_popup::card(g, {12.f, 22.f, 296.f, 196.f});
+    text("IN TRACK  /  INPUT SOURCE", 24, 31, 272, 22, 15, accent);
+    for (int i = 0; i < int(arrangerInputChoices.size()); ++i) {
+        const bool selected = i == arrangerInputSourceChoice;
+        const int y = 56 + i * 19;
+        if (selected) {
+            g.setColour(accent.withAlpha(.18f));
+            g.fillRoundedRectangle(22.f, float(y), 276.f, 18.f, 4.f);
+        }
+        text(arrangerInputLabels[size_t(arrangerInputChoices[size_t(i)])], 29, y, 261, 18, 12, selected ? accent : ink);
+    }
+    text(captureState.load() == 0 ? "B1 CANCEL    WHEEL SELECT    B3 / PUSH APPLY" :
+         "STOP CAPTURE TO CHANGE INPUT", 24, 191, 272, 19, 10, muted);
+}
+
 void OpenSamplApp::draw(juce::Graphics& g) {
     const juce::ScopedValueSetter<bool> textMode(opensampl_display::largeText, largeDisplayText.load());
     using namespace opensampl_remote;
+    {
+        std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+        if (arrangerInputSourceChoice >= 0) {
+            drawingLayout = DisplayLayout::Overlay;
+            drawInputSourcePicker(g);
+            return;
+        }
+    }
     if (looperOpen.load(std::memory_order_acquire)) {
         std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
         drawLooper(g);
@@ -15412,23 +15464,6 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         text("B2/B3 CANCEL", 164, 151, 132, 18, 11, dim, juce::Justification::centred);
         return;
     }
-    if (arrangerInputSourceChoice >= 0) {
-        opensampl_popup::screen(g);
-        opensampl_popup::card(g, {12.f, 22.f, 296.f, 196.f});
-        text("IN TRACK  /  INPUT SOURCE", 24, 31, 272, 22, 15, accent);
-        for (int i = 0; i < int(arrangerInputChoices.size()); ++i) {
-            const bool selected = i == arrangerInputSourceChoice;
-            const int y = 56 + i * 19;
-            if (selected) {
-                g.setColour(accent.withAlpha(.18f));
-                g.fillRoundedRectangle(22.f, float(y), 276.f, 18.f, 4.f);
-            }
-            text(arrangerInputLabels[size_t(arrangerInputChoices[size_t(i)])], 29, y, 261, 18, 12, selected ? accent : fg);
-        }
-        text(captureState.load() == 0 ? "B1 CANCEL    WHEEL SELECT    B3 / PUSH APPLY" :
-             "STOP CAPTURE TO CHANGE INPUT", 24, 191, 272, 19, 10, dim);
-        return;
-    }
     if (const int track = bounceConfirmTrack.load(); track >= 0) {
         opensampl_popup::screen(g);
         opensampl_popup::card(g, {12.f, 46.f, 296.f, 158.f});
@@ -18767,6 +18802,8 @@ void OpenSamplApp::serviceInputSource(Hardware& hardware) {
         arrangerUsbInput.set_device_rate(audio_rate);
         arrangerUsbInput.start(source == ArrangerInputSource::Interface ? "usb-interface" : "usb-c");
     }
+    if (source == ArrangerInputSource::Mic)
+        arrangerInputMonitor.store(false, std::memory_order_relaxed);
     arrangerInputSource.store(source, std::memory_order_release);
 }
 

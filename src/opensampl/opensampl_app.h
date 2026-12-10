@@ -1648,6 +1648,8 @@ private:
     int arrangerInputSourceChoice = -1; // UI thread; -1 closes the picker.
     bool arrangerInputSourceInitialized = false; // Service thread.
     std::atomic<bool> arrangerInputRouteFailed {false};
+    void openInputSourcePicker();
+    void drawInputSourcePicker(juce::Graphics&);
     void serviceInputSource(Hardware&);
     void resetInputInserts(bool useDefaults = true);
     std::atomic<float> arrangerInputGain {1.f}, arrangerInputPan {0.f}, arrangerMasterGain {1.f};
