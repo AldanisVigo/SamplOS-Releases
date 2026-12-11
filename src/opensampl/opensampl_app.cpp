@@ -1432,8 +1432,7 @@ OpenSamplApp::~OpenSamplApp() {
 }
 
 bool OpenSamplApp::startArrangerVocalTake() {
-    int track = std::clamp(playlistTrack.load(), 0, arrangerTrackCount - 1);
-    if (playlistTrack.load() >= arrangerTrackCount) return false;
+    int track = playlistTrack.load();
     if (!allowsAudio(arrangerTrackType(track))) {
         track = 0;
         while (track < arrangerTrackCount && !allowsAudio(arrangerTrackType(track))) ++track;
@@ -1444,10 +1443,17 @@ bool OpenSamplApp::startArrangerVocalTake() {
                     [track](const auto& clip) { return clip.track == track; })) break;
         }
     }
-    if (track == arrangerTrackCount || !startStream()) {
+    if (track == arrangerTrackCount) {
+        arrangerRecordError.store("NO TRACK AVAILABLE FOR AUDIO");
         notice.store(2);
         return false;
     }
+    if (!startStream()) {
+        arrangerRecordError.store("CAN'T WRITE TO SD CARD");
+        notice.store(2);
+        return false;
+    }
+    arrangerRecordError.store(nullptr);
     if (arrangerTrackType(track) != flexibleTrack) playlistTrackTypes[size_t(track)].store(2);
     playlistTrack.store(track);
     const bool punchIn = playing.load(std::memory_order_acquire);
@@ -3064,7 +3070,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             arrangerSidechainSources |= chain.sidechainSources;
         }
     }
-    const auto songClips = !looperArrangement && classicSongOpen.load(std::memory_order_relaxed) && !mixExportActive.load()
+    const auto songClips = !looperArrangement && !arrangerCapture.load(std::memory_order_relaxed) &&
+        classicSongOpen.load(std::memory_order_relaxed) && !mixExportActive.load()
         ? std::atomic_load(&classicSongPlayback) : nullptr;
     const auto playback = std::atomic_load(&playlistPlayback);
     const auto& playbackClips = playback->clips;
@@ -3621,9 +3628,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             midiPhase = 0.0;
             beatFramesLeft = 0.0;
             // A count-in is for recording, not ordinary playback.
-            const bool countIn = arrangerLoopCountIn || (recording.load(std::memory_order_relaxed) &&
-                                  countInEnabled.load(std::memory_order_relaxed));
-            countInBeats = countIn ? meter.beats : 0;
+            const bool audioTake = arrangerCapture.load(std::memory_order_relaxed) &&
+                captureState.load(std::memory_order_relaxed) == 1;
+            const bool countIn = arrangerLoopCountIn || (countInEnabled.load(std::memory_order_relaxed) &&
+                (audioTake || recording.load(std::memory_order_relaxed)));
+            countInBeats = countIn ? (audioTake ? 4 : meter.beats) : 0;
             sequenceRecordReady.store(countInBeats == 0, std::memory_order_release);
             countInGraceWindow.store(false, std::memory_order_release);
             countInRemaining.store(countInBeats, std::memory_order_relaxed);
@@ -3834,7 +3843,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     if (countInBeats > 0) {
                         clickSamplesLeft = std::max(1, int(audio_rate / 45));
                         clickPhase = 0.0;
-                        clickAccent = countInBeats == meter.beats;
+                        clickAccent = countInBeats == (capturing && arrangerCapture.load(std::memory_order_relaxed)
+                            ? 4 : meter.beats);
                         --countInBeats;
                         countInRemaining.store(countInBeats + 1, std::memory_order_relaxed);
                         if (countInBeats == 0) countInBeats = -1;
@@ -3847,7 +3857,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                             loopTake->state.compare_exchange_strong(expected, LooperState::Recording,
                                                                     std::memory_order_release);
                         } else {
-                            midiTick.store(0, std::memory_order_relaxed);
+                            midiTick.store(playlistModeForBlock ?
+                                int(midiAbsoluteTick.load(std::memory_order_relaxed) % barTicks) : 0,
+                                std::memory_order_relaxed);
                         }
                         sequenceRecordReady.store(true, std::memory_order_release);
                     }
@@ -7788,12 +7800,15 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (is_button(event.input, SurfaceButton::Shift)) {
             shiftHeld.store(event.input.pressed);
         } else if (event.input.kind == SurfaceInput::Kind::Button && event.input.pressed) {
-            arrangerRecordWarning.store(false);
             if (is_button(event.input, SurfaceButton::TopRight) ||
                 is_button(event.input, SurfaceButton::SampleRecord)) {
-                startArrangerVocalTake();
+                if (startArrangerVocalTake()) arrangerRecordWarning.store(false);
+            } else if (is_button(event.input, SurfaceButton::TopMiddle) ||
+                       is_button(event.input, SurfaceButton::Stop)) {
+                arrangerRecordWarning.store(false);
             } else if (is_button(event.input, SurfaceButton::TopLeft) ||
                        is_button(event.input, SurfaceButton::WheelPush)) {
+                arrangerRecordWarning.store(false);
                 lyricsEditor.commit();
                 lyricsReadMode = true;
                 lyricsVocalReady = true;
@@ -10993,7 +11008,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 stopGeneration.fetch_add(1, std::memory_order_release);
             } else if (captureState.load() == 0) {
                 if (playing.load() || (lyricsOpen && lyricsVocalReady)) startArrangerVocalTake();
-                else arrangerRecordWarning.store(true);
+                else {
+                    arrangerRecordError.store(nullptr);
+                    arrangerRecordWarning.store(true);
+                }
             }
         } else if (captureState.load() == 0) {
             const int sequence = activePattern.load();
@@ -12917,7 +12935,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         opensampl_popup::screen(g);
         opensampl_popup::card(g, {12.f, 48.f, 296.f, 176.f});
         text("HEADPHONES RECOMMENDED", 20, 66, 280, 30, 15, accent, juce::Justification::centred);
-        text("USE HEADPHONES TO AVOID FEEDBACK", 18, 113, 284, 24, 11, fg, juce::Justification::centred);
+        const auto error = arrangerRecordError.load();
+        text(error ? error : "USE HEADPHONES TO AVOID FEEDBACK", 18, 113, 284, 24, 11,
+             error ? accent : fg, juce::Justification::centred);
+        text(countInEnabled.load() ? "4-CLICK COUNT-IN" : "READY TO RECORD",
+             20, 141, 280, 17, 10, fg, juce::Justification::centred);
         text("B1 LYRICS", 20, 171, 93, 24, 12, fg, juce::Justification::centred);
         text("B2 CANCEL", 113, 171, 94, 24, 12, fg, juce::Justification::centred);
         text("B3 RECORD", 207, 171, 93, 24, 12, accent, juce::Justification::centred);
@@ -15160,7 +15182,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         }
         const bool showTrackDelete = shiftHeld.load() && playlistTrack.load() < arrangerTrackCount &&
             !flexerLaneSelected && !knobFxLaneSelected && !playlistTrackTypeEditing.load();
-        text(fromStudio ? juce::String(studioGrabbedClip.load() ? "MOVE CLIP  |  B2 DROP" : "STUDIO SESSION") : showTrackDelete ? juce::String("S+ERASE DELETE TRACK") :
+        const int countLeft = countInRemaining.load();
+        const auto recordLabel = captureState.load() == 1 && arrangerCapture.load() ?
+            (countLeft > 0 ? "COUNT-IN  " + juce::String(countLeft) : juce::String("RECORDING AUDIO")) : juce::String{};
+        text(fromStudio ? juce::String(studioGrabbedClip.load() ? "MOVE CLIP  |  B2 DROP" : "STUDIO SESSION") :
+             recordLabel.isNotEmpty() ? recordLabel : showTrackDelete ? juce::String("S+ERASE DELETE TRACK") :
              clipSelectionLabel.isEmpty() ? timelineLabel : clipSelectionLabel,25,72,173,16,9,mainRed);
         const char* typeNames[] = {"Drm", "Ins", "Aud", "Mix"};
         const int trackType = fromStudio ? flexibleTrack : arrangerTrackType(focusedTrack);

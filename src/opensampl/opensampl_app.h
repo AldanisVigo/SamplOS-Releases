@@ -1736,6 +1736,7 @@ private:
     std::atomic<size_t> capturedFrames {0};
     // Arranger capture: UI confirms first; audio callback starts after count-in.
     std::atomic<bool> arrangerRecordWarning {false};
+    std::atomic<const char*> arrangerRecordError {nullptr};
     std::atomic<bool> arrangerCapture {false};
     std::atomic<int> arrangerCaptureTrack {0};
     std::atomic<int64_t> arrangerCaptureTick {0};
