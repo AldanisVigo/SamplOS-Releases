@@ -2,7 +2,8 @@
 from pathlib import Path
 import unittest
 
-SRC = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+APP = Path(__file__).resolve().parents[1] / 'src/opensampl'
+SRC = (APP / 'opensampl_app.cpp').read_text()
 
 class BrowserStorageRoots(unittest.TestCase):
     def test_verified_roots(self):
@@ -15,8 +16,10 @@ class BrowserStorageRoots(unittest.TestCase):
         start = SRC.index("void OpenSamplApp::browserOpenOrLoad()")
         end = SRC.index("bool OpenSamplApp::browserBack()", start)
         handler = SRC[start:end]
-        guard = handler.index("if (!browserWav(file) || !browserWithin(file, browserRoot)) return;")
+        guard = handler.index("if (!browserWav(file) || !browserWithin(file, browserRoot) || file.isSymbolicLink()) return;")
         self.assertLess(guard, handler.index("browserAssignments.push_back"))
+        self.assertIn("queueBrowserFile((*files)[index]);", handler)
+        self.assertIn("queueBrowserFile(file);", (APP / "opensampl_sample_match.cpp").read_text())
         self.assertIn('pad > 16 || !browserSelectedAudio()', SRC)
 
     def test_back_from_sources_returns_to_the_browser_origin(self):
