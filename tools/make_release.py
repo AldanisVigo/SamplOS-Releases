@@ -28,7 +28,7 @@ PACKAGE = "autorun/sample-base"
 APP = "demos"
 SETUP_LOG = "/run/sample-base-sd.log"
 SOURCE_URL = "https://github.com/keremimo/sample-base"
-VERSION = re.compile(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?")
+VERSION = re.compile(r"v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?")
 # Nothing personal or private may ship: home or temp paths, keys, tokens.
 FORBIDDEN = (re.compile(rb"/Use" rb"rs/|/ho" rb"me/[a-z]|/private/tmp/|/var/folders/"),
              re.compile(rb"PRIVATE KEY|PuTTY-User-Key"),
