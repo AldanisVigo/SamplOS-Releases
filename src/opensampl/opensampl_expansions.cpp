@@ -181,26 +181,44 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         program->getChildByName("Instruments") : nullptr;
     if (!instruments) { result.status = "Unsupported drum program"; return result; }
 
-    std::multimap<juce::String, juce::File> audio;
-    for (const auto& file : packFiles(request.pack))
-        if (file.hasFileExtension("wav") && !previewFolder(file))
-            audio.emplace(file.getFileNameWithoutExtension().toLowerCase(), file);
+    using AudioIndex = std::multimap<juce::String, juce::File>;
+    AudioIndex audio, trimmedAudio;
+    for (const auto& file : packFiles(request.pack)) {
+        if (!file.hasFileExtension("wav") || previewFolder(file)) continue;
+        const auto stem = file.getFileNameWithoutExtension().toLowerCase();
+        audio.emplace(stem, file);
+        trimmedAudio.emplace(stem.trim(), file);
+    }
+    const auto programFolder = request.program.getParentDirectory();
+    const auto uniqueSample = [&](AudioIndex::const_iterator first, AudioIndex::const_iterator last) {
+        if (first == last) return juce::File();
+        if (std::next(first) == last) return first->second;
+        juce::File sibling;
+        for (auto candidate = first; candidate != last; ++candidate) {
+            if (candidate->second.getParentDirectory() != programFolder) continue;
+            if (sibling != juce::File()) return juce::File();
+            sibling = candidate->second;
+        }
+        return sibling;
+    };
     const auto resolve = [&](const juce::XmlElement& layer) {
         auto name = value(layer, "SampleName");
         const auto path = value(layer, "SampleFile").replaceCharacter('\\', '/');
         if (path.isNotEmpty() && !juce::File::isAbsolutePath(path)) {
-            const auto relative = request.program.getSiblingFile(path);
+            const auto relative = programFolder.getChildFile(path);
             if (inside(relative, request.pack) && relative.existsAsFile() && relative.hasFileExtension("wav"))
                 return relative;
         }
         if (name.isEmpty()) name = path;
         name = name.fromLastOccurrenceOf("/", false, false);
         if (name.endsWithIgnoreCase(".wav")) name = name.dropLastCharacters(4);
-        const auto [first, last] = audio.equal_range(name.toLowerCase());
-        for (auto candidate = first; candidate != last; ++candidate)
-            if (candidate->second.getParentDirectory() == request.program.getParentDirectory()) return candidate->second;
-        if (first == last || std::next(first) != last) return juce::File();
-        return first->second;
+        const auto stem = name.toLowerCase();
+        const auto [first, last] = audio.equal_range(stem);
+        if (first != last) return uniqueSample(first, last);
+        // Some MPC packs include a space before the WAV extension even
+        // though the program references the trimmed stem.
+        const auto [trimmedFirst, trimmedLast] = trimmedAudio.equal_range(stem.trim());
+        return uniqueSample(trimmedFirst, trimmedLast);
     };
 
     auto kit = readKit ? std::make_unique<SoundKit>() : nullptr;
