@@ -11893,6 +11893,8 @@ void OpenSamplApp::draw(juce::Graphics& g) {
         struct Dial { juce::String name, display; float value = 0.f; };
         std::array<Dial, 3> dials;
         int selected = 0;
+        juce::String pitchScale, pitchStatus, pitchRightAction;
+        const bool shifted = shiftHeld.load();
         if (mixerInsertEditorOpen() && arrangerFxDetailOpen.load()) {
             const int channel = mixerInsertEditorChannel();
             const bool input = channel == 32;
@@ -11937,11 +11939,39 @@ void OpenSamplApp::draw(juce::Graphics& g) {
             const int count = arrangerParameterCount(artworkType);
             selected = std::clamp(arrangerFxParameter.load(), 0, count - 1);
             const int first = selected / 3 * 3;
-            for (int i = 0; i < 3 && first + i < count; ++i) {
+            if (artworkType == arrangerPitchEffect) {
+                using namespace opensampl_pitch;
+                const auto& params = arrangerPitchParams[index][slot];
+                static constexpr const char* keys[] = {"C", "C#", "D", "D#", "E", "F",
+                                                       "F#", "G", "G#", "A", "A#", "B"};
+                const auto root = keys[key(params[0].load())];
+                const auto scaleName = scaleDefinition(params[1].load()).name;
+                const float formant = formantSemitones(params[3].load());
+                const std::array<juce::String, 6> values {{
+                    juce::String(juce::roundToInt(depth * 100.f)) + "%",
+                    juce::String(juce::roundToInt(readout.filterMix * 100.f)) + "%",
+                    root, scaleName, juce::String(speedMs(params[2].load()), 1) + " ms",
+                    formant == 0.f ? juce::String("Live") : juce::String(formant, 1) + " st"
+                }};
+                for (size_t knob = 0; knob < dials.size(); ++knob) {
+                    const int param = panelParameters[knob + (shifted ? 3 : 0)];
+                    const float value = param == 0 ? depth : param == 1 ? readout.filterMix : param == 3 ?
+                        (float(scale(params[1].load())) + .5f) / opensampl_scales::selectableLevelScales.size() :
+                        params[size_t(param - 2)].load();
+                    const auto label = juce::String(shifted ? "S+K" : "K") + juce::String(int(knob) + 1) +
+                        " " + arrangerParameterLabel(artworkType, param);
+                    dials[knob] = {label, values[size_t(param)], value};
+                }
+                pitchScale = juce::String(root) + " " + scaleName;
+                if (pitchKeyChannel == channel && pitchKeySlot == int(slot) &&
+                    (channel != instrumentFxChannel || activePattern.load() == pitchKeyInstrumentSequence))
+                    pitchStatus = pitchKeyMessage;
+                pitchRightAction = input ? (arrangerInputMonitor.load() ? "B3 MON ON" : "B3 MON OFF") :
+                    (enabled ? "B3 BYPASS" : "B3 ENABLE");
+            } else for (int i = 0; i < 3 && first + i < count; ++i) {
                 const int param = first + i;
                 const float value = param == 0 ? depth :
                     param == 1 ? (input ? arrangerInputFxMix[slot].load() : arrangerChannelFxMix[index][slot].load()) :
-                    artworkType == arrangerPitchEffect ? arrangerPitchParams[index][slot][size_t(param - 2)].load() :
                     isAdvancedArrangerEffect(artworkType) ? arrangerAdvancedParams[index][slot][size_t(param - 2)].load() :
                     arrangerTimeFxParams[index][slot][size_t(param - 2)].load();
                 const auto display = artworkType == 8 && param == 0 ?
@@ -11988,7 +12018,7 @@ void OpenSamplApp::draw(juce::Graphics& g) {
         readout.filterSampleRate = float(audio_rate);
         readout.tempo = usesArrangerPlayback(3) ? bpm.load() : tempoForSequence(audibleSequence());
         readout.bank = activeBank.load();
-        if (artworkType > 0 && artworkType != opensampl_fx::arrangerPitchEffect && opensampl_fx::drawOriginalFxPanel(g, artworkType,
+        if (artworkType > 0 && opensampl_fx::drawOriginalFxPanel(g, artworkType,
                 readout, depth, rate, enabled)) {
             const auto brass = juce::Colour(0xffdfb076);
             if (!opensampl_fx::hasDedicatedRackFaceplate(artworkType))
@@ -11998,13 +12028,27 @@ void OpenSamplApp::draw(juce::Graphics& g) {
                 if (dial.name.isEmpty()) continue;
                 const bool twoKnobs = artworkType == 3 && dials[1].name.isNotEmpty() && dials[2].name.isEmpty();
                 const int x = twoKnobs ? 99 + int(i) * 122 : 57 + int(i) * 103;
-                const bool active = int(i) == selected % 3;
+                const bool active = artworkType == opensampl_fx::arrangerPitchEffect ?
+                    opensampl_pitch::panelParameters[i + (shifted ? 3 : 0)] == selected : int(i) == selected % 3;
                 opensampl_fx::drawReferenceKnob(g, float(x), 197.f, dial.value, active, artworkType == 3 ? int(i) : -1);
                 g.setColour(active ? juce::Colours::white : brass);
                 g.setFont(juce::Font(opensampl_display::type(10.f)));
                 g.drawFittedText(dial.name, x - 49, 166, 98, 13, juce::Justification::centred, 1);
                 g.drawFittedText(dial.display, x - 49, 215,
                                  98, 16, juce::Justification::centred, 1);
+            }
+            if (artworkType == opensampl_fx::arrangerPitchEffect) {
+                g.setColour(brass);
+                g.setFont(juce::Font(opensampl_display::type(9.f)));
+                g.drawFittedText(pitchScale, 21, 152, pitchStatus.isEmpty() ? 278 : 133, 13,
+                                 pitchStatus.isEmpty() ? juce::Justification::centred : juce::Justification::centredLeft, 1);
+                if (pitchStatus.isNotEmpty())
+                    g.drawFittedText(pitchStatus, 154, 152, 146, 13, juce::Justification::centredRight, 1);
+                g.setFont(juce::Font(opensampl_display::type(8.f)));
+                g.drawFittedText("B1 BACK", 26, 229, 63, 10, juce::Justification::centred, 1);
+                g.drawFittedText(shifted ? "B2 PRESET" : "B2 AUTO KEY", 108, 229, 104, 10,
+                                 juce::Justification::centred, 1);
+                g.drawFittedText(pitchRightAction, 225, 229, 74, 10, juce::Justification::centred, 1);
             }
             displayLayout.store(DisplayLayout::Main, std::memory_order_release);
             return;

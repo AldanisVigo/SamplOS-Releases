@@ -340,19 +340,21 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp) {
             insertSlot.store(insertSlot.load() / 4 * 4 + (y - 81) / 27);
             button = push;
         } else if (mixerInsertEditorOpen() && arrangerFxDetailOpen.load() &&
-                   in(30, 90, 260, 125)) {
+                   in(12, 90, 296, 150)) {
             const int channel = mixerInsertEditorChannel();
             const bool input = channel == 32;
             const auto slot = size_t((input ? arrangerInputFxSlot : arrangerChannelFxSlot).load());
             const int type = input ? arrangerInputFxType[slot].load() :
                 arrangerChannelFxType[mixerInsertEditorIndex(channel)][slot].load();
             if (type == opensampl_fx::arrangerPitchEffect) {
-                if (in(30, 174, 260, 14)) button = softKey(1);
-                else if (in(30, 95, 260, 76)) {
-                    const int cell = std::clamp((x - 12) / 99, 0, 2) + (y >= 133 ? 3 : 0);
+                if (in(12, 229, 296, 11)) {
+                    button = softKey(x < 99 ? 0 : x < 221 ? 1 : 2);
+                } else if (in(12, 166, 296, 63)) {
+                    const int column = std::clamp((x - 8) / 103, 0, 2);
+                    const int cell = column + (shiftHeld.load() ? 3 : 0);
                     arrangerFxParameter.store(opensampl_pitch::panelParameters[size_t(cell)]);
                 }
-            } else if (type != 9 && type != 2 && type != opensampl_fx::arrangerTapeEffect && y >= 134) {
+            } else if (type != 9 && type != 2 && type != opensampl_fx::arrangerTapeEffect && in(30, 134, 260, 81)) {
                 const int column = std::clamp((x - 11) / 99, 0, 2);
                 const int target = arrangerFxParameter.load() / 3 * 3 + column;
                 if (target < opensampl_fx::arrangerParameterCount(type)) arrangerFxParameter.store(target);
