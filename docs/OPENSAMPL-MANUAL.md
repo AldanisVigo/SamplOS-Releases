@@ -238,7 +238,10 @@ On the source pad, press CHOP or choose CHOP in Sample Edit. Manual, Regions and
 
 Turn K2 to zoom in Manual or Regions. In Threshold, hold SHIFT and turn K2 to zoom. K2 by itself still sets Sensitivity. The waveform zoom level is shown at the bottom. Tap a slice pad to bring its start to the left side of the zoomed waveform. K1 keeps that start on the left as you move it. K3 brings the end to the right and follows it as you edit. Near the ends of the sample, the viewport stops at the file boundary. In Manual Chop, you can also turn the encoder to pan while zoomed.
 
-With a slice selected, hold SHIFT and turn K1 for its left edge or K3 for its right edge. Each knob step moves the editable boundary by one sample frame. In Regions and Threshold, use Trim to move the outside edges. A change to Threshold Sensitivity recalculates the detected markers.
+With a slice selected, hold SHIFT and turn K1 for its left edge or K3 for its right edge. With Zero Snap off, each knob step moves the editable boundary by one sample frame. In Regions and Threshold, use Trim to move the outside edges. A change to Threshold Sensitivity recalculates the detected markers.
+
+### Snap chop markers to zero crossings
+In Chop, press SHIFT + ERASE to toggle Zero Snap. The bottom of the screen shows ZERO ON or ZERO OFF. Turning it on snaps nearby interior markers in the current view and applies to new or moved markers in Manual, Regions and Threshold. The outside trim edges stay where you set them. SamplOS searches within 5 ms of the marker and checks both stereo channels. If it finds no suitable crossing in that range, it keeps the requested position. Turn Zero Snap off for exact frame edits.
 
 ### Regions — Make equal slices
 Set Start and End around the part you want to slice. In Regions, select Slices and move the fader or hold SHIFT and turn the encoder to choose 2–16 slices. Changing the count lays out evenly spaced boundaries across that region. Choose 16 to split a loop into 16 equal parts.

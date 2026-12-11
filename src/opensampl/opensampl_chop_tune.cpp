@@ -84,8 +84,8 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
     chopTuneSelected = event.pad;
     const auto& tune = chopTuneSlots[index];
     const auto frames = chopTuneSample->frames();
-    const size_t begin = std::min(frames, size_t(tune.start.load() * frames));
-    const size_t end = std::min(frames, size_t(tune.end.load() * frames));
+    const size_t begin = std::min(frames, opensampl_sample_analysis::chopFrame(tune.start.load(), frames));
+    const size_t end = std::min(frames, opensampl_sample_analysis::chopFrame(tune.end.load(), frames));
     if (end > begin)
         requestChopPreview(chopTuneSample, begin, end, tune.pitch.load() + tune.fineTune.load() / 100.0,
                            tune.reverse.load());
@@ -142,7 +142,8 @@ void OpenSamplApp::prepareChopTunePreview(const Slot& slot) {
     const auto sample = std::atomic_load(&slot.sample);
     if (!sample) return;
     const auto frames = sample->frames();
-    prepareChopPreview({sample, size_t(slot.start.load() * frames), size_t(slot.end.load() * frames),
+    prepareChopPreview({sample, opensampl_sample_analysis::chopFrame(slot.start.load(), frames),
+                        opensampl_sample_analysis::chopFrame(slot.end.load(), frames),
                         slot.pitch.load() + slot.fineTune.load() / 100.0});
 }
 

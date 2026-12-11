@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -13,6 +14,43 @@ struct Result {
     enum class Tonality { Note, Major, Minor } tonality = Tonality::Note;
     int bpm = 0;
 };
+
+// Return the cut between frame - 1 and frame. Require a crossing or
+// near silence in each channel so a stereo sum cannot hide a loud edge.
+inline std::optional<size_t> nearestZeroCrossing(const std::vector<float>& stereo, size_t target,
+                                  size_t low, size_t high, size_t radius) {
+    const size_t frames = stereo.size() / 2;
+    if (frames < 2) return std::nullopt;
+    low = std::max({size_t(1), low, target > radius ? target - radius : size_t(0)});
+    high = std::min({frames - 1, high, target + radius});
+    const auto acceptable = [](float before, float after) {
+        constexpr float quiet = 0.02f;
+        return (before < 0.f && after >= 0.f) || (before > 0.f && after <= 0.f) ||
+               std::max(std::abs(before), std::abs(after)) <= quiet;
+    };
+    std::optional<size_t> best;
+    size_t distance = radius + 1;
+    float peak = 0.f;
+    for (size_t frame = low; frame <= high; ++frame) {
+        const size_t offset = frame * 2;
+        const float left = stereo[offset - 2], right = stereo[offset - 1];
+        const float nextLeft = stereo[offset], nextRight = stereo[offset + 1];
+        if (!acceptable(left, nextLeft) || !acceptable(right, nextRight)) continue;
+        const size_t delta = frame >= target ? frame - target : target - frame;
+        const float edgePeak = std::max({std::abs(left), std::abs(right),
+                                         std::abs(nextLeft), std::abs(nextRight)});
+        if (delta < distance || (delta == distance && edgePeak < peak)) {
+            best = frame;
+            distance = delta;
+            peak = edgePeak;
+        }
+    }
+    return best;
+}
+
+inline size_t chopFrame(float position, size_t frames) {
+    return size_t(std::llround(double(position) * double(frames)));
+}
 
 struct Onsets {
     std::vector<float> strength, levels;

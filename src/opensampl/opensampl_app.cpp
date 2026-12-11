@@ -1277,6 +1277,7 @@ void OpenSamplApp::refreshThresholdPreview(unsigned pad) {
         const auto frames = sample && end > start
             ? size_t(end * sample->frames()) - size_t(start * sample->frames()) : 0;
         thresholdBoundaries = opensampl_sample_analysis::thresholdSlices(thresholdOnsets, frames, thresholdSensitivity);
+        if (chopZeroSnap) snapThresholdMarkers();
     }
 }
 
@@ -1305,6 +1306,19 @@ void OpenSamplApp::startTuneAnalysis(unsigned pad) {
     }
 }
 
+namespace {
+int trimMarkerFrame(float position, int frames, bool start) {
+    return start ? int(std::floor(position * (frames - 1))) : int(std::ceil(position * frames));
+}
+
+float trimMarkerPosition(int frame, int frames, bool start) {
+    const float position = float(double(frame) / (start ? frames - 1 : frames));
+    const int actual = trimMarkerFrame(position, frames, start);
+    if (actual == frame) return position;
+    return std::nextafter(position, actual < frame ? 1.f : 0.f);
+}
+}
+
 bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries) {
     if (pad >= 128) return false;
     const auto sample = std::atomic_load(&slots[pad].sample);
@@ -1318,6 +1332,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         return boundaries ? (*boundaries)[i] : slots[pad].chopPositions[i].load();
     };
     // Snapshot the source boundaries before writing destinations in the same bank.
+    using opensampl_sample_analysis::chopFrame;
     std::array<float, 17> sliceEdges {};
     for (unsigned i = 0; i <= count; ++i) sliceEdges[i] = first + (last - first) * boundary(i);
     std::array<std::shared_ptr<const Sample>, 16> pitchedSlices;
@@ -1328,8 +1343,8 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         reversed[i] = settings.reverse.load();
         const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
         if (pitch != 0.) {
-            pitchedSlices[i] = renderChopPitch(*sample, size_t(sliceEdges[i] * sample->frames()),
-                size_t(sliceEdges[i + 1] * sample->frames()), pitch, true);
+            pitchedSlices[i] = renderChopPitch(*sample, chopFrame(sliceEdges[i], sample->frames()),
+                chopFrame(sliceEdges[i + 1], sample->frames()), pitch, true);
             if (!pitchedSlices[i]) return false;
         }
     }
@@ -1344,8 +1359,12 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
     for (unsigned i = 0; i < count; ++i) {
         auto& slot = slots[firstPad + i];
         std::atomic_store(&slot.sample, pitchedSlices[i] ? pitchedSlices[i] : sample);
-        slot.start.store(pitchedSlices[i] ? 0.f : sliceEdges[i]);
-        slot.end.store(pitchedSlices[i] ? 1.f : sliceEdges[i + 1]);
+        const float begin = i == 0 ? sliceEdges[i] :
+            trimMarkerPosition(int(chopFrame(sliceEdges[i], sample->frames())), int(sample->frames()), true);
+        const float end = i + 1 == count ? sliceEdges[i + 1] :
+            trimMarkerPosition(int(chopFrame(sliceEdges[i + 1], sample->frames())), int(sample->frames()), false);
+        slot.start.store(pitchedSlices[i] ? 0.f : begin < end ? begin : sliceEdges[i]);
+        slot.end.store(pitchedSlices[i] ? 1.f : begin < end ? end : sliceEdges[i + 1]);
         slot.gated.store(false);
         slot.mono.store(true);
         slot.muteGroup.store(chopGroup); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
@@ -1945,19 +1964,6 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                        arrangerTrack, soundSequence, arrangerClipId, progressionVoice, -1, int(pad));
     }
     return &voice;
-}
-
-namespace {
-int trimMarkerFrame(float position, int frames, bool start) {
-    return start ? int(std::floor(position * (frames - 1))) : int(std::ceil(position * frames));
-}
-
-float trimMarkerPosition(int frame, int frames, bool start) {
-    const float position = float(double(frame) / (start ? frames - 1 : frames));
-    const int actual = trimMarkerFrame(position, frames, start);
-    if (actual == frame) return position;
-    return std::nextafter(position, actual < frame ? 1.f : 0.f);
-}
 }
 
 void OpenSamplApp::requestProjectPreview() {
@@ -5187,13 +5193,18 @@ void OpenSamplApp::changeParameter(int delta) {
                 sl.chopMarker.store(std::clamp(sl.chopMarker.load(),1,count-1));
                 // A new slice count starts from evenly distributed markers.
                 for(int i=0;i<=count;++i) sl.chopPositions[size_t(i)].store(float(i)/float(count));
+                if (chopZeroSnap) snapChopRegions(unsigned(pad));
             } else if (tab == 1 && !thresholdChopMode && c == 3 && chopMarkerSelected.load() && sl.chopCount.load() > 1) {
                 const int count = sl.chopCount.load();
                 const int marker = std::clamp(sl.chopMarker.load(),1,count-1);
                 const float prev = sl.chopPositions[size_t(marker-1)].load();
                 const float next = sl.chopPositions[size_t(marker+1)].load();
                 auto& pos = sl.chopPositions[size_t(marker)];
-                pos.store(std::clamp(pos.load()+delta*0.0025f,prev+0.001f,next-0.001f));
+                const auto source = std::atomic_load(&sl.sample);
+                if (prev + 0.001f <= next - 0.001f)
+                    pos.store(editChopMarker(source.get(), pos.load() + delta * 0.0025f,
+                                             prev + 0.001f, next - 0.001f,
+                                             sl.start.load(), sl.end.load(), float(delta)));
             }
         } else if (tab == 2) {
             if (c == 0) {
@@ -5969,8 +5980,8 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
         reversed[size_t(i)] = settings.reverse.load();
         const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
         if (pitch != 0.) {
-            const auto first = size_t(manualSliceStarts[size_t(i)].load() * manualSourceSample->frames());
-            const auto last = size_t(manualSliceEnds[size_t(i)].load() * manualSourceSample->frames());
+            const auto first = opensampl_sample_analysis::chopFrame(manualSliceStarts[size_t(i)].load(), manualSourceSample->frames());
+            const auto last = opensampl_sample_analysis::chopFrame(manualSliceEnds[size_t(i)].load(), manualSourceSample->frames());
             pitchedSlices[size_t(i)] = renderChopPitch(*manualSourceSample, first, last, pitch, true);
             if (!pitchedSlices[size_t(i)]) return false;
         }
@@ -6018,8 +6029,14 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
         auto& slot=slots[size_t(i)];
         const auto& pitched = pitchedSlices[size_t(i)];
         std::atomic_store(&slot.sample, pitched ? pitched : manualSourceSample);
-        slot.start.store(pitched ? 0.f : manualSliceStarts[size_t(i)].load());
-        slot.end.store(pitched ? 1.f : manualSliceEnds[size_t(i)].load());
+        const float start = manualSliceStarts[size_t(i)].load(), finish = manualSliceEnds[size_t(i)].load();
+        const auto frames = manualSourceSample->frames();
+        const float begin = i == 0 ? start :
+            trimMarkerPosition(int(opensampl_sample_analysis::chopFrame(start, frames)), int(frames), true);
+        const float end = i + 1 == count ? finish :
+            trimMarkerPosition(int(opensampl_sample_analysis::chopFrame(finish, frames)), int(frames), false);
+        slot.start.store(pitched ? 0.f : begin < end ? begin : start);
+        slot.end.store(pitched ? 1.f : begin < end ? end : finish);
         slot.mono.store(true);
         slot.gated.store(false); slot.loop.store(false); slot.reverse.store(false); slot.muteGroup.store(1); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
         slot.fadeIn.store(0.f); slot.fadeOut.store(0.f);
@@ -8094,6 +8111,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
     if (page.load() == 1 && editTab.load() == 1 && shiftHeld.load() &&
+        is_button(event.input, SurfaceButton::Erase)) {
+        if (event.input.pressed && !recording.load()) toggleChopZeroSnap();
+        return;
+    }
+    if (page.load() == 1 && editTab.load() == 1 && shiftHeld.load() &&
         is_button(event.input, SurfaceButton::TopLeft)) {
         if (event.input.pressed) manualChopClearConfirm.store(true);
         return;
@@ -8688,15 +8710,14 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     ? manualSliceEnds[size_t(marker)].load() - 0.0001f
                     : (marker + 1 < count ? manualSliceEnds[size_t(marker+1)].load() - 0.0001f : manualSourceEnd);
                 if (low <= high) {
-                    const float next = adjusted(startEdge ? manualSliceStarts[size_t(marker)].load() : manualSliceEnds[size_t(marker)].load(), low, high);
-                    if (startEdge) {
-                        manualSliceStarts[size_t(marker)].store(next);
-                        if (marker > 0) manualSliceEnds[size_t(marker-1)].store(next);
-                    } else {
-                        manualSliceEnds[size_t(marker)].store(next);
-                        if (marker + 1 < count) manualSliceStarts[size_t(marker+1)].store(next);
-                    }
-                    chopViewportCentre.store(next);
+                    const float current = (startEdge ? manualSliceStarts : manualSliceEnds)[size_t(marker)].load();
+                    const float requested = adjusted(current, low, high);
+                    const bool sharedEdge = startEdge ? marker > 0 : marker + 1 < count;
+                    const float direction = fineFader ? requested - current : 0.f;
+                    const float next = sharedEdge && chopZeroSnap && requested != current
+                        ? snapChopMarker(manualSourceSample.get(), requested, low, high, 0.f, 1.f, direction)
+                        : requested;
+                    setManualChopEdge(marker, startEdge, next, count);
                 }
             }
         } else if (tab == 0 || tab == 1) {
@@ -8713,6 +8734,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     sl.chopCount.store(count);
                     sl.chopMarker.store(std::clamp(sl.chopMarker.load(), 1, count-1));
                     for (int i=0; i<=count; ++i) sl.chopPositions[size_t(i)].store(float(i)/float(count));
+                    if (chopZeroSnap) snapChopRegions(unsigned(pad));
                 }
             } else if (c == 3 && tab == 1 && !thresholdChopMode) {
                 const int count = manualChopMode.load() ? manualSliceCount.load() : sl.chopCount.load();
@@ -8837,8 +8859,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const float frame = 1.f / (float(source->frames()) * span);
                 const float low = thresholdBoundaries[size_t(edge - 1)] + frame;
                 const float high = thresholdBoundaries[size_t(edge + 1)] - frame;
-                if (low <= high) thresholdBoundaries[size_t(edge)] = std::clamp(
-                    thresholdBoundaries[size_t(edge)] + movement * frame, low, high);
+                if (low <= high) thresholdBoundaries[size_t(edge)] = editChopMarker(
+                    source.get(), thresholdBoundaries[size_t(edge)] + movement * frame, low, high,
+                    thresholdStart, thresholdEnd, float(movement));
             }
             return;
         }
@@ -8862,22 +8885,23 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const float high = startEdge ? manualSliceEnds[size_t(marker)].load() - 0.0001f
                                              : (marker + 1 < count ? manualSliceEnds[size_t(marker+1)].load() - 0.0001f : manualSourceEnd);
                 if (low <= high) {
-                    const float next = std::clamp(current + delta, low, high);
-                    if (startEdge) {
-                        manualSliceStarts[size_t(marker)].store(next);
-                        if (marker > 0) manualSliceEnds[size_t(marker-1)].store(next);
-                    } else {
-                        manualSliceEnds[size_t(marker)].store(next);
-                        if (marker + 1 < count) manualSliceStarts[size_t(marker+1)].store(next);
-                    }
-                    chopViewportCentre.store(next);
+                    const bool sharedEdge = startEdge ? marker > 0 : marker + 1 < count;
+                    const float next = editChopMarker(sharedEdge ? manualSourceSample.get() : nullptr,
+                                                      current + delta, low, high, 0.f, 1.f, delta);
+                    setManualChopEdge(marker, startEdge, next, count);
                 }
             } else if (count >= 2) {
                 const int boundary = marker + (leftEdge ? 0 : 1);
                 if (boundary == 0 || boundary == count) return;
                 const float before = sl.chopPositions[size_t(boundary-1)].load();
                 const float after = sl.chopPositions[size_t(boundary+1)].load();
-                sl.chopPositions[size_t(boundary)].store(std::clamp(sl.chopPositions[size_t(boundary)].load() + delta, before+0.0001f, after-0.0001f));
+                if (before + 0.0001f <= after - 0.0001f) {
+                    auto& position = sl.chopPositions[size_t(boundary)];
+                    position.store(editChopMarker(source.get(), position.load() + delta,
+                                                  before + 0.0001f, after - 0.0001f,
+                                                  sl.start.load(), sl.end.load(), delta));
+                    publishSampleEditFields(unsigned(selectedPad.load()), 1, 3);
+                }
             }
         }
         chopMarkerSelected.store(true);
@@ -9028,7 +9052,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
 
             const auto boundary = [&](size_t i) {
                 const float fraction = thresholdChopMode ? thresholdBoundaries[i] : slot.chopPositions[i].load();
-                return std::min(source->frames(), size_t((start + (end - start) * fraction) * source->frames()));
+                return std::min(source->frames(), opensampl_sample_analysis::chopFrame(
+                    start + (end - start) * fraction, source->frames()));
             };
             const auto first = boundary(slice), last = boundary(slice + 1);
             if (last <= first) return;
@@ -9097,8 +9122,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const float fine = tune ? tune->fineTune.load() : sourceSlot ? sourceSlot->fineTune : 0.f;
                 const bool reverse = tune ? tune->reverse.load() : sourceSlot && sourceSlot->reverse;
                 const auto frames = manualSourceSample->frames();
-                const auto first = size_t(manualSliceStarts[size_t(physical)].load() * frames);
-                const auto last = size_t(manualSliceEnds[size_t(physical)].load() * frames);
+                const auto first = opensampl_sample_analysis::chopFrame(manualSliceStarts[size_t(physical)].load(), frames);
+                const auto last = opensampl_sample_analysis::chopFrame(manualSliceEnds[size_t(physical)].load(), frames);
                 if (!auditionRecordedChop(source, manualSourceSample, first, last, pitch + fine / 100.0, reverse,
                                           event.midi.value))
                     requestChopPreview(manualSourceSample, first, last, pitch + fine / 100.0, reverse);
@@ -9129,9 +9154,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     trigger[size_t(source)].store((((previous >> 8) + 1u) << 8 | unsigned(event.midi.value)),
                                                   std::memory_order_release);
                 } else if (manualChopRunning.load() && assigned > 0 && assigned < 16 && source >= 0 && source < 128) {
-                    const float position = padPlayhead[size_t(source)].load(std::memory_order_acquire);
+                    float position = padPlayhead[size_t(source)].load(std::memory_order_acquire);
                     const float minLength = std::max(0.0001f, 1.0f / float(std::max<size_t>(1, manualSourceSample->frames())));
-                    if (position > manualLastBoundary + minLength && position < manualSourceEnd) {
+                    const float low = manualLastBoundary + minLength;
+                    const float high = manualSourceEnd - minLength;
+                    if (position > low && position < manualSourceEnd && (!chopZeroSnap || position <= high)) {
+                        if (chopZeroSnap)
+                            position = snapChopMarker(manualSourceSample.get(), position, low, high);
                         // Close the previous slice and open the next at the playhead.
                         checkpointManualChop();
                         manualSliceEnds[size_t(assigned-1)].store(position);
@@ -13919,11 +13948,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             }
         }
         if (tab == 1) {
+            text("S+ERASE  ZERO " + juce::String(chopZeroSnap ? "ON" : "OFF"), 148, 225, 88, 12, 8.5f,
+                 chopZeroSnap ? accent : dim, juce::Justification::centredRight);
             text("ZOOM " + juce::String(slot.zoom.load(), 1) + "x", 238, 225, 72, 12, 8.5f,
                  accent, juce::Justification::centredRight);
         }
-        text(tab==1 ? (thresholdChopMode ? "SHIFT+B2 MODE  |  B3 ASSIGN" :
-             "SHIFT+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
+        text(tab==1 ? (thresholdChopMode ? "S+B2 MODE  |  B3 ASSIGN" :
+             "S+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
              sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
              "FADE IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%   /   FADE OUT " +
              juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%   /   COLOR " +
@@ -13934,7 +13965,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                  sampleStretchMode == SampleStretchMode::Encoder ? "TURN: LENGTH   |   PUSH: BPM MODE" :
                  "TURN: FIELD   |   PUSH: LENGTH MODE") :
                  tab == 7 ? "PUSH: LENGTH MODE   |   SHIFT+B2: MODE" :
-                 "LEFT/RIGHT: TAB  WHEEL: SELECT  FADER: VALUE",9,225,tab == 1 ? 224 : 305,12,8.5f,dim);
+                 "LEFT/RIGHT: TAB  WHEEL: SELECT  FADER: VALUE",9,225,tab == 1 ? 138 : 305,12,8.5f,dim);
     } else if (pg == 2) {
         const bool piano = fromStudio ? studioView.load() == 3 : gridMode.load() != 0;
         box(9,68,302,15,panel);

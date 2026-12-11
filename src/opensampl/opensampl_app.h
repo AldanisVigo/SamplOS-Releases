@@ -497,6 +497,15 @@ private:
     // Chop editing state belongs to the editor, not the pad voice engine.
     std::atomic<bool> manualChopMode {false};
     bool thresholdChopMode = false;
+    bool chopZeroSnap = false;
+    static float snapChopMarker(const Sample* sample, float requested, float low, float high,
+                                float start = 0.f, float end = 1.f, float direction = 0.f);
+    float editChopMarker(const Sample* sample, float requested, float low, float high,
+                         float start = 0.f, float end = 1.f, float direction = 0.f) const;
+    void snapChopRegions(unsigned pad);
+    void snapThresholdMarkers();
+    void toggleChopZeroSnap();
+    void setManualChopEdge(int marker, bool startEdge, float position, int count);
     int thresholdSensitivity = 55;
     int previewSensitivity = -1;
     std::shared_ptr<const Sample> thresholdSource;
