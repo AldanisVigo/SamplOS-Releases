@@ -1,5 +1,9 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.20.sampleboot
+
+- SamplOS uses the SD card it boots from, regardless of volume name. Install it directly or launch it from SampleBoot on a shared card. Projects saved under the old card label still resolve their SD samples.
+
 ## v0.1.0-beta.157-instruments.20.manual
 
 - Added step-by-step setup for the built-in mic, rear mono and stereo inputs, USB-C audio from a computer, and USB audio interfaces. Covers monitoring, wet and dry capture, and recording to pads or the Arranger.

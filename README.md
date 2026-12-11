@@ -1,12 +1,16 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.20.manual**.
+The latest MPC build is **v0.1.0-beta.157-instruments.20.sampleboot**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.20.sampleboot
+
+- SamplOS uses the SD card it boots from, regardless of volume name. Install it directly or launch it from SampleBoot on a shared card. Projects saved under the old card label still resolve their SD samples.
 
 ## Changes in v0.1.0-beta.157-instruments.20.manual
 
