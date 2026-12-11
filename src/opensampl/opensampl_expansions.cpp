@@ -247,6 +247,8 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
     if (groups) {
         groups->program = request.program;
         groups->pack = request.pack;
+        groups->polyphony = flag(*program, "Mono") ? 1u :
+            unsigned(number(*program, "Program_Polyphony", 0.f, 0.f, float(maxActiveVoices)));
     }
     std::map<juce::String, std::shared_ptr<const Sample>> decoded;
     size_t bytes = 0;
@@ -301,21 +303,44 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
             layer.high = int(number(*source, "VelEnd", number(*source, "HighVel", 127.f, float(layer.low), 127.f),
                                     float(layer.low), 127.f));
             if (keygroup) {
+                layer.keygroup = true;
+                layer.fixedPitch = flag(*instrument, "IgnoreBaseNote");
+                auto& envelope = layer.envelope;
+                using opensampl_keygroup::envelopeTime;
+                envelope.attack = std::max(.001f, envelopeTime(number(*instrument, "VolumeAttack", 0.f, 0.f, 1.f)));
+                envelope.hold = envelopeTime(number(*instrument, "VolumeHold", 0.f, 0.f, 1.f));
+                envelope.decay = envelopeTime(number(*instrument, "VolumeDecay", 0.f, 0.f, 1.f));
+                envelope.sustain = number(*instrument, "VolumeSustain", 1.f, 0.f, 1.f);
+                envelope.release = std::max(.003f, envelopeTime(number(*instrument, "VolumeRelease", .15f, 0.f, 1.f)));
+                envelope.attackShape = number(*instrument, "VolumeAttackCurve", 0.f, -1.f, 1.f);
+                envelope.decayShape = number(*instrument, "VolumeDecayCurve", 0.f, -1.f, 1.f);
+                envelope.releaseShape = number(*instrument, "VolumeReleaseCurve", 0.f, -1.f, 1.f);
+                envelope.oneShot = flag(*instrument, "OneShot", false);
+                layer.velocitySensitivity = number(*instrument, "VelocitySensitivity", 1.f, 0.f, 1.f);
                 // MPC layers encode MIDI root notes as one-based values (61 = MIDI 60).
                 const float root = number(*source, "RootNote", 0.f, 0.f, 128.f);
-                if (root > 0.f) layer.tune += 61.f - root;
-                if (flag(*source, customSlice ? "SliceLoop" : "Loop")) {
+                if (!layer.fixedPitch && root > 0.f) layer.tune += 61.f - root;
+                if (!envelope.oneShot && flag(*source, customSlice ? "SliceLoop" : "Loop")) {
                     layer.loopBegin = size_t(number(*source, customSlice ? "SliceLoopStart" : "LoopStart",
                                                    begin, begin, frames - 1));
                     const float stop = end > begin ? end : frames;
                     layer.loopEnd = customSlice ? size_t(stop) :
                         size_t(number(*source, "LoopEnd", stop, 0.f, stop));
                     if (layer.loopEnd <= layer.loopBegin + 1) layer.loopEnd = 0;
+                    if (layer.loopEnd) {
+                        const auto maximum = (layer.loopEnd - layer.loopBegin) / 2;
+                        layer.loopCrossfade = size_t(number(*source, customSlice ?
+                            "SliceLoopCrossFadeLength" : "LoopCrossfadeLength", 0.f, 0.f, float(maximum)));
+                    }
                 }
                 layer.tune += number(*instrument, "TuneCoarse", 0.f, -36.f, 36.f) +
                               number(*instrument, "TuneFine", 0.f, -100.f, 100.f) / 100.f;
-                layer.gain *= number(*instrument, "Volume", 1.f, 0.f, 2.f);
-                layer.pan = std::clamp(layer.pan + number(*instrument, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f, -1.f, 1.f);
+                layer.tune += number(*program, "TuneCoarse", 0.f, -36.f, 36.f) +
+                              number(*program, "TuneFine", 0.f, -100.f, 100.f) / 100.f;
+                layer.gain *= number(*instrument, "Volume", 1.f, 0.f, 2.f) *
+                              number(*program, "Volume", 1.f, 0.f, 2.f);
+                layer.pan = std::clamp(layer.pan + number(*instrument, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f +
+                    number(*program, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f, -1.f, 1.f);
             }
             layer.muted = flag(*source, "Mute");
             layer.reverse = number(*source, "Direction", 0.f, 0.f, 2.f) == 1.f;

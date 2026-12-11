@@ -14,6 +14,7 @@
 #include "opensampl/instrument_library.h"
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
+#include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
 #include "opensampl/rolling_audio.h"
@@ -684,7 +685,10 @@ private:
         float start = 0.f, end = 1.f, gain = 1.f, pan = 0.f, tune = 0.f;
         int low = 0, high = 127;
         bool muted = false, reverse = false;
-        size_t loopBegin = 0, loopEnd = 0;
+        size_t loopBegin = 0, loopEnd = 0, loopCrossfade = 0;
+        bool keygroup = false, fixedPitch = false;
+        opensampl_keygroup::Envelope envelope;
+        float velocitySensitivity = 1.f;
     };
     static constexpr int maxPortamentoMs = 500;
     enum class PadNoteOrigin : uint8_t { Sequence, Levels, External, Other };
@@ -722,6 +726,7 @@ private:
         juce::File program, pack;
         std::vector<KeygroupZone> zones;
         std::shared_ptr<const Sample> firstSample;
+        unsigned polyphony = 0;
     };
     bool installKeygroup(unsigned pad, int sequence, std::shared_ptr<const KeygroupProgram>);
     static bool isKeygroupProgram(const juce::File&);
@@ -1099,7 +1104,11 @@ private:
         double position = 0.0;
         double increment = 1.0;
         double glideTarget = 1.0, glideFactor = 1.0;
-        size_t sampleLoopBegin = 0, sampleLoopEnd = 0;
+        size_t sampleLoopBegin = 0, sampleLoopEnd = 0, sampleLoopCrossfade = 0;
+        bool nativeKeygroup = false;
+        opensampl_keygroup::Envelope keygroupEnvelope;
+        bool keygroupPedalHeld = false;
+        double keygroupBend = 1.0;
         double noteEndAge = -1.0;
         unsigned glideFrames = 0;
         unsigned layerIndex = 0;
@@ -1202,7 +1211,14 @@ private:
     void discardEmptyArrangerMidiTake();
     std::atomic<int64_t> levelsRecordClipStart {0}; // Absolute clip start for 16 Levels MIDI recording.
     std::atomic<int> levelsLastPad {-1};
-    struct ExternalNote { size_t port; int channel, note, velocity; };
+    struct ExternalNote { size_t port; int channel, note, velocity; unsigned status; };
+    struct KeygroupMidiChannel {
+        size_t port = 0;
+        int channel = -1;
+        bool sustain = false;
+        double bend = 1.0;
+    };
+    std::array<KeygroupMidiChannel, 32> keygroupMidiChannels {};
     std::array<ExternalNote, 256> externalNotes {};
     std::atomic<unsigned> externalNoteWrite {0}, externalNoteRead {0};
     std::atomic<bool> externalMidiPanic {false};

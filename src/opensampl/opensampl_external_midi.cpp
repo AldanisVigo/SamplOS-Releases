@@ -8,15 +8,15 @@ void OpenSamplApp::receiveExternalMidi(const MidiPortInfo& port, const MidiPacke
     const int note = packet.bytes[1];
     const int value = packet.bytes[2];
     const bool allOff = status == 0xb0 && (note == 120 || note == 123);
-    if ((status != 0x80 && status != 0x90 && !allOff) || note >= 128 || value >= 128) return;
+    const bool expression = status == 0xe0 || (status == 0xb0 && note == 64);
+    if ((status != 0x80 && status != 0x90 && !allOff && !expression) || note >= 128 || value >= 128) return;
     const unsigned write = externalNoteWrite.load(std::memory_order_relaxed);
     if (write - externalNoteRead.load(std::memory_order_acquire) >= externalNotes.size()) {
         externalMidiPanic.store(true, std::memory_order_release);
         return;
     }
     externalNotes[write % externalNotes.size()] = {
-        std::hash<std::string>{}(port.address), int(packet.bytes[0] & 15), allOff ? -1 : note,
-        status == 0x90 ? value : 0
+        std::hash<std::string>{}(port.address), int(packet.bytes[0] & 15), note, value, status
     };
     externalNoteWrite.store(write + 1, std::memory_order_release);
 }
@@ -26,8 +26,9 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
     unsigned read = externalNoteRead.load(std::memory_order_relaxed);
     const auto release = [&](Voice& voice) {
         voice.externalGateReleased = true;
+        voice.keygroupPedalHeld = false;
         finishVoiceRecording(voice);
-        if (!voice.instrument && (voice.soundKit ? (*voice.soundKit)[voice.pad].gated : slots[voice.pad].gated.load()))
+        if (!voice.nativeKeygroup && !voice.instrument && (voice.soundKit ? (*voice.soundKit)[voice.pad].gated : slots[voice.pad].gated.load()))
             voice.durationSeconds = std::max(.010, voice.age / double(audio_rate));
     };
     if (externalMidiPanic.exchange(false, std::memory_order_acquire) || discard) {
@@ -35,17 +36,50 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
             auto& voice = voices[activeVoiceIndices[i]];
             if (voice.active && voice.externalNote >= 0) release(voice);
         }
+        keygroupMidiChannels.fill({});
         read = through;
     }
     for (; read != through; ++read) {
         const auto event = externalNotes[read % externalNotes.size()];
+        auto channel = std::find_if(keygroupMidiChannels.begin(), keygroupMidiChannels.end(), [&](const auto& state) {
+            return state.channel == event.channel && state.port == event.port;
+        });
+        if (channel == keygroupMidiChannels.end()) {
+            channel = std::find_if(keygroupMidiChannels.begin(), keygroupMidiChannels.end(),
+                                   [](const auto& state) { return state.channel < 0; });
+            if (channel == keygroupMidiChannels.end())
+                channel = keygroupMidiChannels.begin() + (event.port + size_t(event.channel)) % keygroupMidiChannels.size();
+            *channel = {event.port, event.channel};
+        }
+        const bool pedal = event.status == 0xb0 && event.note == 64;
+        const bool bend = event.status == 0xe0;
+        const bool allOff = event.status == 0xb0 && !pedal;
+        const bool noteOn = event.status == 0x90 && event.velocity > 0;
+        if (pedal) channel->sustain = event.velocity >= 64;
+        if (bend) {
+            const int centered = ((event.velocity << 7) | event.note) - 8192;
+            channel->bend = std::exp2(double(centered) / 8192.0 * (2.0 / 12.0));
+        }
         for (unsigned i = 0; i < activeVoiceCount; ++i) {
             auto& voice = voices[activeVoiceIndices[i]];
-            if (voice.active && voice.externalNote >= 0 && voice.externalPort == event.port &&
-                voice.externalChannel == event.channel && (event.note < 0 || voice.externalNote == event.note))
-                release(voice);
+            if (!voice.active || voice.externalNote < 0 || voice.externalPort != event.port ||
+                voice.externalChannel != event.channel) continue;
+            if (bend) {
+                if (voice.nativeKeygroup) voice.keygroupBend = channel->bend;
+            } else if (pedal) {
+                if (voice.nativeKeygroup && !channel->sustain && voice.keygroupPedalHeld) release(voice);
+            } else if (allOff || voice.externalNote == event.note) {
+                if (voice.nativeKeygroup && !allOff && !noteOn && channel->sustain) {
+                    voice.externalGateReleased = true;
+                    voice.keygroupPedalHeld = true;
+                } else {
+                    release(voice);
+                    if (voice.nativeKeygroup && allOff && event.note == 120)
+                        voice.muteGroupFade = opensampl_mute_group::fadeFrames;
+                }
+            }
         }
-        if (event.velocity == 0) continue;
+        if (!noteOn) continue;
         const int pattern = activePattern.load(std::memory_order_relaxed);
         const auto instrument = std::atomic_load(&sequenceInstruments[size_t(pattern)]);
         int pad = std::clamp(selectedPad.load(std::memory_order_relaxed), 0, 127);
@@ -65,6 +99,8 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
             member.externalChannel = event.channel;
             member.externalNote = event.note;
             member.externalGateReleased = false;
+            member.keygroupPedalHeld = false;
+            if (member.nativeKeygroup) member.keygroupBend = channel->bend;
         });
         if (!playing.load(std::memory_order_relaxed) || !recording.load(std::memory_order_relaxed) ||
             (!sequenceRecordReady.load(std::memory_order_acquire) && countInEnabled.load(std::memory_order_relaxed)))

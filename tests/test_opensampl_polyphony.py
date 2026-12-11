@@ -11,7 +11,7 @@ class MidiVoiceSourceTests(unittest.TestCase):
         self.assertIn("makeVoiceRoom(voiceIndex, instrument && instrument->patch.bell.bank ? 2u : 1u)", CPP)
         self.assertIn("const unsigned pad = voice.pad;", CPP)
     def test_note_pitch_and_duration(self):
-        self.assertIn("std::exp2((semitones + pitch - 60) / 12.0)", CPP)
+        self.assertIn("std::exp2((semitones + playedPitch - 60) / 12.0)", CPP)
         self.assertIn("midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length", CPP)
         self.assertIn("voice.durationSeconds", CPP)
         self.assertIn("voice.releaseStarted", CPP)

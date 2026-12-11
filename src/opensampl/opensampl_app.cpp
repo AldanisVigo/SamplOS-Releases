@@ -1822,6 +1822,34 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                 }
             }
             if (advanceCycle) ++cycle;
+            if (lead && keygroup->polyphony && activeVoiceCount > keygroup->polyphony) {
+                const auto samePart = [&](const Voice& voice) {
+                    return voice.active && voice.nativeKeygroup && voice.pad == pad &&
+                        voice.muteGroupSequence == instrumentSequence && voice.arrangerTrack == arrangerTrack &&
+                        voice.arrangerClipId == arrangerClipId && voice.muteGroupFade < 0;
+                };
+                const auto currentStrike = lead->layerStrike;
+                std::array<uint32_t, maxActiveVoices> notes {};
+                unsigned count = 0;
+                const Voice* victim = nullptr;
+                for (unsigned n = 0; n < activeVoiceCount; ++n) {
+                    const auto& voice = voices[activeVoiceIndices[n]];
+                    if (!samePart(voice) || voice.layerStrike == currentStrike) continue;
+                    if (std::find(notes.begin(), notes.begin() + count, voice.layerStrike) == notes.begin() + count &&
+                        count < notes.size()) notes[count++] = voice.layerStrike;
+                    if (!victim || (voice.releaseStarted >= 0.0) > (victim->releaseStarted >= 0.0) ||
+                        ((voice.releaseStarted >= 0.0) == (victim->releaseStarted >= 0.0) && voice.age > victim->age))
+                        victim = &voice;
+                }
+                if (victim && count >= keygroup->polyphony) {
+                    const auto stolen = victim->layerStrike;
+                    for (unsigned n = 0; n < activeVoiceCount; ++n) {
+                        auto& voice = voices[activeVoiceIndices[n]];
+                        if (samePart(voice) && voice.layerStrike == stolen)
+                            voice.muteGroupFade = opensampl_mute_group::fadeFrames;
+                    }
+                }
+            }
             return lead;
         }
         const auto layered = sound ? sound->layers : std::atomic_load(&slots[pad].layers);
@@ -1885,7 +1913,8 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
             double(sound ? sound->pitch : slots[pad].pitch.load(std::memory_order_relaxed)) +
             double(sound ? sound->fineTune : slots[pad].fineTune.load(std::memory_order_relaxed)) / 100.0 +
             (layer ? layer->tune : 0.f);
-        increment = (sample->rate / double(audio_rate)) * std::exp2((semitones + pitch - 60) / 12.0);
+        const int playedPitch = layer && layer->fixedPitch ? 60 : pitch;
+        increment = (sample->rate / double(audio_rate)) * std::exp2((semitones + playedPitch - 60) / 12.0);
     }
     if (portamentoMs > 0) {
         for (unsigned n = 0; n < activeVoiceCount; ++n) {
@@ -1905,7 +1934,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                     : previous.age + 0.5 < previous.noteEndAge;
             const bool hasSource = (previous.position >= double(previous.begin) &&
                 previous.position < double(previous.end)) || (sound ? sound->loop : slots[pad].loop.load());
-            if (glideFrames && heldNote && hasSource && previous.sample == sample) {
+            if (glideFrames && heldNote && hasSource && previous.sample == sample && previous.releaseStarted < 0.0) {
                 finishVoiceRecording(previous);
                 previous.glideFrames = glideFrames;
                 previous.glideFactor = std::pow(increment / previous.increment, 1.0 / previous.glideFrames);
@@ -2077,6 +2106,11 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.glideTarget = increment;
     voice.sampleLoopBegin = layer ? layer->loopBegin : 0;
     voice.sampleLoopEnd = layer ? layer->loopEnd : 0;
+    voice.sampleLoopCrossfade = layer ? layer->loopCrossfade : 0;
+    voice.nativeKeygroup = layer && layer->keygroup;
+    if (voice.nativeKeygroup) voice.keygroupEnvelope = layer->envelope;
+    voice.keygroupPedalHeld = false;
+    voice.keygroupBend = 1.0;
     voice.articulation = voice.instrument || voice.chop ? 0 : sound ? sound->articulation : slots[pad].articulation.load(std::memory_order_relaxed);
     voice.articulationHits = 0;
     voice.articulationNext = voice.articulationPeriod = 0;
@@ -2126,6 +2160,12 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.begin = voice.chop ? std::min(frames - 1, size_t(std::llround(start * frames))) :
         size_t(std::floor(start * (frames - 1)));
     voice.end = std::min(frames, std::max<size_t>(voice.begin + 1, size_t(voice.chop ? std::round(end * frames) : std::ceil(end * frames))));
+    if (voice.sampleLoopEnd) {
+        voice.sampleLoopBegin = std::max(voice.sampleLoopBegin, voice.begin);
+        voice.sampleLoopEnd = std::min(voice.sampleLoopEnd, voice.end);
+        voice.sampleLoopCrossfade = voice.sampleLoopEnd > voice.sampleLoopBegin ?
+            std::min(voice.sampleLoopCrossfade, (voice.sampleLoopEnd - voice.sampleLoopBegin) / 2) : 0;
+    }
     voice.reverse = voice.chop ? chop.reverse : extraLayer ? layer->reverse : sound ? sound->reverse : slots[pad].reverse.load(std::memory_order_relaxed);
     voice.sequenced = fromSequencer;
     voice.position = voice.reverse ? double(voice.end - 1) : double(voice.begin);
@@ -2165,7 +2205,10 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.age = 0;
 
     voice.gain = float(!fromSequencer && fullLevelEnabled.load(std::memory_order_relaxed) ? 127u : velocity) / 127.0f;
-    if (layer) voice.gain *= layer->gain;
+    if (layer) {
+        if (voice.nativeKeygroup) voice.gain = 1.f + (voice.gain - 1.f) * layer->velocitySensitivity;
+        voice.gain *= layer->gain;
+    }
     voice.active = voice.gain > 0;
     if (voice.active && fromSequencer && soundSequence >= 0 &&
         !mixExportActive.load(std::memory_order_relaxed)) {
@@ -4231,9 +4274,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             }
             const bool zoneLoop = voice.sampleLoopEnd > voice.sampleLoopBegin + 1;
             if (zoneLoop && !voice.reverse && voice.position >= double(voice.sampleLoopEnd)) {
-                const double length = double(voice.sampleLoopEnd - voice.sampleLoopBegin);
-                voice.position = double(voice.sampleLoopBegin) +
-                    std::fmod(voice.position - double(voice.sampleLoopEnd), length);
+                const auto restart = voice.sampleLoopBegin + voice.sampleLoopCrossfade;
+                const double length = double(voice.sampleLoopEnd - restart);
+                voice.position = double(restart) + std::fmod(voice.position - double(voice.sampleLoopEnd), length);
             } else if (zoneLoop && voice.reverse && voice.position < double(voice.sampleLoopBegin)) {
                 const double length = double(voice.sampleLoopEnd - voice.sampleLoopBegin);
                 voice.position = double(voice.sampleLoopEnd - 1) -
@@ -4243,21 +4286,43 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 (voice.position < double(voice.begin) || voice.position >= double(voice.end)) &&
                 (voice.chop || !(sound ? sound->loop : control.loop));
             const bool gatedPad = !voice.instrument && (sound ? sound->gated : control.gated);
-            if (!voice.instrument && voice.muteGroupFade < 0 && ageSeconds >= .004 &&
+            bool padReleased = false;
+            if (!voice.instrument && voice.muteGroupFade < 0 && (voice.nativeKeygroup || ageSeconds >= .004) &&
                 (gatedPad || voice.noteOrigin == PadNoteOrigin::Levels)) {
                 const int levelKey = voice.synthLevelKey;
                 const bool released = levelKey >= 0 && voice.durationSeconds < 0.0
                     ? page.load(std::memory_order_relaxed) != 9 ||
                         !levelsPadHeld[size_t(levelKey)].load(std::memory_order_relaxed)
                     : !voice.sequenced && !held[voice.gatePad].load(std::memory_order_relaxed);
-                if (released) {
+                padReleased = released;
+                if (released && !voice.nativeKeygroup) {
                     finishVoiceRecording(voice);
                     if (gatedPad) voice.muteGroupFade = opensampl_mute_group::fadeFrames;
                 }
             }
             const bool sampleGateEnded = !voice.instrument &&
                 voice.durationSeconds >= 0.0 && ageSeconds >= voice.durationSeconds;
-            bool sourceEnded = sampleEnded || sampleGateEnded;
+            bool sourceEnded = sampleEnded || (sampleGateEnded && !voice.nativeKeygroup);
+            float keygroupAmplitude = 1.f;
+            if (voice.nativeKeygroup) {
+                const auto& envelope = voice.keygroupEnvelope;
+                keygroupAmplitude = opensampl_keygroup::heldLevel(envelope, float(ageSeconds));
+                const bool released = padReleased || sampleGateEnded ||
+                    (voice.externalGateReleased && !voice.keygroupPedalHeld);
+                if (!envelope.oneShot && released && voice.releaseStarted < 0.0) {
+                    voice.releaseStarted = ageSeconds;
+                    voice.releaseLevel = keygroupAmplitude;
+                    finishVoiceRecording(voice);
+                }
+                if (voice.releaseStarted >= 0.0) {
+                    keygroupAmplitude = opensampl_keygroup::releaseLevel(envelope, float(voice.releaseLevel),
+                        float(ageSeconds - voice.releaseStarted));
+                    sourceEnded |= keygroupAmplitude <= 0.f;
+                } else if (envelope.oneShot && keygroupAmplitude <= 0.f &&
+                           ageSeconds >= envelope.attack + envelope.hold + envelope.decay) {
+                    sourceEnded = true;
+                }
+            }
             if (voice.instrument) {
                 const bool gateEnded = voice.durationSeconds >= 0.0 && ageSeconds >= voice.durationSeconds;
                 // A tap released between callbacks must still reach the amp
@@ -4313,7 +4378,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const float a = sound ? std::max(.001f,sound->attack) : control.attack;
                 const float d = sound ? std::max(.001f,sound->decay) : control.decay;
                 const float sus = sound ? sound->sustain : control.sustain;
-                const float env = ageSeconds < a ? float(ageSeconds) / a :
+                const float env = voice.nativeKeygroup ? keygroupAmplitude : ageSeconds < a ? float(ageSeconds) / a :
                     ageSeconds < a + d ? 1.0f - (1.0f - sus) * float(ageSeconds-a) / d : sus;
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
                 const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
@@ -4338,8 +4403,24 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         articulationFade *= std::clamp(float((voice.articulationPeriod * .5 - since) / 24.), 0.f, 1.f);
                 }
                 const float gain = voice.gain * padGain * env * tail * fade * articulationFade;
-                voiceL = (data[2 * index] + (data[2 * next] - data[2 * index]) * fraction) * gain;
-                voiceR = (data[2 * index + 1] + (data[2 * next + 1] - data[2 * index + 1]) * fraction) * gain;
+                if (voice.nativeKeygroup) {
+                    const auto renderChannel = [&](unsigned channel) {
+                        const size_t end = zoneLoop && !voice.reverse ? voice.sampleLoopEnd : voice.end;
+                        const float sample = opensampl_keygroup::cubic(data, voice.position, voice.begin, end, channel);
+                        if (!zoneLoop || voice.reverse || !voice.sampleLoopCrossfade) return sample;
+                        const double offset = voice.position - double(end - voice.sampleLoopCrossfade);
+                        if (offset < 0.) return sample;
+                        const float blend = float(offset / double(voice.sampleLoopCrossfade));
+                        const float incoming = opensampl_keygroup::cubic(data,
+                            double(voice.sampleLoopBegin) + offset, voice.sampleLoopBegin, end, channel);
+                        return sample + blend * (incoming - sample);
+                    };
+                    voiceL = renderChannel(0) * gain;
+                    voiceR = renderChannel(1) * gain;
+                } else {
+                    voiceL = (data[2 * index] + (data[2 * next] - data[2 * index]) * fraction) * gain;
+                    voiceR = (data[2 * index + 1] + (data[2 * next + 1] - data[2 * index + 1]) * fraction) * gain;
+                }
             }
             if (voice.muteGroupFade == 0 ||
                 (sourceEnded && voice.articulationHits == 0 && (!voice.hasTimeFx || voice.timeFxTailFrames-- <= 0))) {
@@ -4688,6 +4769,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const double vibrato = depth * std::sin(6.283185307179586 * rate * ageSeconds);
                 speed *= std::exp2(vibrato / 12.0);
             }
+            if (voice.nativeKeygroup) speed *= voice.keygroupBend;
             voice.position += voice.reverse ? -speed : speed;
         }
         // Fade a stolen instrument's last dry sample through its own chain.
