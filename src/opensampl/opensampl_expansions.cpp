@@ -1,0 +1,279 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+#include "opensampl/opensampl_app.h"
+#include "opensampl/mute_group.h"
+#include <map>
+
+namespace {
+constexpr int programLimit = 4 * 1024 * 1024;
+constexpr int previewFrames = 12 * 48000;
+constexpr size_t sampleBudget = 128 * 1024 * 1024;
+
+bool inside(const juce::File& file, const juce::File& root) {
+    if (file != root && !file.isAChildOf(root)) return false;
+    for (auto path = file; path != root; path = path.getParentDirectory())
+        if (path.isSymbolicLink()) return false;
+    return !root.isSymbolicLink();
+}
+
+std::unique_ptr<juce::XmlElement> readXml(const juce::File& file, int limit) {
+    if (!file.existsAsFile() || file.getSize() <= 0 || file.getSize() > limit) return {};
+    const auto data = file.loadFileAsString();
+    if (data.containsIgnoreCase("<!DOCTYPE")) return {};
+    return juce::XmlDocument::parse(data);
+}
+
+juce::String value(const juce::XmlElement& element, const char* key) {
+    return element.getChildElementAllSubText(key, {}).trim();
+}
+
+float number(const juce::XmlElement& element, const char* key, float fallback, float low, float high) {
+    const auto field = value(element, key);
+    if (field.isEmpty()) return fallback;
+    const float result = field.getFloatValue();
+    return std::isfinite(result) ? std::clamp(result, low, high) : fallback;
+}
+
+bool flag(const juce::XmlElement& element, const char* key, bool fallback = false) {
+    const auto field = value(element, key);
+    return field.isEmpty() ? fallback : field == "1" || field.equalsIgnoreCase("true");
+}
+
+bool isDrumProgram(const juce::File& file) {
+    juce::FileInputStream stream(file);
+    if (!stream.openedOk() || file.getSize() > programLimit) return false;
+    std::array<char, 4096> bytes {};
+    const int count = stream.read(bytes.data(), int(bytes.size()));
+    if (count <= 0) return false;
+    const auto prefix = juce::String::fromUTF8(bytes.data(), count);
+    const int start = prefix.indexOf("<Program ");
+    if (start < 0) return false;
+    const auto tag = prefix.substring(start).upToFirstOccurrenceOf(">", false, false);
+    return tag.containsIgnoreCase("type=\"Drum\"") || tag.containsIgnoreCase("type='Drum'");
+}
+
+std::vector<juce::File> packFiles(const juce::File& folder) {
+    std::vector<juce::File> result;
+    if (folder.isSymbolicLink()) return result;
+    const auto visit = [&](const auto& descend, const juce::File& directory, int depth) -> void {
+        if (depth > 8 || result.size() >= 16000) return;
+        for (const auto& entry : juce::RangedDirectoryIterator(directory, false, "*",
+                juce::File::findFilesAndDirectories, juce::File::FollowSymlinks::no)) {
+            const auto file = entry.getFile();
+            if (file.isSymbolicLink()) continue;
+            if (entry.isDirectory()) {
+                const auto name = file.getFileName();
+                if (!name.startsWithChar('.') && !name.endsWithIgnoreCase("_[ProjectData]"))
+                    descend(descend, file, depth + 1);
+            } else result.push_back(file);
+            if (result.size() >= 16000) return;
+        }
+    };
+    visit(visit, folder, 0);
+    return result;
+}
+
+bool previewFolder(const juce::File& file) {
+    const auto name = file.getParentDirectory().getFileName();
+    return name.equalsIgnoreCase("[Previews]") || name.equalsIgnoreCase("Previews");
+}
+} // namespace
+
+std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce::File& root) {
+    std::vector<ExpansionPack> packs;
+    if (!root.isDirectory() || root.isSymbolicLink()) return packs;
+    std::vector<juce::File> folders;
+    for (const auto& directory : {root, root.getChildFile("Content")}) {
+        if (!directory.isDirectory() || !inside(directory, root)) continue;
+        for (const auto& entry : juce::RangedDirectoryIterator(directory, false, "*",
+                juce::File::findDirectories, juce::File::FollowSymlinks::no)) {
+            const auto folder = entry.getFile();
+            const auto name = folder.getFileName();
+            if (!folder.isSymbolicLink() && !name.startsWithChar('.') &&
+                !name.equalsIgnoreCase("Content") && !name.equalsIgnoreCase("Expansions"))
+                folders.push_back(folder);
+        }
+    }
+    for (const auto& folder : folders) {
+        if (packs.size() >= 512) break;
+        ExpansionPack pack;
+        pack.folder = folder;
+        const auto id = folder.getFileName();
+        pack.name = id.startsWith("com.akaipro.mpc.expansion.") ?
+            id.fromFirstOccurrenceOf("com.akaipro.mpc.expansion.", false, false) : id;
+        const auto files = packFiles(folder);
+        std::map<juce::String, juce::File> previews;
+        std::vector<juce::File> programs;
+        for (const auto& file : files) {
+            if (file.hasFileExtension("wav") && previewFolder(file))
+                previews.emplace(file.getFileName().toLowerCase(), file);
+            else if (file.hasFileExtension("xpm") && isDrumProgram(file))
+                programs.push_back(file);
+        }
+        if (programs.empty()) continue;
+        for (const auto& manifest : {folder.getChildFile("Expansion.xml"), folder.getChildFile("expansion.xml"),
+                                    root.getChildFile(id + ".xml"), root.getChildFile("Expansions/" + id + ".xml")}) {
+            if (!inside(manifest, root)) continue;
+            const auto xml = readXml(manifest, 256 * 1024);
+            if (!xml || !xml->getTagName().equalsIgnoreCase("expansion")) continue;
+            if (const auto name = value(*xml, "title"); name.isNotEmpty()) pack.name = name;
+            const auto image = value(*xml, "img").replaceCharacter('\\', '/').fromLastOccurrenceOf("/", false, false);
+            if (image.isNotEmpty()) {
+                for (const auto& base : {manifest.getParentDirectory(), folder}) {
+                    const auto cover = base.getChildFile(image);
+                    if (inside(cover, root) && cover.existsAsFile() && cover.hasFileExtension("png;jpg;jpeg")) {
+                        pack.artwork = cover;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        if (pack.artwork == juce::File()) {
+            for (const auto& candidate : {folder.getChildFile("Artwork.png"), folder.getChildFile("Artwork.jpg"),
+                    folder.getChildFile(id + ".jpg"), root.getChildFile(id + ".jpg"),
+                    root.getChildFile("Expansions/" + id + ".jpg")}) {
+                if (inside(candidate, root) && candidate.existsAsFile()) { pack.artwork = candidate; break; }
+            }
+        }
+        for (const auto& program : programs) {
+            ExpansionKit kit {program.getFileNameWithoutExtension(), program, {}};
+            const auto direct = program.getSiblingFile(program.getFileName() + ".wav");
+            if (inside(direct, root) && direct.existsAsFile()) kit.preview = direct;
+            else {
+                auto preview = previews.find((program.getFileName() + ".wav").toLowerCase());
+                if (preview == previews.end()) preview = previews.find((kit.name + ".wav").toLowerCase());
+                if (preview != previews.end()) kit.preview = preview->second;
+            }
+            pack.kits.push_back(std::move(kit));
+        }
+        std::sort(pack.kits.begin(), pack.kits.end(), [](const auto& a, const auto& b) {
+            return a.name.compareNatural(b.name) < 0;
+        });
+        packs.push_back(std::move(pack));
+    }
+    std::sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) {
+        return a.name.compareNatural(b.name) < 0;
+    });
+    return packs;
+}
+
+OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest& request) {
+    ExpansionMedia result;
+    if (request.artwork != juce::File() && inside(request.artwork, request.root) &&
+        request.artwork.getSize() <= 4 * 1024 * 1024) {
+        const auto cover = juce::ImageFileFormat::loadFrom(request.artwork);
+        if (cover.isValid()) {
+            const auto scale = 120.f / float(std::max(cover.getWidth(), cover.getHeight()));
+            result.artwork = scale < 1.f ? cover.rescaled(std::max(1, int(cover.getWidth() * scale)),
+                std::max(1, int(cover.getHeight() * scale))) : cover;
+        }
+    }
+    if (!request.audition && !request.load) return result;
+    if (request.audition && request.preview != juce::File() && inside(request.preview, request.root)) {
+        result.preview = decodeWav(request.preview, true, previewFrames);
+        if (result.preview) { result.status = "Kit preview"; return result; }
+    }
+    if (!inside(request.program, request.root)) { result.status = "Kit file unavailable"; return result; }
+    const auto xml = readXml(request.program, programLimit);
+    const auto* program = xml && xml->hasTagName("MPCVObject") ? xml->getChildByName("Program") : nullptr;
+    const auto* instruments = program && program->getStringAttribute("type").equalsIgnoreCase("Drum") ?
+        program->getChildByName("Instruments") : nullptr;
+    if (!instruments) { result.status = "Unsupported drum program"; return result; }
+
+    std::multimap<juce::String, juce::File> audio;
+    for (const auto& file : packFiles(request.pack))
+        if (file.hasFileExtension("wav") && !previewFolder(file))
+            audio.emplace(file.getFileNameWithoutExtension().toLowerCase(), file);
+    const auto resolve = [&](const juce::XmlElement& layer) {
+        auto name = value(layer, "SampleName");
+        const auto path = value(layer, "SampleFile").replaceCharacter('\\', '/');
+        if (path.isNotEmpty() && !juce::File::isAbsolutePath(path)) {
+            const auto relative = request.program.getSiblingFile(path);
+            if (inside(relative, request.pack) && relative.existsAsFile() && relative.hasFileExtension("wav"))
+                return relative;
+        }
+        if (name.isEmpty()) name = path;
+        name = name.fromLastOccurrenceOf("/", false, false);
+        if (name.endsWithIgnoreCase(".wav")) name = name.dropLastCharacters(4);
+        const auto [first, last] = audio.equal_range(name.toLowerCase());
+        for (auto candidate = first; candidate != last; ++candidate)
+            if (candidate->second.getParentDirectory() == request.program.getParentDirectory()) return candidate->second;
+        if (first == last || std::next(first) != last) return juce::File();
+        return first->second;
+    };
+
+    auto kit = request.load ? std::make_unique<SoundKit>() : nullptr;
+    std::map<juce::String, std::shared_ptr<const Sample>> decoded;
+    size_t bytes = 0;
+    for (const auto* instrument : instruments->getChildWithTagNameIterator("Instrument")) {
+        const int pad = instrument->getIntAttribute("number", 0) - 1;
+        const auto* sourceLayers = instrument->getChildByName("Layers");
+        if (pad < 0 || pad >= 128 || !sourceLayers) continue;
+        auto layers = std::make_shared<PadLayers>();
+        layers->mode = LayerPlay(std::clamp(int(number(*instrument, "ZonePlay", 1.f, 0.f, 2.f)), 0, 2));
+        PadAssignment assignment;
+        unsigned layerCount = 0;
+        for (const auto* source : sourceLayers->getChildWithTagNameIterator("Layer")) {
+            if (!flag(*source, "Active", true) ||
+                (value(*source, "SampleName").isEmpty() && value(*source, "SampleFile").isEmpty())) continue;
+            if (layerCount >= layers->layers.size()) { result.status = "More than four layers on one pad"; return result; }
+            const auto file = resolve(*source);
+            if (!request.load) {
+                if (!flag(*source, "Mute") && file != juce::File() && inside(file, request.pack)) {
+                    result.preview = decodeWav(file, true, previewFrames);
+                    if (result.preview) { result.status = "Pad sample preview"; return result; }
+                }
+                continue;
+            }
+            if (file == juce::File() || !inside(file, request.pack)) {
+                result.status = "Missing or ambiguous WAV: " + value(*source, "SampleName");
+                return result;
+            }
+            auto& sample = decoded[file.getFullPathName()];
+            if (!sample) {
+                sample = decodeWav(file);
+                if (!sample) { result.status = "Unsupported WAV: " + file.getFileName(); return result; }
+                bytes += sample->stereo.size() * sizeof(float);
+                if (bytes > sampleBudget) { result.status = "Kit exceeds the sample memory limit"; return result; }
+            }
+            auto& layer = layers->layers[layerCount];
+            const float frames = float(sample->frames());
+            const float begin = number(*source, "SampleStart", 0.f, 0.f, frames - 1);
+            const float end = number(*source, "SampleEnd", 0.f, 0.f, frames);
+            layer.start = begin / frames;
+            layer.end = end > begin ? end / frames : 1.f;
+            layer.gain = number(*source, "Volume", 1.f, 0.f, 2.f);
+            layer.pan = number(*source, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f;
+            layer.tune = number(*source, "TuneCoarse", 0.f, -36.f, 36.f) +
+                         number(*source, "TuneFine", 0.f, -100.f, 100.f) / 100.f;
+            layer.low = int(number(*source, "VelStart", 0.f, 0.f, 127.f));
+            layer.high = int(number(*source, "VelEnd", 127.f, float(layer.low), 127.f));
+            layer.muted = flag(*source, "Mute");
+            layer.reverse = number(*source, "Direction", 0.f, 0.f, 2.f) == 1.f;
+            if (layerCount++ == 0) {
+                assignment.sample = sample;
+                assignment.start = layer.start;
+                assignment.end = layer.end;
+                assignment.reverse = layer.reverse;
+            } else layer.sample = sample;
+        }
+        if (!layerCount) continue;
+        if ((*kit)[size_t(pad)].sample) { result.status = "Duplicate pad in drum program"; return result; }
+        assignment.layers = std::move(layers);
+        assignment.gain = number(*instrument, "Volume", 1.f, 0.f, 2.f);
+        assignment.pan = number(*instrument, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f;
+        assignment.pitch = int(number(*instrument, "TuneCoarse", 0.f, -24.f, 24.f));
+        assignment.fineTune = number(*instrument, "TuneFine", 0.f, -100.f, 100.f);
+        assignment.muteGroup = int(number(*instrument, "MuteGroup", 0.f, 0.f,
+                                           float(opensampl_mute_group::maxGroup)));
+        assignment.gated = !flag(*instrument, "OneShot", true);
+        assignment.mono = flag(*instrument, "Mono", true);
+        assignment.muted = flag(*instrument, "Mute");
+        (*kit)[size_t(pad)] = std::move(assignment);
+        ++result.pads;
+        if (layerCount > 1) ++result.layeredPads;
+    }
+    if (result.pads) result.kit = std::move(kit);
+    else result.status = request.load ? "No mapped WAV pads in kit" : "No playable preview";
+    return result;
+}

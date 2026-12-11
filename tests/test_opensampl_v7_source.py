@@ -15,6 +15,6 @@ class BankTests(unittest.TestCase):
         self.assertIn('delta % 8', C)
     def test_project_format(self):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', C)
-        self.assertIn('version < 7 || version > 59', C)
+        self.assertIn('version < 7 || version > 60', C)
         self.assertIn('std::array<Row,128>', C)
 if __name__ == '__main__': unittest.main()

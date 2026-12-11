@@ -58,11 +58,13 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
         auto* voice = startVoice(unsigned(pad), unsigned(event.velocity), true, pitch,
                                  16, 0, track, track >= 0 ? pattern : -1, 0, false, instrument ? event.note : -1);
         if (!voice) continue;
-        voice->durationSeconds = -1.0;
-        voice->externalPort = event.port;
-        voice->externalChannel = event.channel;
-        voice->externalNote = event.note;
-        voice->externalGateReleased = false;
+        forVoiceStrike(*voice, [&](Voice& member) {
+            member.durationSeconds = -1.0;
+            member.externalPort = event.port;
+            member.externalChannel = event.channel;
+            member.externalNote = event.note;
+            member.externalGateReleased = false;
+        });
         if (!playing.load(std::memory_order_relaxed) || !recording.load(std::memory_order_relaxed) ||
             (!sequenceRecordReady.load(std::memory_order_acquire) && countInEnabled.load(std::memory_order_relaxed)))
             continue;

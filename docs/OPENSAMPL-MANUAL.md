@@ -169,6 +169,16 @@ From the Pad tab, press B3 Mute Targets. Tap each pad the source should cut off 
 ### Retrigger, stutter and velocity repeat
 Tap Pad 1 in the tool grid. Retrigger restarts the sample at the selected beat division. Hold Stutter repeats a short slice while you hold a pad live, up to Max Hits. Velocity Repeat uses the incoming strike strength to choose how many repeats to play. Set Mode, Hits per Beat and Max Hits with the encoder and fader. Choose Off for standard playback.
 
+### Browse MPC expansion kits
+Export an expansion to your SD card from MPC Desktop, or place an unpacked expansion folder in `Expansions` at the root of the card. Keep the drum program (.xpm), samples, optional artwork and `[Previews]` together. For desktop installations copied as-is, place the `Content` and `Expansions` folders inside the card's `Expansions` folder. The browser uses the artwork and title from the expansion manifest when present. Packed XPN files need to be exported or unpacked first.
+
+From the regular sample Browser, press SHIFT + B2 to open MPC Expansions. Turn the wheel to browse covers, or press B2 Search and type with the pads. Search matches expansion and kit names. Press B3 or push the wheel to enter an expansion. In the kit list, highlight a kit for automatic preview, or press B2 to audition it again. K1 toggles automatic audition, and K3 sets the preview level. SHIFT + B2 searches the kit list. If the pack has no playable kit preview, SamplOS auditions a WAV from one of its pads.
+
+Press B3 Load kit and confirm. The kit's mapped pads are replaced in the active drum sequence, while other pads and sequencer notes are kept. Press SAMPLE to play the pads on Main. Use SHIFT + Minus to undo the import. Save the project to keep the kit linked to its WAVs on the SD card. Expansion import supports sample-based drum programs and up to four layers per pad. MPC plugin instruments, keygroup programs, effects and demo sequences are outside this import.
+
+### Edit a pad's layers
+In Sample Edit, go to the Pad tab and press SHIFT + B3 Layers. Tap a pad and turn the wheel to select a layer. Push to mute or unmute it. K1 and K2 set the velocity range, K3 sets its level, and B2 previews the selected layer. B3 selects Velocity / Stack, Cycle or Random. Overlapping velocity ranges stack those layers on the hit. The regular Sample Edit tools continue to edit the main sample on Layer 1. Save the project to keep the layer settings.
+
 ### Normalize a sample
 Open Sample Edit and select Trim. Press B3 Normalize to open the confirmation. Press B1 to normalize or B3 to cancel. Confirming scales both channels together so the loudest peak reaches -0.1 dBFS. This measures the whole sample and keeps the pad's trim markers and volume settings. SamplOS puts a new WAV in OpenSampl/Normalized on the SD card and switches the selected pad to that copy. The original audio file stays available. Use SHIFT + Minus to restore the previous sample.
 

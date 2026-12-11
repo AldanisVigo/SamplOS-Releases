@@ -678,8 +678,31 @@ private:
 
     std::array<std::atomic<int64_t>, 128> padFlashUntilMs {};
 
+    struct PadLayer {
+        std::shared_ptr<const Sample> sample; // Layer 1 uses the pad's main sample.
+        float start = 0.f, end = 1.f, gain = 1.f, pan = 0.f, tune = 0.f;
+        int low = 0, high = 127;
+        bool muted = false, reverse = false;
+    };
+    enum class LayerPlay : uint8_t { Cycle, Velocity, Random };
+    struct PadLayers {
+        LayerPlay mode = LayerPlay::Velocity;
+        std::array<PadLayer, 4> layers;
+    };
+    bool padLayersOpen = false;
+    int padLayerRow = 0;
+    std::array<bool, 16> padLayerConsumed {};
+    bool padLayersSurface(const SurfaceEvent&);
+    void drawPadLayers(juce::Graphics&);
+    void writePadLayers(std::ostream&, const PadLayers*) const;
+    bool readPadLayers(std::istream&, std::shared_ptr<const PadLayers>&);
+    std::array<std::array<uint8_t, 128>, 128> layerCycle {}; // audio thread
+    uint32_t layerRandom = 0xd0c4fadeu; // audio thread
+    uint32_t layerStrikeCounter = 0; // audio thread
+
     struct Slot {
         std::shared_ptr<const Sample> sample; // atomic_load/store across threads
+        std::shared_ptr<const PadLayers> layers; // atomic_load/store across threads
         std::atomic<float> start {0.0f};
         std::atomic<float> end {1.0f};
         std::atomic<bool> gated {false}, mono {true};
@@ -736,6 +759,7 @@ private:
 
     struct PadAssignment {
         std::shared_ptr<const Sample> sample;
+        std::shared_ptr<const PadLayers> layers;
         std::shared_ptr<const opensampl_input_fx::PadEq6> eq6;
         float start=0, end=1, gain=1, pan=0, attack=.001f, decay=.12f, sustain=1.f, release=.006f;
         float eqLow=0, eqMid=0, eqHigh=0, modRate=2, modDepth=0, zoom=1, fineTune=0, stretch=1;
@@ -1038,6 +1062,8 @@ private:
         bool reverse = false;
         bool sequenced = false;
         bool chop = false;
+        bool extraLayer = false;
+        uint32_t layerStrike = 0;
         bool progressionVoice = false; // 16 Levels progression voice budget
         int arrangerTrack = -1; // -1: direct pad/sequence bus; 0..31: Arranger channel
         uint64_t arrangerClipId = 0; // source clip identity for independent fades
@@ -1092,6 +1118,15 @@ private:
     std::array<unsigned, 256> activeVoiceIndices{};
     std::array<bool, 256> activeVoiceRegistered{};
     unsigned activeVoiceCount = 0;
+    template <typename Apply>
+    void forVoiceStrike(Voice& lead, Apply apply) {
+        apply(lead);
+        if (!lead.layerStrike) return;
+        for (unsigned i = 0; i < activeVoiceCount; ++i) {
+            auto& voice = voices[activeVoiceIndices[i]];
+            if (&voice != &lead && voice.active && voice.layerStrike == lead.layerStrike) apply(voice);
+        }
+    }
     static constexpr unsigned maxActiveVoices = 32;
     static constexpr unsigned maxProgressionVoices = 8; // Preserve up to six tones per chord with room for overlap.
     static constexpr int stealFadeFrames = 48;
@@ -1404,7 +1439,9 @@ private:
     double midiPhase = 0.0; // Audio thread only
  // Audio thread only
     bool transportWasPlaying = false;
-    Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {});
+    Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {},
+                      const PadLayer* layer = nullptr, bool extraLayer = false, bool firstLayerVoice = true,
+                      uint32_t layerStrike = 0);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
     bool saveProject();
@@ -1414,7 +1451,7 @@ private:
     bool loadProjectFile(const juce::File& file);
     juce::Typeface::Ptr font;
     void loadSamples(std::atomic<int>* startupProgress);
-    std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false, size_t frameLimit = 0);
+    static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false, size_t frameLimit = 0);
     void mixBrowserPreview(int32_t* output, unsigned frames); // audio callback only
     // Browser audition uses a one-shot voice independent of pad triggers and recording.
     struct PreviewVoice {
@@ -1497,6 +1534,52 @@ private:
     void browserOpenOrLoad();
     void openBrowser(bool forAudioTrack = false);
     bool browserBack();
+    struct ExpansionKit {
+        juce::String name;
+        juce::File program, preview;
+    };
+    struct ExpansionPack {
+        juce::String name;
+        juce::File folder, artwork;
+        std::vector<ExpansionKit> kits;
+    };
+    struct ExpansionRequest {
+        juce::File root, pack, artwork, program, preview;
+        bool audition = false, load = false;
+        int sequence = 0;
+        unsigned revision = 0;
+    };
+    struct ExpansionMedia {
+        juce::Image artwork;
+        std::shared_ptr<const Sample> preview;
+        std::unique_ptr<SoundKit> kit;
+        juce::String status;
+        int pads = 0;
+        int layeredPads = 0;
+    };
+    static std::vector<ExpansionPack> scanExpansions(const juce::File& root);
+    static ExpansionMedia readExpansion(const ExpansionRequest& request);
+    bool expansionBrowserSurface(const SurfaceEvent&);
+    void drawExpansionBrowser(juce::Graphics&);
+    void serviceExpansionBrowser();
+    void filterExpansions();
+    void selectExpansionMedia(bool audition, bool load = false);
+    void closeExpansionBrowser();
+    juce::File expansionRoot;
+    std::vector<ExpansionPack> expansionPacks;
+    std::vector<int> expansionRows;
+    std::future<std::vector<ExpansionPack>> expansionScan;
+    std::future<ExpansionMedia> expansionMediaJob;
+    std::optional<ExpansionRequest> expansionPending, expansionInFlight;
+    unsigned expansionRevision = 0;
+    int expansionPack = -1, expansionRow = 0;
+    bool expansionBrowserOpen = false, expansionSearchOpen = false, expansionConfirm = false;
+    bool expansionScanRequested = false, expansionLoading = false;
+    std::array<bool, 16> expansionPadsConsumed {};
+    opensampl_lyrics::Editor expansionSearch {64};
+    juce::String expansionQuery, expansionStatus;
+    juce::Image expansionArtwork;
+    juce::File expansionArtworkFile;
     int browserReturnPage = 0;
     bool browserSelectedAudio() const;
     juce::File browserDirectory; // empty = virtual storage-source selector
