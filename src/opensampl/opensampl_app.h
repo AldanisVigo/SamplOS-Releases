@@ -1452,7 +1452,10 @@ private:
     bool loadProjectFile(const juce::File& file);
     juce::Typeface::Ptr font;
     void loadSamples(std::atomic<int>* startupProgress);
-    static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false, size_t frameLimit = 0);
+    static constexpr unsigned maxExpansionSampleSeconds = 120;
+    static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false,
+                                                   size_t frameLimit = 0, unsigned maxSeconds = 30);
+    std::shared_ptr<const Sample> decodeProjectPadWav(const juce::File& file) const;
     void mixBrowserPreview(int32_t* output, unsigned frames); // audio callback only
     // Browser audition uses a one-shot voice independent of pad triggers and recording.
     struct PreviewVoice {

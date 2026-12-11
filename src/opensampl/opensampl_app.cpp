@@ -1164,7 +1164,7 @@ void put16(std::ostream& out, uint16_t n) { const char b[] = {char(n), char(n >>
 void put32(std::ostream& out, uint32_t n) { put16(out, uint16_t(n)); put16(out, uint16_t(n >> 16)); }
 }
 
-std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::File& file, bool previewPrefix, size_t frameLimit) {
+std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::File& file, bool previewPrefix, size_t frameLimit, unsigned maxSeconds) {
     if (!file.existsAsFile()) return {};
     std::ifstream in(file.getFullPathName().toStdString(), std::ios::binary);
     unsigned char header[12] {};
@@ -1190,7 +1190,7 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::
             rate = u32(fmt.data()+4); blockAlign = u16(fmt.data()+12); bits = u16(fmt.data()+14);
             haveFormat = true;
         } else if (!std::memcmp(chunk, "data", 4)) {
-            if (haveData || (!previewPrefix && bytes > 30u * 48000u * 2u * 4u)) return {};
+            if (haveData || (!previewPrefix && bytes > uint64_t(maxSeconds) * 48000u * 2u * 4u)) return {};
             dataOffset = uint64_t(std::streamoff(chunkStart));
             dataBytes = bytes;
             haveData = true;
@@ -1203,8 +1203,8 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::
         rate < 8000 || rate > 48000 || (bits != 16 && bits != 24 && bits != 32) ||
         (encoding == 3 && bits != 32) || blockAlign != channels * (bits / 8) || dataBytes % blockAlign) return {};
     const size_t fileFrames = dataBytes / blockAlign;
-    if (!fileFrames || (!previewPrefix && fileFrames > size_t(rate) * 30)) return {};
-    const size_t frames = std::min(fileFrames, frameLimit ? frameLimit : size_t(rate) * 30);
+    if (!fileFrames || (!previewPrefix && fileFrames > size_t(rate) * maxSeconds)) return {};
+    const size_t frames = std::min(fileFrames, frameLimit ? frameLimit : size_t(rate) * (previewPrefix ? 30u : maxSeconds));
     auto sample = std::make_shared<Sample>();
     sample->rate = double(rate); sample->name = file.getFileName(); sample->path = file.getFullPathName();
     sample->source = {dataOffset, dataBytes, encoding, channels, bits, uint16_t(blockAlign), rate};
@@ -1234,6 +1234,12 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::
     return sample;
 }
 
+
+std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeProjectPadWav(const juce::File& file) const {
+    if (file.isAChildOf(sdRoot().getChildFile("Expansions")))
+        return decodeWav(file, false, 0, maxExpansionSampleSeconds);
+    return decodeWav(file);
+}
 
 bool OpenSamplApp::assignFile(unsigned pad, const juce::File& file, bool recordHistory) {
     if (pad >= 128) return false;
@@ -17548,7 +17554,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                         juce::File("/data/UserContent/Samples"),juce::File("/data/UserContent/Projects")}})
                         if (file.isAChildOf(root)) { permitted=true; break; }
                     if (!permitted || !file.existsAsFile()) return false;
-                    pad.sample=decodeWav(file);
+                    pad.sample=decodeProjectPadWav(file);
                     if (!pad.sample) return false;
                 }
             }
@@ -17939,7 +17945,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             return false;
         }
         progress(45 + int((pad * 45) / rows.size()), "Loading pad " + juce::String(int(pad + 1)) + ": " + file.getFileName());
-        restoredSamples[pad] = decodeWav(file);
+        restoredSamples[pad] = decodeProjectPadWav(file);
         if (!restoredSamples[pad]) {
             std::atomic_store(&projectLoadFailure, std::make_shared<const juce::String>(
                 "BAD AUDIO PAD " + juce::String(int(pad + 1)) + ": " + file.getFileName()));

@@ -42,7 +42,7 @@ bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLaye
         if (file.isSymbolicLink() || !file.isAChildOf(sdRoot())) return false;
         for (auto parent = file.getParentDirectory(); parent != sdRoot(); parent = parent.getParentDirectory())
             if (parent.isSymbolicLink()) return false;
-        layer.sample = decodeWav(file);
+        layer.sample = decodeProjectPadWav(file);
         if (!layer.sample) return false;
     }
     result = std::move(layers);

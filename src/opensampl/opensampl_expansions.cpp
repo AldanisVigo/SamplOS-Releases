@@ -250,7 +250,7 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
             }
             auto& sample = decoded[file.getFullPathName()];
             if (!sample) {
-                sample = decodeWav(file);
+                sample = decodeWav(file, false, 0, maxExpansionSampleSeconds);
                 if (!sample) { result.status = "Unsupported WAV: " + file.getFileName(); return result; }
                 bytes += sample->stereo.size() * sizeof(float);
                 if (bytes > sampleBudget) { result.status = "Kit exceeds the sample memory limit"; return result; }
