@@ -16,10 +16,11 @@ class BrowserStorageRoots(unittest.TestCase):
         start = SRC.index("void OpenSamplApp::browserOpenOrLoad()")
         end = SRC.index("bool OpenSamplApp::browserBack()", start)
         handler = SRC[start:end]
-        guard = handler.index("if (!browserWav(file) || !browserWithin(file, browserRoot) || file.isSymbolicLink()) return;")
+        guard = handler.index("if (!browserWav(file) || !opensampl_browser::withinSource(file, sourceRoot)) return;")
         self.assertLess(guard, handler.index("browserAssignments.push_back"))
         self.assertIn("queueBrowserFile((*files)[index]);", handler)
-        self.assertIn("queueBrowserFile(file);", (APP / "opensampl_sample_match.cpp").read_text())
+        self.assertIn("queueBrowserFile(sample.file, sample.root);", (APP / "opensampl_sample_match.cpp").read_text())
+        self.assertIn("queueBrowserFile(item.file, item.root);", (APP / "opensampl_browser_search.cpp").read_text())
         self.assertIn('pad > 16 || !browserSelectedAudio()', SRC)
 
     def test_back_from_sources_returns_to_the_browser_origin(self):

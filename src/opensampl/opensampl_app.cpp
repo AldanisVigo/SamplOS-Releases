@@ -11,6 +11,7 @@
 #include "opensampl/shared_fx_drive.h"
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_app.h"
+#include "opensampl/sample_browser_files.h"
 #include "opensampl/samplos_performance_api.h"
 #include "opensampl/arranger_interaction.h"
 #include "opensampl/popup_style.h"
@@ -1045,6 +1046,7 @@ void OpenSamplApp::openBrowser(bool forAudioTrack) {
     const int previousPage = page.load();
     closeExpansionBrowser();
     closeSampleMatch();
+    closeBrowserSearch();
     if (previousPage != 5) browserReturnPage = previousPage;
     browserForAudioTrack.store(forAudioTrack);
     if (!forAudioTrack) browserDestinationPad.store(selectedPad.load());
@@ -1121,7 +1123,11 @@ void OpenSamplApp::browserOpenOrLoad() {
 }
 
 void OpenSamplApp::queueBrowserFile(const juce::File& file) {
-    if (!browserWav(file) || !browserWithin(file, browserRoot) || file.isSymbolicLink()) return;
+    queueBrowserFile(file, browserRoot);
+}
+
+void OpenSamplApp::queueBrowserFile(const juce::File& file, const juce::File& sourceRoot) {
+    if (!browserWav(file) || !opensampl_browser::withinSource(file, sourceRoot)) return;
     if (browserForAudioTrack.load()) {
         const int64_t tick = playing.load() ? midiAbsoluteTick.load() :
             int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
@@ -1400,6 +1406,8 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
 }
 
 OpenSamplApp::~OpenSamplApp() {
+    if (browserSearchCancel) browserSearchCancel->store(true);
+    if (browserSearchWorker.valid()) browserSearchWorker.wait();
     if (sampleMatchScan) sampleMatchScan->cancel.store(true);
     if (sampleMatchWorker.valid()) sampleMatchWorker.wait();
     stopNetworkRemote();
@@ -2034,9 +2042,11 @@ void OpenSamplApp::requestProjectPreview() {
         wav : juce::File());
 }
 
-void OpenSamplApp::requestFilePreview(const juce::File& file, double rate, Clock::time_point notBefore) {
+void OpenSamplApp::requestFilePreview(const juce::File& file, double rate, Clock::time_point notBefore,
+                                      const juce::File& sourceRoot) {
     auto request = std::make_shared<PreviewRequest>();
     request->file = file;
+    request->sourceRoot = sourceRoot;
     request->notBefore = notBefore;
     request->voice.page = page.load();
     request->voice.rate = rate;
@@ -2075,10 +2085,10 @@ void OpenSamplApp::servicePreview() {
         {
             std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
             if (page.load() != voice.page) return;
-            root = voice.page == 4 ? sdRoot() : browserRoot;
+            root = voice.page == 4 ? sdRoot() : request->sourceRoot != juce::File() ? request->sourceRoot : browserRoot;
         }
         const auto& file = request->file;
-        if (browserWithin(file, root) && !file.isSymbolicLink() && browserWav(file))
+        if (opensampl_browser::withinSource(file, root) && browserWav(file))
             voice.sample = decodeWav(file, voice.page == 4);
         if (voice.sample) voice.end = voice.sample->frames();
     }
@@ -7721,7 +7731,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     // Project operation results remain visible until explicitly acknowledged,
     // including after a successful load switches from Projects to Arranger.
     if (projectLoading.load(std::memory_order_acquire) && event.input.pressed) return;
-    if (expansionBrowserSurface(event) || sampleMatchSurface(event) || padLayersSurface(event)) return;
+    if (expansionBrowserSurface(event) || sampleMatchSurface(event) || browserSearchSurface(event) || padLayersSurface(event)) return;
     if (projectOperationVisible.load() && event.input.pressed &&
         is_button(event.input, SurfaceButton::TopLeft)) {
         projectOperationVisible.store(false);
@@ -12074,6 +12084,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawSampleMatch(g);
         return;
     }
+    if (page.load() == 5 && browserSearchOpen && deviceDialog == DeviceDialog::None) {
+        drawBrowserSearch(g);
+        return;
+    }
     if (page.load() == 5 && expansionBrowserOpen && deviceDialog == DeviceDialog::None) {
         drawExpansionBrowser(g);
         return;
@@ -14911,7 +14925,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             text(audioClipImportError ? juce::String(audioClipImportError) :
                      juce::String("PUSH OR B3 TO INSERT AT PLAYHEAD"),
                  17, statusY, 285, 12, 10, accent);
-            text("PAD 8: ORIGINAL  |  S+B3 MATCH SAMPLES", 17, statusY + 12, 285, 10, 9, dim);
+            text("S+B1 SEARCH  |  S+B3 MATCH  |  PAD 8 ORIGINAL", 17, statusY + 12, 285, 10, 9, dim);
         } else {
             const int destination = browserDestinationPad.load();
             const int result = browserAssignmentNotice.load();
@@ -14920,7 +14934,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     juce::String::charToString(juce::juce_wchar('A' + p / 16));
             };
             text(padName(destination) + "  |  S+B2 EXPANSIONS", 17, statusY, 286, 12, 11, accent);
-            if (!result) text("S+B3 MATCH SAMPLES", 17, statusY + 12, 286, 10, 9, dim);
+            if (!result) text("S+B1 SEARCH  |  S+B3 MATCH SAMPLES", 17, statusY + 12, 286, 10, 9, dim);
             if (result)
                 text(padName(std::abs(result) - 1) + (result > 0 ? "  LOADED" : "  LOAD FAILED"),
                      17, statusY + 12, 286, 10, 9, result > 0 ? fg : juce::Colour(0xffff7777));
@@ -19417,6 +19431,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         if (!changed) undoPatternStep(undoRequest > 0);
     }
     serviceExpansionBrowser();
+    serviceBrowserSearch();
     serviceSampleMatch();
     servicePreview();
     serviceChopPreview();

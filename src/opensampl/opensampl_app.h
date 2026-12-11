@@ -1468,7 +1468,7 @@ private:
         float gain = 1.f;
     };
     struct PreviewRequest {
-        juce::File file;
+        juce::File file, sourceRoot;
         PreviewVoice voice;
         Clock::time_point notBefore {};
     };
@@ -1522,7 +1522,7 @@ private:
     void serviceClipEditor();
     void requestProjectPreview();
     void requestFilePreview(const juce::File& file = {}, double rate = 1.0,
-                            Clock::time_point notBefore = {});
+                            Clock::time_point notBefore = {}, const juce::File& sourceRoot = {});
     void requestPadPreview(int pad);
     void servicePreview();
     std::shared_ptr<const PreviewRequest> previewRequested;
@@ -1539,8 +1539,28 @@ private:
     bool browserEnter();
     void browserOpenOrLoad();
     void queueBrowserFile(const juce::File&);
+    void queueBrowserFile(const juce::File&, const juce::File& sourceRoot);
+    struct BrowserSearchItem {
+        juce::File file, root;
+    };
+    using BrowserSearchResults = std::vector<BrowserSearchItem>;
+    std::shared_ptr<const BrowserSearchResults> browserSearchResults;
+    std::future<BrowserSearchResults> browserSearchWorker;
+    std::shared_ptr<std::atomic<bool>> browserSearchCancel;
+    bool browserSearchOpen = false, browserSearchEditing = false, browserSearchPending = false;
+    int browserSearchRow = 0;
+    std::array<bool, 16> browserSearchPadConsumed {};
+    opensampl_lyrics::Editor browserSearchKeyboard {64};
+    juce::String browserSearchQuery, browserSearchError;
+    static BrowserSearchResults searchBrowserSamples(std::array<juce::File, 3> roots, juce::String query,
+                                                     const std::shared_ptr<std::atomic<bool>>& cancel);
+    bool browserSearchSurface(const SurfaceEvent&);
+    void serviceBrowserSearch();
+    void drawBrowserSearch(juce::Graphics&);
+    void closeBrowserSearch();
+    void auditionBrowserSearch(bool automatic, double rate = 1.0);
     struct SampleMatchEntry {
-        juce::File file;
+        juce::File file, root;
         opensampl_sample_analysis::Result tags;
     };
     struct SampleMatchScan {
@@ -1559,6 +1579,7 @@ private:
     std::shared_ptr<SampleMatchScan> sampleMatchScan;
     std::future<void> sampleMatchWorker;
     juce::File sampleMatchFolder, sampleMatchRoot;
+    std::shared_ptr<const BrowserSearchResults> sampleMatchSearchResults;
     opensampl_sample_match::Target sampleMatchTarget;
     std::vector<SampleMatchEntry> sampleMatches;
     std::vector<size_t> sampleMatchRows;
@@ -1567,7 +1588,7 @@ private:
     int sampleMatchRow = 0;
     bool sampleMatchOpen = false, sampleMatchStart = false;
     static void scanSampleMatches(juce::File folder, juce::File root,
-                                  std::shared_ptr<SampleMatchScan>, std::shared_ptr<SampleMatchCache>);
+                                  std::shared_ptr<const BrowserSearchResults>, std::shared_ptr<SampleMatchScan>, std::shared_ptr<SampleMatchCache>);
     void beginSampleMatch();
     void closeSampleMatch();
     void serviceSampleMatch();

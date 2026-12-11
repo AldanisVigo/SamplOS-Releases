@@ -2,16 +2,10 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/display_type.h"
 #include "opensampl/popup_style.h"
+#include "opensampl/sample_browser_files.h"
 
 namespace {
 using namespace opensampl_sample_match;
-
-bool withinMatchSource(const juce::File& file, const juce::File& root) {
-    if (file != root && !file.isAChildOf(root)) return false;
-    for (auto path = file; path != root; path = path.getParentDirectory())
-        if (path.isSymbolicLink()) return false;
-    return !root.isSymbolicLink();
-}
 
 juce::String matchKey(int root, Tonality quality) {
     static constexpr const char* names[] = {"C","C#","D","Eb","E","F","F#","G","Ab","A","Bb","B"};
@@ -21,14 +15,11 @@ juce::String matchKey(int root, Tonality quality) {
 }
 
 void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
+                                    std::shared_ptr<const BrowserSearchResults> results,
                                     std::shared_ptr<SampleMatchScan> scan,
                                     std::shared_ptr<SampleMatchCache> cache) {
-    if (!withinMatchSource(folder, root)) {
-        scan->finished.store(true);
-        return;
-    }
     struct Candidate {
-        juce::File file;
+        BrowserSearchItem sample;
         SampleMatchCacheEntry index;
     };
     std::vector<Candidate> analyze;
@@ -39,59 +30,50 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
                                std::make_move_iterator(batch.end()));
         batch.clear();
     };
-    const auto found = [&](const juce::File& file, const Result& tags) {
+    const auto found = [&](const BrowserSearchItem& sample, const Result& tags) {
         scan->examined.fetch_add(1, std::memory_order_relaxed);
         if (tags.bpm <= 0 || tags.root < 0) return;
-        batch.push_back({file, tags});
+        batch.push_back({sample.file, sample.root, tags});
         if (batch.size() >= 8) publish();
     };
-    constexpr int maxFiles = 12000;
-    constexpr int maxDepth = 12;
-    int files = 0;
-    const auto visit = [&](const auto& recurse, const juce::File& directory, int depth) -> void {
-        if (depth > maxDepth) {
-            scan->limited = true;
+    const auto consider = [&](const BrowserSearchItem& sample, juce::int64 bytes, juce::int64 modified) {
+        const auto path = sample.file.getFullPathName();
+        if (const auto cached = cache->find(path); cached != cache->end() &&
+                cached->second.bytes == bytes && cached->second.modified == modified) {
+            found(sample, cached->second.tags);
             return;
         }
-        for (const auto& entry : juce::RangedDirectoryIterator(directory, false, "*",
-                juce::File::findFilesAndDirectories, juce::File::FollowSymlinks::no)) {
-            if (scan->cancel.load(std::memory_order_relaxed)) return;
-            if (files >= maxFiles) {
-                scan->limited = true;
-                return;
-            }
-            const auto file = entry.getFile();
-            if (file.isSymbolicLink()) continue;
-            const auto name = file.getFileName();
-            if (name.startsWithChar('.')) continue;
-            if (entry.isDirectory()) {
-                if (!name.equalsIgnoreCase("[Previews]") && !name.equalsIgnoreCase("Previews") &&
-                    !name.endsWithIgnoreCase("_[ProjectData]") && !name.equalsIgnoreCase("autorun"))
-                    recurse(recurse, file, depth + 1);
-                continue;
-            }
-            if (!file.hasFileExtension("wav") || name.endsWithIgnoreCase(".xpm.wav")) continue;
-            ++files;
-            const auto path = file.getFullPathName();
-            const auto bytes = entry.getFileSize(), modified = entry.getModificationTime().toMilliseconds();
-            if (const auto cached = cache->find(path); cached != cache->end() &&
-                    cached->second.bytes == bytes && cached->second.modified == modified) {
-                found(file, cached->second.tags);
-                continue;
-            }
-            const auto tags = filenameTags(file.getFileNameWithoutExtension().toStdString());
-            if (tags.root >= 0 && tags.bpm > 0) found(file, tags);
-            else analyze.push_back({file, {bytes, modified, tags}});
-        }
+        const auto tags = filenameTags(sample.file.getFileNameWithoutExtension().toStdString());
+        if (tags.root >= 0 && tags.bpm > 0) found(sample, tags);
+        else analyze.push_back({sample, {bytes, modified, tags}});
     };
-    visit(visit, folder, 0);
+    if (results) {
+        for (const auto& sample : *results) {
+            if (scan->cancel.load(std::memory_order_relaxed)) break;
+            if (!opensampl_browser::withinSource(sample.file, sample.root) || !sample.file.existsAsFile()) continue;
+            consider(sample, sample.file.getSize(), sample.file.getLastModificationTime().toMilliseconds());
+        }
+    } else if (opensampl_browser::withinSource(folder, root)) {
+        constexpr int maxFiles = 12000;
+        int files = 0;
+        opensampl_browser::visitSamples(folder, scan->cancel, true, [&](const auto& entry) {
+            if (files == maxFiles) {
+                scan->limited = true;
+                return false;
+            }
+            ++files;
+            consider({entry.getFile(), root}, entry.getFileSize(), entry.getModificationTime().toMilliseconds());
+            return true;
+        });
+    }
     publish();
     // Index named loops first, then fill in files whose tags need analysis.
     for (auto& item : analyze) {
         if (scan->cancel.load(std::memory_order_relaxed)) break;
         auto& tags = item.index.tags;
         constexpr size_t prefixFrames = 10 * 48000;
-        const auto sample = withinMatchSource(item.file, root) ? decodeWav(item.file, true, prefixFrames) : nullptr;
+        const auto sample = opensampl_browser::withinSource(item.sample.file, item.sample.root) ?
+            decodeWav(item.sample.file, true, prefixFrames) : nullptr;
         if (sample) {
             const size_t frames = std::min(sample->frames(), size_t(sample->rate * 10));
             if (!tags.bpm) tags.bpm = opensampl_sample_analysis::detectBpm(
@@ -100,8 +82,8 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
                 opensampl_sample_analysis::detectKey(sample->stereo, 0, frames, sample->rate, tags);
         }
         if (cache->size() >= 24000) cache->erase(cache->begin());
-        cache->insert_or_assign(item.file.getFullPathName(), item.index);
-        found(item.file, tags);
+        cache->insert_or_assign(item.sample.file.getFullPathName(), item.index);
+        found(item.sample, tags);
         // Publish even sparse matches before a long scan finishes.
         if (!batch.empty() && scan->examined.load(std::memory_order_relaxed) % 12 == 0) publish();
     }
@@ -110,8 +92,13 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
 }
 
 void OpenSamplApp::beginSampleMatch() {
-    if (browserDirectory == juce::File() && !browserEnter()) return;
-    if (!browserDirectory.isDirectory() || !withinMatchSource(browserDirectory, browserRoot)) return;
+    if (browserSearchOpen) {
+        if (!browserSearchResults || browserSearchResults->empty()) return;
+    } else {
+        if (browserDirectory == juce::File() && !browserEnter()) return;
+        if (!browserDirectory.isDirectory() || !opensampl_browser::withinSource(browserDirectory, browserRoot)) return;
+    }
+    sampleMatchSearchResults = browserSearchOpen ? browserSearchResults : nullptr;
     using GridScale = midi_grid::Scale;
     {
         std::lock_guard<std::mutex> guard(editMutex);
@@ -137,6 +124,7 @@ void OpenSamplApp::beginSampleMatch() {
 void OpenSamplApp::closeSampleMatch() {
     if (!sampleMatchOpen) return;
     sampleMatchOpen = sampleMatchStart = false;
+    sampleMatchSearchResults.reset();
     if (sampleMatchScan) sampleMatchScan->cancel.store(true);
     if (page.load() == 5) requestFilePreview();
 }
@@ -164,9 +152,10 @@ void OpenSamplApp::filterSampleMatch() {
 
 void OpenSamplApp::auditionSampleMatch(bool automatic) {
     if (sampleMatchRows.empty() || (automatic && !browserAutoPreview.load())) return;
-    const auto& file = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]].file;
-    if (withinMatchSource(file, sampleMatchRoot))
-        requestFilePreview(file, 1.0, automatic ? Clock::now() + std::chrono::milliseconds(80) : Clock::time_point{});
+    const auto& sample = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]];
+    if (opensampl_browser::withinSource(sample.file, sample.root))
+        requestFilePreview(sample.file, 1.0,
+            automatic ? Clock::now() + std::chrono::milliseconds(80) : Clock::time_point{}, sample.root);
 }
 
 void OpenSamplApp::serviceSampleMatch() {
@@ -186,7 +175,8 @@ void OpenSamplApp::serviceSampleMatch() {
         sampleMatchScan = std::make_shared<SampleMatchScan>();
         try {
             sampleMatchWorker = std::async(std::launch::async, &OpenSamplApp::scanSampleMatches,
-                                         sampleMatchFolder, sampleMatchRoot, sampleMatchScan, sampleMatchCache);
+                                         sampleMatchFolder, sampleMatchRoot, sampleMatchSearchResults,
+                                         sampleMatchScan, sampleMatchCache);
         } catch (const std::system_error&) {
             sampleMatchScan->limited = true;
             sampleMatchScan->finished.store(true, std::memory_order_release);
@@ -213,7 +203,8 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
         std::exchange(sampleMatchPadConsumed[size_t(event.pad)], false)) return true;
     if (page.load() != 5) return false;
     if (!sampleMatchOpen) {
-        if (!shiftHeld.load() || !event.input.pressed || !is_button(event.input, SurfaceButton::TopRight)) return false;
+        if (browserSearchEditing || (browserSearchOpen && !browserSearchResults) ||
+            !shiftHeld.load() || !event.input.pressed || !is_button(event.input, SurfaceButton::TopRight)) return false;
         beginSampleMatch();
         return true;
     }
@@ -258,6 +249,7 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
         if (is_button(event.input, SurfaceButton::TopLeft)) closeSampleMatch();
         else if (is_button(event.input, SurfaceButton::Sample)) {
             closeSampleMatch();
+            closeBrowserSearch();
             browserForAudioTrack.store(false);
             playlistMode.store(false);
             page.store(0);
@@ -276,12 +268,12 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
             if (enabled) auditionSampleMatch(false);
             else requestFilePreview();
         } else if (!sampleMatchRows.empty()) {
-            const auto& file = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]].file;
-            if (!withinMatchSource(file, sampleMatchRoot)) return true;
+            const auto& sample = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]];
+            if (!opensampl_browser::withinSource(sample.file, sample.root)) return true;
             if (is_button(event.input, SurfaceButton::TopMiddle) || is_button(event.input, SurfaceButton::Play))
                 auditionSampleMatch(false);
             else if (is_button(event.input, SurfaceButton::TopRight) || is_button(event.input, SurfaceButton::WheelPush))
-                queueBrowserFile(file);
+                queueBrowserFile(sample.file, sample.root);
         }
     }
     return true;
@@ -303,7 +295,8 @@ void OpenSamplApp::drawSampleMatch(juce::Graphics& g) {
         "Pad " + juce::String::charToString(juce::juce_wchar('A' + pad / 16)) + juce::String(pad % 16 + 1);
     label(matchKey(sampleMatchTarget.root, sampleMatchTarget.tonality) + "  /  " +
           juce::String(sampleMatchTarget.bpm) + " BPM  /  " + destination, 12, 35, 296, 17, 13.f, accent);
-    label(sampleMatchFolder.getFileName(), 12, 52, 166, 14, 10.f, muted);
+    label(sampleMatchSearchResults ? "Search: " + browserSearchQuery : sampleMatchFolder.getFileName(),
+          12, 52, 166, 14, 10.f, muted);
     label(browserAutoPreview.load() ? "S+B2 Auto On" : "S+B2 Auto Off", 188, 52, 120, 14, 10.f, muted);
 
     constexpr int visible = 6;

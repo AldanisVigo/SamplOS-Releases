@@ -169,6 +169,11 @@ From the Pad tab, press B3 Mute Targets. Tap each pad the source should cut off 
 ### Retrigger, stutter and velocity repeat
 Tap Pad 1 in the tool grid. Retrigger restarts the sample at the selected beat division. Hold Stutter repeats a short slice while you hold a pad live, up to Max Hits. Velocity Repeat uses the incoming strike strength to choose how many repeats to play. Set Mode, Hits per Beat and Max Hits with the encoder and fader. Choose Off for standard playback.
 
+### Search samples by keyword
+In the Sample Browser, press SHIFT + B1. Enter a keyword with the pad keypad and press B3 Search. SamplOS searches WAV filenames across Factory Sounds, Internal User storage, and the SD card. Multiple words can match anywhere in the same filename. Turn the wheel to browse and auto-audition the results. Press B2 to replay the highlighted sample and B3 to load it to the selected pad, or to insert it when browsing for an Arranger audio track.
+
+From the results, press SHIFT + B3 to match only those samples by key and tempo. After matching, B1 returns to the same keyword results. SHIFT + B1 edits the search, and B1 from the results returns to the browser folder you started in.
+
 ### Find samples by key and tempo
 In the sample Browser, open the folder you want to search and press SHIFT + B3 for Match Samples. The search includes its subfolders. The target uses the current sequence tempo or the project tempo when browsing from the Arranger. It uses the Grid key and scale when set to a tonal scale, otherwise the 16 Levels key. Turn K1 to change the search root and K2 to switch major or minor. These knobs only change the search.
 
