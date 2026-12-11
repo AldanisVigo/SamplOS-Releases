@@ -1,12 +1,20 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.19**. It adds per-pad Glide in 16 Levels Pitch and Scales, pad colors and playback lights, zero-crossing chop snap, and MPC Expansion browsing with kit audition and pad layers. The sample browser now supports keypad keyword search and matching by project key and tempo.
+The latest MPC build is **v0.1.0-beta.157-instruments.20**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.20
+
+- Load MPC Keygroup (.xpm) instruments from the SD card or MPC Expansions and find them by name in Browser search. Keygroups use the exported note and velocity ranges, tuning, envelopes, and forward loops with crossfades.
+- Keygroup chords and progressions release on pad-up. Sample Edit → Envelope starts with the imported settings and applies your edits across 16 Levels.
+- Start an Arranger recording on a Mix or Audio track from the stopped transport. After the headphones prompt, press SAMPLE REC again or B3 to start immediately, or after four clicks with Count-In on.
+- Pitch Correct shows the selected key and scale, with stable knob response and room for long scale names. Press B2 Auto Key to detect the key from recent playback.
+- Sample, keygroup, and expansion searches share an inline cursor and the same blue and green pad lights. Other keypad editors use the same cursor and pad colors.
 
 ## sample-base
 

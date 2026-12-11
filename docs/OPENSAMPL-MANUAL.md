@@ -174,6 +174,9 @@ In the Sample Browser, press SHIFT + B1. Enter a keyword with the pad keypad and
 
 From the results, press SHIFT + B3 to match only those samples by key and tempo. After matching, B1 returns to the same keyword results. SHIFT + B1 edits the search, and B1 from the results returns to the browser folder you started in.
 
+### Use the search keypad
+The nine letter pads are blue. The top row and right column are green. The cursor shows where the next character goes. Press Pads 13 and 14 or turn the encoder to move it. Pad 15 switches case, Pad 16 enters 0, Pad 12 deletes, Pad 8 enters an underscore, and Pad 4 adds a space. Press B1 to cancel, B2 to clear, or B3 or encoder Push to search. Sample and expansion searches use the same controls.
+
 ### Find samples by key and tempo
 In the sample Browser, open the folder you want to search and press SHIFT + B3 for Match Samples. The search includes its subfolders. The target uses the current sequence tempo or the project tempo when browsing from the Arranger. It uses the Grid key and scale when set to a tonal scale, otherwise the 16 Levels key. Turn K1 to change the search root and K2 to switch major or minor. These knobs only change the search.
 
@@ -189,7 +192,10 @@ Press B3 Load kit and confirm. The kit's mapped pads are replaced in the active 
 ### MPC Keygroups
 Open a folder on the SD card or press SHIFT + B1 and search for an MPC Keygroup `.xpm` by name. Keygroups appear as [KG] in results and in the MPC Expansions program list. Keep the program and its WAVs in their exported folders. Select a destination pad in the Browser, then press B3 to load the keygroup. To load from MPC Expansions, select the destination pad before opening the expansion list and confirm with B3.
 
-Play the loaded pad with 16 Levels Pitch or Scales, or select it and use a MIDI keyboard. SamplOS uses the program's note and velocity ranges, root notes, tuning, levels, panning, amplitude envelopes, and forward sample loops with their exported crossfades. Note On programs play their release when you lift a pad or key. A MIDI keyboard can hold keygroup notes with the sustain pedal and bend them by two semitones. Saving the project remembers the program's path, so keep the program and its WAVs on the card.
+Play the loaded pad with 16 Levels Pitch, Scales, Chords, or Progressions, or select it and use a MIDI keyboard. SamplOS uses the program's note and velocity ranges, root notes, tuning, levels, panning, amplitude envelopes, and forward sample loops with their exported crossfades. Note On programs play their release when you lift a pad or key, including held chords and progressions. A MIDI keyboard can hold keygroup notes with the sustain pedal and bend them by two semitones. Saving the project remembers the program's path, so keep the program and its WAVs on the card.
+
+### Edit a keygroup envelope
+Select the keygroup pad, press SHIFT + CHOP, and tap Envelope in the Sample Edit tool grid. The controls start with the imported envelope. Adjust Attack, Decay, Sustain, and Release to shape how the keygroup plays across 16 Levels. Save the project to keep your pad envelope edits.
 
 ### Edit a pad's layers
 In Sample Edit, go to the Pad tab and press SHIFT + B3 Layers. Tap a pad and turn the wheel to select a layer. Push to mute or unmute it. K1 and K2 set the velocity range, K3 sets its level, and B2 previews the selected layer. B3 selects Velocity / Stack, Cycle or Random. Overlapping velocity ranges stack those layers on the hit. The regular Sample Edit tools continue to edit the main sample on Layer 1. Save the project to keep the layer settings.
@@ -743,7 +749,7 @@ To add eighth-note hi-hats to an eight-bar drum take, select its track and cue a
 ### Set up direct audio recording
 Open the mixer with SHIFT + MUTE and select IN. Press SHIFT + B2 to open Input Source. Turn the encoder to choose a source, then press B3 or push the encoder to apply. Choose Rear Line 1/L + 2/R (Stereo) to keep both channels separate. For a mono instrument, choose Rear Line 1/L (Mono) or Rear Line 2/R (Mono) to copy that jack to both channels for centered recording and monitoring at neutral pan. Built-in Mic, USB-C from Computer, and USB Audio Interface are also available. K3 also changes the source directly. B3 toggles monitoring. SHIFT + B3 chooses REC WET to print the IN inserts or REC DRY to capture without printing them. Press B1 to return to Arranger.
 
-Choose an Audio track and cue the start bar. If another type is selected, the recorder looks for the first Audio track, then an empty track.
+Choose a Mix or Audio track and cue the start bar. If a Drum or Instrument track is selected, choose a Mix or Audio track to control where the take lands.
 
 ### Capture an audio take on the timeline
 During playback, press SAMPLE REC to start capturing input at the running playhead. Playback continues and the current screen stays open. From STOP, press SAMPLE REC to open Headphones Recommended. Press B3 or SAMPLE REC again to start from the Arranger cursor on the selected Audio or Mix track. With Count-In on, recording begins after four clicks. Press B1 to open lyrics in Read mode and wait at REC READY. Turn the encoder to cue, or press PLAY to rehearse, then press SAMPLE REC to start the take.
@@ -888,11 +894,8 @@ processed input through monitoring. Arranger track inserts affect playback.
 
 ### 4. Choose the vocal track and start bar
 Press B1 on the mixer to return to Arranger. Hold SHIFT and turn the encoder
-to choose a track. On an empty track, SHIFT + press the encoder, turn to
-Audio, then press to apply. Select that Audio track so the take lands there.
-
-Turn the encoder without SHIFT to cue the start bar. With a non-Audio track
-selected, recording uses the first Audio track or an empty track.
+to choose a Mix or Audio track. Keep the track selected so the take lands there.
+Turn the encoder without SHIFT to cue the start bar.
 
 ### 5. Open lyrics for a vocal take
 With playback stopped, press SAMPLE REC from Arranger. At Headphones Recommended, press B1 to open
@@ -977,7 +980,7 @@ In the IN mixer, check K3 source, meter, B2 mute and B3 monitoring. For USB,
 check that the interface is connected and the IN status shows a live input.
 
 If the take fails, confirm the SD card is available to the MPC and has
-free space. Use an Audio track and check for REC before performing. If you
+free space. Use a Mix or Audio track and check for REC before performing. If you
 wanted printed effects, check REC WET and audition the IN inserts first.
 
 ## Mixers and routing
@@ -1110,9 +1113,9 @@ Add Noise Suppressor near the start of the Arranger Mixer IN chain, before Pitch
 Start with Vocal Clean and check quiet words and consonants as you adjust. The effect is designed for steady background sound such as fan noise or hiss. It works best when the voice is louder than the room.
 
 ### Pitch Correct
-K1 sets the key, K2 sets retune speed, and K3 sets formant. Hold SHIFT and turn K1 for any of the 19 scales from 16 Levels, K2 for mix, or K3 for strength. The meter shows the detected note, the target note, and the correction in cents. SHIFT + B2 cycles presets. Hard Tune uses the fastest retune setting.
+K1 sets the key, K2 sets retune speed, and K3 sets formant. Hold SHIFT and turn K1 for any of the 19 scales from 16 Levels, K2 for mix, or K3 for strength. The rack shows the current key and scale, and the meter shows the detected note, target note, and correction in cents. SHIFT + B2 cycles presets. Hard Tune uses the fastest retune setting.
 
-To estimate the song key, play the backing track for a few seconds before singing, open the Pitch Correct insert, and press B2 (Listen). It checks up to eight seconds of the recent master mix and sets the key and major or minor scale when it finds a match. If it reports no clear key, play a section with more chords and try again, or choose the key and scale by hand.
+To estimate the song key, play the backing track for a few seconds before singing, open the Pitch Correct insert, and press B2 Auto Key. It checks up to eight seconds of the recent master mix and sets the key and major or minor scale when it finds a match. If it reports no clear key, play a section with more chords and try again, or choose the key and scale by hand.
 
 Center K3 for Live mode. Moving K3 off center adds formant processing and latency. Give the detector one voice at a time. On IN, B3 toggles monitoring. Hold SHIFT and push the encoder in the IN insert editor to bypass or re-enable the effect. On other Arranger channels, press B3 to bypass or re-enable it. Use REC WET on IN to print the effect into your recording.
 
@@ -1425,6 +1428,28 @@ On mpcpluginlab.com/samplos, open Feedback. Sign in with a verified email and ch
 For bugs, include the SamplOS and MPC firmware versions, steps to reproduce, what you expected and what happened. Your report goes privately to site support. Keep the reference shown after submitting.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.20
+
+- Load MPC Keygroup (.xpm) instruments from the SD card or MPC Expansions and find them by name in Browser search. Keygroups use the exported note and velocity ranges, tuning, envelopes, and forward loops with crossfades.
+- Keygroup chords and progressions release on pad-up. Sample Edit → Envelope starts with the imported settings and applies your edits across 16 Levels.
+- Start an Arranger recording on a Mix or Audio track from the stopped transport. After the headphones prompt, press SAMPLE REC again or B3 to start immediately, or after four clicks with Count-In on.
+- Pitch Correct shows the selected key and scale, with stable knob response and room for long scale names. Press B2 Auto Key to detect the key from recent playback.
+- Sample, keygroup, and expansion searches share an inline cursor and the same blue and green pad lights. Other keypad editors use the same cursor and pad colors.
+
+### v0.1.0-beta.157-instruments.19
+
+- Added per-pad Glide for 808 slides. In Sample Edit → Pad, hold SHIFT and turn K3 to set the glide time from Off to 500 ms. Tap different notes in 16 Levels Pitch or Scales to slide from the previous pitch, even after releasing the first pad.
+- Pads flash when notes play on Main and in the Arranger. Set each pad's color with K3 on the Pad tab.
+- In Chop, press SHIFT + ERASE to toggle zero-crossing snap for markers and reduce clicks at slice boundaries.
+- Browse MPC Expansions on the card with artwork and kit previews. Audition kit sounds on the pads before loading and open imported layers with SHIFT + B3 on the Pad tab. Improved WAV lookup for third-party kits, including filenames with extra spaces and longer WAVs.
+- Press SHIFT + B1 in the sample browser to enter a keyword with the pads. Press SHIFT + B3 to match the results to the project's key and tempo. Moving through WAV results previews the highlighted sound.
+
+### v0.1.0-beta.157-instruments.18
+
+- The firmware 1.4 USB Network Remote viewer uses the browser window and has a dedicated Full screen action.
+- The viewer draws the native 320 × 240 feed directly at the display's physical pixel size with smoothing disabled.
+- The manual covers fullscreen, its black borders, and how to avoid disconnects caused by duplicate viewer tabs.
 
 ### v0.1.0-beta.157-instruments.17
 
