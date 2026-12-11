@@ -1467,6 +1467,7 @@ private:
     struct PreviewRequest {
         juce::File file;
         PreviewVoice voice;
+        Clock::time_point notBefore {};
     };
     struct ChopPreviewPitch {
         std::shared_ptr<const Sample> source;
@@ -1517,7 +1518,8 @@ private:
     void drawClipEditor(juce::Graphics&);
     void serviceClipEditor();
     void requestProjectPreview();
-    void requestFilePreview(const juce::File& file = {}, double rate = 1.0);
+    void requestFilePreview(const juce::File& file = {}, double rate = 1.0,
+                            Clock::time_point notBefore = {});
     void requestPadPreview(int pad);
     void servicePreview();
     std::shared_ptr<const PreviewRequest> previewRequested;
@@ -1567,6 +1569,7 @@ private:
     void closeSampleMatch();
     void serviceSampleMatch();
     void filterSampleMatch();
+    void auditionSampleMatch(bool automatic);
     bool sampleMatchSurface(const SurfaceEvent&);
     void drawSampleMatch(juce::Graphics&);
     void openBrowser(bool forAudioTrack = false);
@@ -1582,7 +1585,7 @@ private:
     };
     struct ExpansionRequest {
         juce::File root, pack, artwork, program, preview;
-        bool audition = false, load = false;
+        bool audition = false, load = false, preparePads = false;
         int sequence = 0;
         unsigned revision = 0;
     };
@@ -1617,6 +1620,42 @@ private:
     juce::String expansionQuery, expansionStatus;
     juce::Image expansionArtwork;
     juce::File expansionArtworkFile;
+    struct ExpansionPadKit {
+        unsigned revision;
+        std::unique_ptr<const SoundKit> sounds;
+    };
+    struct ExpansionPadEvent {
+        unsigned revision = 0;
+        uint8_t pad = 0, velocity = 0;
+    };
+    struct ExpansionPreviewVoice {
+        const Sample* sample = nullptr;
+        double position = 0.0, step = 0.0;
+        size_t begin = 0, end = 0;
+        float left = 0.f, right = 0.f;
+        int age = 0, release = -1;
+        uint8_t pad = 0, muteGroup = 0;
+        bool gated = false;
+    };
+    std::shared_ptr<const ExpansionPadKit> expansionPadKit;
+    std::shared_ptr<const ExpansionPadKit> expansionAudioKit; // audio callback only
+    std::vector<std::shared_ptr<const ExpansionPadKit>> expansionRetiredPadKits; // service-owned cleanup
+    std::array<ExpansionPreviewVoice, 32> expansionPreviewVoices {};
+    std::array<uint8_t, 128> expansionPreviewCycles {};
+    uint32_t expansionPreviewRandom = 0xb2803f51u;
+    std::array<ExpansionPadEvent, 64> expansionPadEvents {};
+    std::atomic<unsigned> expansionPadRead {0}, expansionPadWrite {0};
+    std::optional<ExpansionPadEvent> expansionWaitingPad;
+    std::optional<ExpansionRequest> expansionPadPreparation;
+    Clock::time_point expansionPadPrepareAfter {};
+    std::atomic<int> expansionPreviewBank {0};
+    std::array<int, 16> expansionHeldPad {{-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}};
+    bool expansionPadUnavailable = false;
+    void clearExpansionPadPreview();
+    void queueExpansionPad(ExpansionPadEvent);
+    void auditionExpansionPad(const SurfaceEvent&);
+    void mixExpansionPads(int32_t* output, unsigned frames);
+    void startExpansionPad(const ExpansionPadEvent& event);
     int browserReturnPage = 0;
     bool browserSelectedAudio() const;
     juce::File browserDirectory; // empty = virtual storage-source selector

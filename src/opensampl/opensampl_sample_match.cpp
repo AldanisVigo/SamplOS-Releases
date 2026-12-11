@@ -162,6 +162,13 @@ void OpenSamplApp::filterSampleMatch() {
     }
 }
 
+void OpenSamplApp::auditionSampleMatch(bool automatic) {
+    if (sampleMatchRows.empty() || (automatic && !browserAutoPreview.load())) return;
+    const auto& file = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]].file;
+    if (withinMatchSource(file, sampleMatchRoot))
+        requestFilePreview(file, 1.0, automatic ? Clock::now() + std::chrono::milliseconds(80) : Clock::time_point{});
+}
+
 void OpenSamplApp::serviceSampleMatch() {
     std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
     using namespace std::chrono_literals;
@@ -194,9 +201,11 @@ void OpenSamplApp::serviceSampleMatch() {
         batch.swap(sampleMatchScan->available);
     }
     if (batch.empty()) return;
+    const bool firstResults = sampleMatchRows.empty();
     sampleMatches.insert(sampleMatches.end(), std::make_move_iterator(batch.begin()),
                          std::make_move_iterator(batch.end()));
     filterSampleMatch();
+    if (firstResults) auditionSampleMatch(true);
 }
 
 bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
@@ -226,14 +235,23 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
     }
     if (is_control(event.input, SurfaceControl::K1)) {
         const int root = std::min(11, int(event.input.value) * 12 / 128);
-        if (std::exchange(sampleMatchTarget.root, root) != root) filterSampleMatch();
+        if (std::exchange(sampleMatchTarget.root, root) != root) {
+            filterSampleMatch();
+            requestFilePreview();
+            auditionSampleMatch(true);
+        }
     } else if (is_control(event.input, SurfaceControl::K2)) {
         const auto mode = event.input.value >= 64 ? Tonality::Minor : Tonality::Major;
-        if (std::exchange(sampleMatchTarget.tonality, mode) != mode) filterSampleMatch();
+        if (std::exchange(sampleMatchTarget.tonality, mode) != mode) {
+            filterSampleMatch();
+            requestFilePreview();
+            auditionSampleMatch(true);
+        }
     } else if (is_control(event.input, SurfaceControl::K3)) {
         previewVolume.store(event.input.value / 127.f);
     } else if (is_control(event.input, SurfaceControl::Wheel) && !sampleMatchRows.empty()) {
-        sampleMatchRow = std::clamp(sampleMatchRow + event.input.delta, 0, int(sampleMatchRows.size()) - 1);
+        const int next = std::clamp(sampleMatchRow + event.input.delta, 0, int(sampleMatchRows.size()) - 1);
+        if (std::exchange(sampleMatchRow, next) != next) auditionSampleMatch(true);
         browserAssignmentNotice.store(0);
         audioClipImportError = nullptr;
     } else if (event.input.pressed) {
@@ -252,11 +270,16 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
             browserDestinationPad.store(bank * 16 + browserDestinationPad.load() % 16);
             selectedPad.store(browserDestinationPad.load());
             browserAssignmentNotice.store(0);
+        } else if (is_button(event.input, SurfaceButton::TopMiddle) && shiftHeld.load()) {
+            const bool enabled = !browserAutoPreview.load();
+            browserAutoPreview.store(enabled);
+            if (enabled) auditionSampleMatch(false);
+            else requestFilePreview();
         } else if (!sampleMatchRows.empty()) {
             const auto& file = sampleMatches[sampleMatchRows[size_t(sampleMatchRow)]].file;
             if (!withinMatchSource(file, sampleMatchRoot)) return true;
             if (is_button(event.input, SurfaceButton::TopMiddle) || is_button(event.input, SurfaceButton::Play))
-                requestFilePreview(file);
+                auditionSampleMatch(false);
             else if (is_button(event.input, SurfaceButton::TopRight) || is_button(event.input, SurfaceButton::WheelPush))
                 queueBrowserFile(file);
         }
@@ -280,7 +303,8 @@ void OpenSamplApp::drawSampleMatch(juce::Graphics& g) {
         "Pad " + juce::String::charToString(juce::juce_wchar('A' + pad / 16)) + juce::String(pad % 16 + 1);
     label(matchKey(sampleMatchTarget.root, sampleMatchTarget.tonality) + "  /  " +
           juce::String(sampleMatchTarget.bpm) + " BPM  /  " + destination, 12, 35, 296, 17, 13.f, accent);
-    label(sampleMatchFolder.getFileName(), 12, 52, 296, 14, 10.f, muted);
+    label(sampleMatchFolder.getFileName(), 12, 52, 166, 14, 10.f, muted);
+    label(browserAutoPreview.load() ? "S+B2 Auto On" : "S+B2 Auto Off", 188, 52, 120, 14, 10.f, muted);
 
     constexpr int visible = 6;
     const int first = std::clamp(sampleMatchRow - 2, 0, std::max(0, int(sampleMatchRows.size()) - visible));

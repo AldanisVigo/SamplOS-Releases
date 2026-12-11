@@ -2028,9 +2028,10 @@ void OpenSamplApp::requestProjectPreview() {
         wav : juce::File());
 }
 
-void OpenSamplApp::requestFilePreview(const juce::File& file, double rate) {
+void OpenSamplApp::requestFilePreview(const juce::File& file, double rate, Clock::time_point notBefore) {
     auto request = std::make_shared<PreviewRequest>();
     request->file = file;
+    request->notBefore = notBefore;
     request->voice.page = page.load();
     request->voice.rate = rate;
     if (request->voice.page == 4)
@@ -2060,7 +2061,7 @@ void OpenSamplApp::requestPadPreview(int pad) {
 
 void OpenSamplApp::servicePreview() {
     const auto request = std::atomic_load(&previewRequested);
-    if (!request || request == previewServiced) return;
+    if (!request || request == previewServiced || Clock::now() < request->notBefore) return;
     previewServiced = request;
     auto voice = request->voice;
     if (!voice.sample && request->file != juce::File()) {
@@ -2090,6 +2091,7 @@ void OpenSamplApp::servicePreview() {
 }
 
 void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
+    mixExpansionPads(output, frames);
     const auto voice = std::atomic_load(&previewPublished);
     if (voice != previewAudioVoice) {
         previewAudioVoice = voice;
@@ -11526,6 +11528,19 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
                   (recording.load(std::memory_order_relaxed) || knobFxRecording.load(std::memory_order_relaxed))
                       ? ButtonLight::Bright : ButtonLight::Off);
     lights.button(SurfaceButton::KnobFx, knobFxOpen.load() ? ButtonLight::Bright : ButtonLight::Off);
+    if (page.load() == 5) {
+        if (const auto preview = std::atomic_load(&expansionPadKit)) {
+            const unsigned bank = unsigned(expansionPreviewBank.load());
+            for (unsigned i = 0; i < 8; ++i) lights.bank(i, i == bank);
+            const auto heldPads = session().held.load();
+            for (unsigned pad = 0; pad < 16; ++pad) {
+                const auto& sound = (*preview->sounds)[bank * 16 + pad];
+                const auto colour = heldPads & (1u << pad) ? Rgb{0, 90, 127} : Rgb{0, 12, 30};
+                lights.pad(pad, sound.sample && !sound.muted ? colour : Rgb{});
+            }
+            return;
+        }
+    }
     if (padMuteTargetsOpen.load()) {
         const int source = std::clamp(selectedPad.load(), 0, 127);
         const int bank = padMuteTargetBank.load();

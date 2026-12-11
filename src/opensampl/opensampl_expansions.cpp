@@ -168,7 +168,8 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
                 std::max(1, int(cover.getHeight() * scale))) : cover;
         }
     }
-    if (!request.audition && !request.load) return result;
+    const bool readKit = request.load || request.preparePads;
+    if (!request.audition && !readKit) return result;
     if (request.audition && request.preview != juce::File() && inside(request.preview, request.root)) {
         result.preview = decodeWav(request.preview, true, previewFrames);
         if (result.preview) { result.status = "Kit preview"; return result; }
@@ -202,7 +203,7 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         return first->second;
     };
 
-    auto kit = request.load ? std::make_unique<SoundKit>() : nullptr;
+    auto kit = readKit ? std::make_unique<SoundKit>() : nullptr;
     std::map<juce::String, std::shared_ptr<const Sample>> decoded;
     size_t bytes = 0;
     for (const auto* instrument : instruments->getChildWithTagNameIterator("Instrument")) {
@@ -218,7 +219,7 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
                 (value(*source, "SampleName").isEmpty() && value(*source, "SampleFile").isEmpty())) continue;
             if (layerCount >= layers->layers.size()) { result.status = "More than four layers on one pad"; return result; }
             const auto file = resolve(*source);
-            if (!request.load) {
+            if (!readKit) {
                 if (!flag(*source, "Mute") && file != juce::File() && inside(file, request.pack)) {
                     result.preview = decodeWav(file, true, previewFrames);
                     if (result.preview) { result.status = "Pad sample preview"; return result; }
@@ -274,6 +275,6 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         if (layerCount > 1) ++result.layeredPads;
     }
     if (result.pads) result.kit = std::move(kit);
-    else result.status = request.load ? "No mapped WAV pads in kit" : "No playable preview";
+    else result.status = readKit ? "No mapped WAV pads in kit" : "No playable preview";
     return result;
 }
