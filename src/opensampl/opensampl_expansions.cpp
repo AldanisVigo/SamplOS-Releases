@@ -78,6 +78,19 @@ bool previewFolder(const juce::File& file) {
 }
 } // namespace
 
+const opensampl_keygroup::Envelope& OpenSamplApp::KeygroupProgram::defaultEnvelope() const {
+    const PadLayer* first = nullptr;
+    for (const auto& zone : zones) {
+        for (const auto& layer : zone.samples.layers) {
+            if (!layer.sample || layer.muted) continue;
+            if (!first) first = &layer;
+            if (zone.low <= 60 && zone.high >= 60) return layer.envelope;
+        }
+    }
+    static constexpr opensampl_keygroup::Envelope fallback;
+    return first ? first->envelope : fallback;
+}
+
 bool OpenSamplApp::isKeygroupProgram(const juce::File& file) {
     return file.hasFileExtension("xpm") && hasProgramType(file, "Keygroup");
 }

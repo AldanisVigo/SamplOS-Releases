@@ -727,6 +727,7 @@ private:
         std::vector<KeygroupZone> zones;
         std::shared_ptr<const Sample> firstSample;
         unsigned polyphony = 0;
+        const opensampl_keygroup::Envelope& defaultEnvelope() const;
     };
     bool installKeygroup(unsigned pad, int sequence, std::shared_ptr<const KeygroupProgram>);
     static bool isKeygroupProgram(const juce::File&);
@@ -746,6 +747,7 @@ private:
         std::shared_ptr<const Sample> sample; // atomic_load/store across threads
         std::shared_ptr<const PadLayers> layers; // atomic_load/store across threads
         std::shared_ptr<const KeygroupProgram> keygroup;
+        std::atomic<unsigned> keygroupEnvelopeEdits {0};
         std::atomic<float> start {0.0f};
         std::atomic<float> end {1.0f};
         std::atomic<bool> gated {false}, mono {true};
@@ -803,6 +805,7 @@ private:
 
     struct PadAssignment {
         std::shared_ptr<const KeygroupProgram> keygroup;
+        unsigned keygroupEnvelopeEdits = 0;
         std::shared_ptr<const Sample> sample;
         std::shared_ptr<const PadLayers> layers;
         std::shared_ptr<const opensampl_input_fx::PadEq6> eq6;

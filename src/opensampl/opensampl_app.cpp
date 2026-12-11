@@ -1275,6 +1275,12 @@ bool OpenSamplApp::installKeygroup(unsigned pad, int sequence, std::shared_ptr<c
     EditHistoryScope history(*this);
     auto& slot = slots[pad];
     std::atomic_store(&slot.layers, std::shared_ptr<const PadLayers>{});
+    const auto& envelope = program->defaultEnvelope();
+    slot.attack.store(envelope.attack);
+    slot.decay.store(envelope.decay);
+    slot.sustain.store(envelope.sustain);
+    slot.release.store(envelope.release);
+    slot.keygroupEnvelopeEdits.store(0);
     std::atomic_store(&slot.sample, program->firstSample);
     std::atomic_store(&slot.keygroup, std::move(program));
     slot.start.store(0.f);
@@ -2109,7 +2115,16 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.sampleLoopEnd = layer ? layer->loopEnd : 0;
     voice.sampleLoopCrossfade = layer ? layer->loopCrossfade : 0;
     voice.nativeKeygroup = layer && layer->keygroup;
-    if (voice.nativeKeygroup) voice.keygroupEnvelope = layer->envelope;
+    if (voice.nativeKeygroup) {
+        auto& envelope = voice.keygroupEnvelope;
+        envelope = layer->envelope;
+        const auto& slot = slots[pad];
+        const unsigned edits = sound ? sound->keygroupEnvelopeEdits : slot.keygroupEnvelopeEdits.load();
+        if (edits & 1u) envelope.attack = sound ? sound->attack : slot.attack.load();
+        if (edits & 2u) envelope.decay = sound ? sound->decay : slot.decay.load();
+        if (edits & 4u) envelope.sustain = sound ? sound->sustain : slot.sustain.load();
+        if (edits & 8u) envelope.release = sound ? sound->release : slot.release.load();
+    }
     voice.keygroupPedalHeld = false;
     voice.keygroupBend = 1.0;
     voice.articulation = voice.instrument || voice.chop ? 0 : sound ? sound->articulation : slots[pad].articulation.load(std::memory_order_relaxed);
@@ -5606,7 +5621,9 @@ void OpenSamplApp::changeParameter(int delta) {
             } }
         else if (tab == 4) {
             auto* v = c==0?&sl.attack:c==1?&sl.decay:c==2?&sl.sustain:&sl.release;
-            adjust(*v,c==2?0.02f:0.01f,c==2?0.0f:0.001f,c==2?1.0f:3.0f);
+            const bool keygroup = bool(std::atomic_load(&sl.keygroup));
+            adjust(*v, c == 2 ? .02f : .01f, c == 2 || (keygroup && c == 1) ? 0.f : .001f,
+                   c == 2 ? 1.f : keygroup ? 10.f : 3.f);
         } else if (tab == 6) {
             if(c==0) adjust(sl.modRate,0.1f,0.1f,20); else if(c==1) adjust(sl.modDepth,0.1f,0,12);
         } else if (tab == 7) {
@@ -5992,6 +6009,7 @@ void OpenSamplApp::finishPadCopy() {
         std::atomic_store(&sampleEq6Profiles[size_t(dest)], std::atomic_load(&sampleEq6Profiles[size_t(source)]));
         std::atomic_store(&to.sample, sample);
         std::atomic_store(&to.keygroup, std::atomic_load(&from.keygroup));
+        to.keygroupEnvelopeEdits.store(from.keygroupEnvelopeEdits.load());
         std::atomic_store(&to.layers, std::atomic_load(&from.layers));
         captureSoundKitPad(activePattern.load(), unsigned(dest));
     }
@@ -6120,6 +6138,10 @@ void OpenSamplApp::publishSampleEditFields(unsigned pad, int tab, int control) {
         case 4:
             copy(saved.attack, live.attack); copy(saved.decay, live.decay);
             copy(saved.sustain, live.sustain); copy(saved.release, live.release);
+            if (saved.keygroup && changed && control >= 0 && control < 4) {
+                saved.keygroupEnvelopeEdits |= 1u << unsigned(control);
+                slots[pad].keygroupEnvelopeEdits.store(saved.keygroupEnvelopeEdits);
+            }
             break;
         case 6:
             copy(saved.modRate, live.modRate); copy(saved.modDepth, live.modDepth);
@@ -6204,6 +6226,7 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
     to.sample = std::atomic_load(&from.sample);
     to.layers = std::atomic_load(&from.layers);
     to.keygroup = std::atomic_load(&from.keygroup);
+    to.keygroupEnvelopeEdits = to.keygroup ? from.keygroupEnvelopeEdits.load() : 0;
     to.eq6 = std::atomic_load(&sampleEq6Profiles[pad]);
     to.stretchValues = from.stretchValues;
 #define COPY_PAD_FIELD(f) to.f = from.f.load()
@@ -6274,6 +6297,7 @@ void OpenSamplApp::captureSoundKit(int sequence) {
         to.sample=std::atomic_load(&from.sample);
         to.layers=std::atomic_load(&from.layers);
         to.keygroup=std::atomic_load(&from.keygroup);
+        to.keygroupEnvelopeEdits = to.keygroup ? from.keygroupEnvelopeEdits.load() : 0;
         to.eq6=std::atomic_load(&sampleEq6Profiles[i]);
         to.stretchValues=from.stretchValues;
 #define COPY_FIELD(f) to.f=from.f.load()
@@ -6331,6 +6355,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
         std::atomic_store(&to.sample,from.sample);
         std::atomic_store(&to.layers,from.layers);
         std::atomic_store(&to.keygroup,from.keygroup);
+        to.keygroupEnvelopeEdits.store(from.keygroupEnvelopeEdits);
     }
     publishTypedDrumKit();
 }
@@ -9173,7 +9198,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             }
         } else if (tab == 4) {
             const auto envelopeSeconds = [&](std::atomic<float>& parameter) {
-                parameter.store(adjusted(parameter.load(), 0.001f, 3.0f));
+                const bool keygroup = bool(std::atomic_load(&sl.keygroup));
+                const float minimum = keygroup && c == 1 ? 0.f : .001f;
+                const float maximum = keygroup ? 10.f : 3.f;
+                parameter.store(adjusted(parameter.load(), minimum, maximum));
             };
             if (c == 0) envelopeSeconds(sl.attack);
             else if (c == 1) envelopeSeconds(sl.decay);
@@ -16978,6 +17006,11 @@ bool OpenSamplApp::saveProject() {
     const bool savesKeygroups = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return bool(pad.keygroup); });
     });
+    const bool savesKeygroupEnvelopeEdits = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+        return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
+            return pad.keygroup && pad.keygroupEnvelopeEdits;
+        });
+    });
     const bool savesPortamento = savesKeygroups || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.portamentoMs > 0; });
     });
@@ -17034,7 +17067,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesKeygroups) out << "OPENSAMPL 62\n";
+    if (savesKeygroupEnvelopeEdits) out << "OPENSAMPL 63\n";
+    else if (savesKeygroups) out << "OPENSAMPL 62\n";
     else if (savesPortamento) out << "OPENSAMPL 61\n";
     else if (savesLayers) out << "OPENSAMPL 60\n";
     else if (savesPadColours) out << "OPENSAMPL 59\n";
@@ -17067,7 +17101,10 @@ bool OpenSamplApp::saveProject() {
             << ' ' << slot.reverse << ' ' << slot.loop;
         const auto sample = slot.sample;
         out << ' ' << std::quoted(sample && !slot.keygroup ? serializeProjectMedia(sample->path.toStdString()) : std::string{})
-            << ' ' << slot.attack << ' ' << slot.decay << ' ' << slot.sustain << ' ' << slot.release
+            // The legacy row accepts at most three seconds. The sequence
+            // kit below carries the full envelope for either sample type.
+            << ' ' << std::clamp(slot.attack, .001f, 3.f) << ' ' << std::clamp(slot.decay, .001f, 3.f)
+            << ' ' << slot.sustain << ' ' << std::clamp(slot.release, .001f, 3.f)
             << ' ' << slot.eqLow << ' ' << slot.eqMid << ' ' << slot.eqHigh
             << ' ' << slot.modRate << ' ' << slot.modDepth << ' ' << slot.stretch
             << ' ' << std::max(2, slot.chopCount) << ' ' << slot.zoom << ' ' << slot.fineTune
@@ -17212,6 +17249,7 @@ bool OpenSamplApp::saveProject() {
             if (savesPortamento) out << ' ' << pad.portamentoMs;
             if (savesKeygroups) out << ' ' << std::quoted(pad.keygroup ?
                 serializeProjectMedia(pad.keygroup->program.getFullPathName().toStdString()) : std::string{});
+            if (savesKeygroupEnvelopeEdits) out << ' ' << (pad.keygroup ? pad.keygroupEnvelopeEdits : 0u);
             out << '\n';
         }
     }
@@ -17600,7 +17638,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 62 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 63 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -17979,6 +18017,21 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                         if (!program) return false;
                         pad.keygroup = program;
                         pad.sample = program->firstSample;
+                    }
+                    if (version >= 63 && (!(in >> pad.keygroupEnvelopeEdits) ||
+                        pad.keygroupEnvelopeEdits > 15 || (!pad.keygroup && pad.keygroupEnvelopeEdits))) return false;
+                    if (pad.keygroup) {
+                        const auto& envelope = pad.keygroup->defaultEnvelope();
+                        const auto mask = pad.keygroupEnvelopeEdits;
+                        if (!(mask & 1u)) pad.attack = envelope.attack;
+                        if (!(mask & 2u)) pad.decay = envelope.decay;
+                        if (!(mask & 4u)) pad.sustain = envelope.sustain;
+                        if (!(mask & 8u)) pad.release = envelope.release;
+                        const auto valid = [](float value, float min, float max) {
+                            return std::isfinite(value) && value >= min && value <= max;
+                        };
+                        if (!valid(pad.attack, .001f, 10.f) || !valid(pad.decay, 0.f, 10.f) ||
+                            !valid(pad.sustain, 0.f, 1.f) || !valid(pad.release, .001f, 10.f)) return false;
                     }
                 }
                 if (!std::isfinite(pad.start) || !std::isfinite(pad.end) ||
