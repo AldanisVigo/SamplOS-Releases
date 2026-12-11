@@ -53,6 +53,22 @@ int padLinkChoice(int pad, int target) {
     return target < 0 ? 0 : target + (target < pad ? 1 : 0);
 }
 juce::File standaloneSdRoot() {
+    const auto launchRoot = juce::File::getSpecialLocation(juce::File::currentExecutableFile)
+        .getSiblingFile("sd-root").loadFileAsString();
+    const juce::File media("/media");
+    if (launchRoot.startsWith("/media/")) {
+        const juce::File card(launchRoot);
+        if (card.getParentDirectory() == media) return card;
+    }
+
+    // A development launch can also run without the SD worker's metadata.
+    const auto mounts = parse_mountinfo(juce::File("/proc/self/mountinfo").loadFileAsString().toStdString());
+    const auto card = std::find_if(mounts.begin(), mounts.end(), [&](const auto& mount) {
+        return (mount.device == "/dev/mmcblk1" || mount.device.rfind("/dev/mmcblk1p", 0) == 0) &&
+            juce::File(mount.path).getParentDirectory() == media;
+    });
+    if (card != mounts.end()) return juce::File(card->path);
+
     const juce::File root("/media/OpenSamplOS");
     const juce::File fatRoot("/media/OPENSAMPLOS");
     return !root.isDirectory() && fatRoot.isDirectory() ? fatRoot : root;
@@ -392,7 +408,7 @@ float fxSaturate(float x, int kind) {
 }
 
 juce::File OpenSamplApp::sdRoot() const {
-    return storageRootOverride == juce::File() ? standaloneSdRoot() : storageRootOverride;
+    return storageRoot;
 }
 
 // Durable project-open breadcrumbs: flushed before any potentially blocking
@@ -407,8 +423,8 @@ void OpenSamplApp::projectOpenTrace(const juce::String& message) {
         stream->flush();
     }
 }
-OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File storageRoot)
-    : storageRootOverride(std::move(storageRoot)),
+OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
+    : storageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root)),
       projectDirectory(sdRoot().getChildFile("OpenSampl/Projects")) {
     externalKnobFx.scan(sdRoot(), audio_rate, audio_frames);
     const auto textPreference = displayTextPreference();
@@ -17139,19 +17155,14 @@ bool OpenSamplApp::saveProject() {
         }
     }
     out << "PLAYLIST_MODE " << int(playlistMode.load()) << '\n';
-    // Keep project paths usable when this file is moved back to the MPC.
-    if (storageRootOverride == juce::File()) {
-        if (!playlist.save(out)) return false;
-    } else {
-        auto persistedPlaylist = playlist;
-        for (const auto& clip : playlist.clips()) {
-            if (clip.kind != opensampl_playlist::Kind::Audio) continue;
-            auto persisted = clip;
-            persisted.source = serializeProjectMedia(clip.source);
-            if (!persistedPlaylist.update(clip.id, persisted)) return false;
-        }
-        if (!persistedPlaylist.save(out)) return false;
+    auto persistedPlaylist = playlist;
+    for (const auto& clip : playlist.clips()) {
+        if (clip.kind != opensampl_playlist::Kind::Audio) continue;
+        auto persisted = clip;
+        persisted.source = serializeProjectMedia(clip.source);
+        if (!persistedPlaylist.update(clip.id, persisted)) return false;
     }
+    if (!persistedPlaylist.save(out)) return false;
     out << "ARRANGER_LOOP " << int(arrangerLoopEnabled.load()) << ' ' << arrangerLoopBars.load() << ' ' << arrangerLoopStartBar.load() << '\n';
     out << "TRACK_TYPES";
     for (const auto& type : playlistTrackTypes) out << ' ' << type.load();
@@ -17609,25 +17620,23 @@ bool OpenSamplApp::loadProject() {
 
 juce::File OpenSamplApp::resolveProjectMedia(const std::string& path) const {
     const auto stored = juce::String::fromUTF8(path.c_str());
-    if (storageRootOverride != juce::File()) {
-        for (const juce::String prefix : {"/media/OPENSAMPLOS/", "/media/OpenSamplOS/"}) {
-            if (!stored.startsWith(prefix)) continue;
-            const auto file = storageRootOverride.getChildFile(stored.substring(prefix.length()));
-            if (!file.isAChildOf(storageRootOverride)) return {};
-            for (auto entry = file; entry != storageRootOverride; entry = entry.getParentDirectory())
-                if (entry.isSymbolicLink()) return {};
-            return file;
-        }
+    for (const juce::String prefix : {"/media/OPENSAMPLOS/", "/media/OpenSamplOS/"}) {
+        if (!stored.startsWith(prefix)) continue;
+        const auto file = storageRoot.getChildFile(stored.substring(prefix.length()));
+        if (!file.isAChildOf(storageRoot)) return {};
+        for (auto entry = file; entry != storageRoot; entry = entry.getParentDirectory())
+            if (entry.isSymbolicLink()) return {};
+        return file;
     }
     return juce::File(stored);
 }
 
 std::string OpenSamplApp::serializeProjectMedia(const std::string& path) const {
-    if (storageRootOverride != juce::File()) {
-        const juce::File file(path);
-        if (file.isAChildOf(storageRootOverride))
-            return ("/media/OPENSAMPLOS/" + file.getRelativePathFrom(storageRootOverride)).toStdString();
-    }
+    if (!juce::File::isAbsolutePath(path)) return path;
+    const juce::File file(path);
+    // Keep the legacy on-disk prefix so projects remain portable to older installs.
+    if (file.isAChildOf(storageRoot))
+        return ("/media/OPENSAMPLOS/" + file.getRelativePathFrom(storageRoot)).toStdString();
     return path;
 }
 
@@ -17768,15 +17777,13 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         int enabled = 0;
         if (playlistMarker != "PLAYLIST_MODE" || !(in >> enabled) || (enabled != 0 && enabled != 1) || !loadedPlaylist.load(in)) return false;
     } else if (!in.eof()) return false;
-    if (storageRootOverride != juce::File()) {
-        for (const auto& clip : loadedPlaylist.clips()) {
-            if (clip.kind != opensampl_playlist::Kind::Audio) continue;
-            const auto media = resolveProjectMedia(clip.source);
-            if (media == juce::File()) return false;
-            auto resolved = clip;
-            resolved.source = media.getFullPathName().toStdString();
-            if (!loadedPlaylist.update(clip.id, resolved)) return false;
-        }
+    for (const auto& clip : loadedPlaylist.clips()) {
+        if (clip.kind != opensampl_playlist::Kind::Audio) continue;
+        const auto media = resolveProjectMedia(clip.source);
+        if (media == juce::File()) return false;
+        auto resolved = clip;
+        resolved.source = media.getFullPathName().toStdString();
+        if (!loadedPlaylist.update(clip.id, resolved)) return false;
     }
     // Parse track designations before mutating live project state.
     std::array<int, arrangerTrackCount> loadedTrackTypes {};

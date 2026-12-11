@@ -231,7 +231,7 @@ class Device:
         print("Stock MPC app restored with its existing configuration.")
 
     def card(self):
-        found = self.run("ls -d /media/*/autorun 2>/dev/null", check=False).stdout.split()
+        found = self.run("ls -d /media/*/autorun 2>/dev/null", check=False).stdout.splitlines()
         if len(found) != 1:
             raise RuntimeError("Expected one SD card with an autorun folder")
         return found[0].rsplit("/", 1)[0]

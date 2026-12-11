@@ -5,7 +5,7 @@
 # and run by a session unit that stops the stock app and starts it again on
 # any exit. Only /run changes; on any doubt the stock app keeps running.
 set -eu
-DIR=${1:?SD sample-base folder required}
+DIR=$(CDPATH= cd -- "${1:?SD sample-base folder required}" && pwd -P)
 if [ "$(cat "$DIR/app" 2>/dev/null)" = opensampl ]; then
     exec >> "$DIR/../OpenSamplOS-boot.log" 2>&1
     echo 'Checking OpenSamplOS release and firmware'
@@ -26,13 +26,13 @@ esac
 APP=$(cat "$DIR/app" 2>/dev/null || echo demos)
 case "$APP" in ''|*[!A-Za-z0-9_-]*) echo 'Bad app name' >&2; exit 1 ;; esac
 if [ "$APP" = opensampl ]; then
-    CARD=$(CDPATH= cd -- "$DIR/../.." && pwd -P)
-    case "$CARD" in
-        /media/OpenSamplOS|/media/OPENSAMPLOS) ;;
-        *) echo "Unexpected SD mount: $CARD" >&2; exit 1 ;;
+    # The package may be nested under SampleBoot's autorun/mods directory.
+    case "$DIR" in
+        /media/*/*) relative=${DIR#/media/}; CARD=/media/${relative%%/*} ;;
+        *) echo "Package is outside a microSD mount: $DIR" >&2; exit 1 ;;
     esac
     mountpoint -q "$CARD" || {
-        echo 'OpenSamplOS needs a mounted microSD named OpenSamplOS; stock left running' >&2
+        echo "microSD is not mounted at $CARD; stock left running" >&2
         exit 1
     }
 fi
@@ -46,6 +46,10 @@ FILES="sample-base restore-stock.sh"
 [ ! -f "$DIR/sd-update.sh" ] || FILES="$FILES sd-update.sh"
 (cd "$DIR" && cp $FILES "$RELEASE/")
 (cd "$DIR" && sha256sum $FILES) | (cd "$RELEASE" && sha256sum -c -)
+if [ "$APP" = opensampl ]; then
+    printf '%s' "$CARD" > "$RELEASE/sd-root"
+    if [ -f "$DIR/VERSION" ]; then cp "$DIR/VERSION" "$RELEASE/VERSION"; fi
+fi
 chmod 755 "$RELEASE/sample-base"
 "$RELEASE/sample-base" --self-test "$RELEASE/test.wav" || { echo 'Self-test failed; stock left running' >&2; exit 1; }
 OPTION=""

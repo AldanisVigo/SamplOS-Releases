@@ -2,8 +2,7 @@ SamplOS {version} for Akai MPC Sample
 =======================================
 
 Requires MPC Sample firmware 1.3.0.12 or the 1.4.0.8 launch test and a
-microSD card with the volume name OpenSamplOS. SamplOS uses that name to find its project storage.
-To keep your existing card setup, use a separate card for this release.
+microSD card. You can keep its existing volume name.
 
 1. Extract the ZIP on your computer.
 2. Copy the entire autorun folder to the top level of the card. Verify that
@@ -16,6 +15,14 @@ To keep your existing card setup, use a separate card for this release.
    Developer Mode. Accept the stock prompt to run the script. If the app
    does not start, check the card root and autorun folder for the boot log.
    Hardware compatibility on 1.4.0.8 is still being tested.
+
+Using SampleBoot
+----------------
+With SampleBoot installed, copy the ZIP's autorun folder and separate
+autorun.sh into a folder such as autorun/mods/SamplOS/ on the card.
+Leave SampleBoot's startup files at the card root. Select SamplOS in the
+SampleBoot menu. Keep OpenSampl and Expansions at the card root so projects,
+recordings, and expansion samples remain there when changing OS or version.
 
 SamplOS loads from the card into RAM. The launcher keeps its service
 and recovery files in RAM too. SamplOS uses the card for project files,

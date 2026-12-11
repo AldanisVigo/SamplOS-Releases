@@ -17,6 +17,9 @@ Use the firmware and card specified in README.txt. Extract the ZIP and copy its 
 
 Eject the card from the computer. With the MPC powered off, insert the card and turn it on.
 
+### Use SamplOS with SampleBoot
+Keep the card's current volume name. With SampleBoot installed, copy the ZIP's autorun folder and separate autorun.sh into autorun/mods/SamplOS/ on the card. Keep SampleBoot's own startup files at the card root. Start the MPC and select SamplOS from SampleBoot's menu. Keep OpenSampl and Expansions at the card root for projects, recordings and expansion samples. To update this installation, replace the SamplOS files inside its mod folder.
+
 ### Main screen
 ![The waveform and trim markers sit above the 16 pads. Sequence timing is on the left and CPU and memory are on the right.](manual-images/main.png)
 

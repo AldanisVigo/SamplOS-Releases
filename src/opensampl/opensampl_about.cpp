@@ -5,7 +5,8 @@
 #include <vigobeatz-logo.h>
 
 void OpenSamplApp::openAbout() {
-    const auto file = sampleStorageRoot().getChildFile("autorun/sample-base/VERSION");
+    auto file = juce::File::getSpecialLocation(juce::File::currentExecutableFile).getSiblingFile("VERSION");
+    if (!file.existsAsFile()) file = sampleStorageRoot().getChildFile("autorun/sample-base/VERSION");
     aboutVersion = {};
     if (file.existsAsFile() && file.getSize() <= 128)
         aboutVersion = file.loadFileAsString().trim().upToFirstOccurrenceOf(" ", false, false);

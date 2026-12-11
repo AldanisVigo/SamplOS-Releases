@@ -1439,7 +1439,7 @@ private:
     std::atomic<int> parameter {0};
     std::atomic<float> master {0.8f};
     // Project browser state lives on the control/service thread; UI reads snapshots.
-    const juce::File storageRootOverride;
+    const juce::File storageRoot;
     juce::File sdRoot() const;
     std::array<juce::File, 3> browserStorageRoots() const;
     bool isWritableProjectFile(const juce::File& file) const;
