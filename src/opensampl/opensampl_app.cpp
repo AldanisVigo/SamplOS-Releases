@@ -1639,6 +1639,28 @@ void OpenSamplApp::makeVoiceRoom(unsigned index, unsigned incomingCost) {
     }
 }
 
+namespace {
+struct PadColour {
+    const char* name;
+    Rgb bright;
+};
+constexpr std::array<PadColour, 9> padColours {{
+    {"DEFAULT", {0, 90, 127}},
+    {"RED", {127, 0, 0}},
+    {"ORANGE", {127, 42, 0}},
+    {"YELLOW", {127, 105, 0}},
+    {"GREEN", {0, 127, 0}},
+    {"TEAL", {0, 127, 85}},
+    {"BLUE", {0, 22, 127}},
+    {"PURPLE", {82, 0, 127}},
+    {"PINK", {127, 0, 65}},
+}};
+
+int64_t padLightTimeMs(std::chrono::steady_clock::time_point now) {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count();
+}
+} // namespace
+
 OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, bool fromSequencer, int pitch, int lengthTicks, int durationMicro, int arrangerTrack, int soundSequence, uint64_t arrangerClipId, bool progressionVoice, int instrumentPitch, int linkSourcePad, int notePan, opensampl::ChopSlice chop) {
     if (!velocity) return nullptr;
     const auto soundKit = soundSequence >= 0 && soundSequence < 128
@@ -1892,6 +1914,10 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
 
     voice.gain = float(!fromSequencer && fullLevelEnabled.load(std::memory_order_relaxed) ? 127u : velocity) / 127.0f;
     voice.active = voice.gain > 0;
+    if (voice.active && fromSequencer && soundSequence >= 0 &&
+        !mixExportActive.load(std::memory_order_relaxed)) {
+        padFlashUntilMs[pad].store(padLightTimeMs(Clock::now()) + 75, std::memory_order_relaxed);
+    }
     if (voice.active && voice.insertKit) {
         for (size_t fx = 0; fx < padInsertSlots; ++fx) {
             const auto& insert = (*voice.insertKit)[pad][fx];
@@ -5561,6 +5587,7 @@ void OpenSamplApp::finishPadCopy() {
         to.mono.store(from.mono.load());
         to.gated.store(from.gated.load()); to.muteGroup.store(from.muteGroup.load()); to.gain.store(from.gain.load());
         to.drumIcon.store(from.drumIcon.load());
+        to.padColour.store(from.padColour.load());
         to.linkedPad.store(from.linkedPad.load() == dest ? -1 : from.linkedPad.load());
         to.fadeIn.store(from.fadeIn.load()); to.fadeOut.store(from.fadeOut.load());
         to.articulation.store(from.articulation.load()); to.articulationRate.store(from.articulationRate.load());
@@ -5805,7 +5832,7 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
     COPY_PAD_FIELD(fadeIn); COPY_PAD_FIELD(fadeOut); COPY_PAD_FIELD(articulation);
     COPY_PAD_FIELD(mono); COPY_PAD_FIELD(articulationRate); COPY_PAD_FIELD(articulationHits);
     for (size_t i = 0; i < to.muteTargets.size(); ++i) to.muteTargets[i] = from.muteTargets[i].load();
-    COPY_PAD_FIELD(linkedPad); COPY_PAD_FIELD(muteGroup); COPY_PAD_FIELD(drumIcon); COPY_PAD_FIELD(muted); COPY_PAD_FIELD(reverse); COPY_PAD_FIELD(loop);
+    COPY_PAD_FIELD(linkedPad); COPY_PAD_FIELD(muteGroup); COPY_PAD_FIELD(drumIcon); COPY_PAD_FIELD(padColour); COPY_PAD_FIELD(muted); COPY_PAD_FIELD(reverse); COPY_PAD_FIELD(loop);
 #undef COPY_PAD_FIELD
     for (size_t j = 0; j < 17; ++j)
         to.chopPositions[j] = from.chopPositions[j].load();
@@ -5872,7 +5899,7 @@ void OpenSamplApp::captureSoundKit(int sequence) {
         COPY_FIELD(fadeIn); COPY_FIELD(fadeOut); COPY_FIELD(articulation);
         COPY_FIELD(articulationRate); COPY_FIELD(articulationHits);
         for (size_t j = 0; j < to.muteTargets.size(); ++j) to.muteTargets[j] = from.muteTargets[j].load();
-        COPY_FIELD(reverse); COPY_FIELD(loop); COPY_FIELD(linkedPad); COPY_FIELD(muteGroup); COPY_FIELD(drumIcon);
+        COPY_FIELD(reverse); COPY_FIELD(loop); COPY_FIELD(linkedPad); COPY_FIELD(muteGroup); COPY_FIELD(drumIcon); COPY_FIELD(padColour);
 #undef COPY_FIELD
         for (size_t j=0;j<17;++j) to.chopPositions[j]=from.chopPositions[j].load();
     }
@@ -5910,7 +5937,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
         RESTORE_FIELD(fadeIn); RESTORE_FIELD(fadeOut); RESTORE_FIELD(articulation);
         RESTORE_FIELD(articulationRate); RESTORE_FIELD(articulationHits);
         for (size_t j = 0; j < to.muteTargets.size(); ++j) to.muteTargets[j].store(from.muteTargets[j]);
-        RESTORE_FIELD(reverse); RESTORE_FIELD(loop); RESTORE_FIELD(linkedPad); RESTORE_FIELD(muteGroup); RESTORE_FIELD(drumIcon);
+        RESTORE_FIELD(reverse); RESTORE_FIELD(loop); RESTORE_FIELD(linkedPad); RESTORE_FIELD(muteGroup); RESTORE_FIELD(drumIcon); RESTORE_FIELD(padColour);
 #undef RESTORE_FIELD
         for (size_t j=0;j<17;++j) to.chopPositions[j].store(from.chopPositions[j]);
         to.stretchValues = from.stretchValues;
@@ -8577,6 +8604,19 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             if (sequenceEraseArmed) sequenceEraseArmed = false;
             else if (sequenceCopySource.load() != -1) sequenceCopySource.store(-1);
             else { sequenceSelector.store(false); page.store(seqReturnPage); }
+        }
+        return;
+    }
+    if (page.load() == 1 && editTab.load() == 2 && !event.syncing &&
+        is_control(event.input, SurfaceControl::K3)) {
+        const unsigned pad = unsigned(selectedPad.load());
+        const int colour = int(event.input.value) * int(padColours.size()) / 128;
+        if (slots[pad].padColour.exchange(colour) != colour) {
+            const int sequence = activePattern.load();
+            auto& kit = sequenceKits[size_t(sequence)];
+            if (!kit) captureSoundKitPad(sequence, pad, false);
+            (*kit)[pad].padColour = colour;
+            publishSequenceSoundKit(sequence);
         }
         return;
     }
@@ -11333,7 +11373,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
 }
 
-void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point) {
+void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     // The five-segment physical stereo meter follows the currently selected
     // mixer channel; outside the mixer it shows the final master output.
     float levelL = hardwareMasterPeakL.load(std::memory_order_relaxed);
@@ -11467,8 +11507,23 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point) {
         return;
     }
     const uint32_t active = session().held.load();
-    for (unsigned pad = 0; pad < 16; ++pad)
-        lights.pad(pad, active & (1u << pad) ? Rgb {0, 90, 127} : std::atomic_load(&slots[size_t(activeBank.load() * 16 + int(pad))].sample) ? Rgb {0, 12, 22} : Rgb {});
+    const unsigned bankStart = unsigned(activeBank.load()) * 16;
+    const int screen = page.load();
+    const bool showPlayback = (screen == 0 || screen == 7) && playing.load();
+    const auto timeMs = padLightTimeMs(now);
+    for (unsigned pad = 0; pad < 16; ++pad) {
+        const unsigned index = bankStart + pad;
+        const auto& slot = slots[index];
+        const int colour = slot.padColour.load();
+        const Rgb bright = padColours[size_t(colour)].bright;
+        const bool flashing = showPlayback &&
+            padFlashUntilMs[index].load(std::memory_order_relaxed) > timeMs;
+        Rgb light {};
+        if ((active & (1u << pad)) || flashing) light = bright;
+        else if (colour) light = {uint8_t(bright.r / 6), uint8_t(bright.g / 6), uint8_t(bright.b / 6)};
+        else if (std::atomic_load(&slot.sample)) light = {0, 12, 22};
+        lights.pad(pad, light);
+    }
 }
 
 bool OpenSamplApp::projectSaveBusy() const {
@@ -13125,6 +13180,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             if (editTab.load() == 2) {
                 controls[0] = "K1 FADE IN";
                 controls[1] = "K2 FADE OUT";
+                controls[2] = "K3 COLOR";
                 controls[5] = "B3 MUTE TARGETS";
             }
             if (editTab.load() >= 10) {
@@ -13870,7 +13926,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
              "SHIFT+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
              sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
              "FADE IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%   /   FADE OUT " +
-             juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%" :
+             juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%   /   COLOR " +
+             padColours[size_t(slot.padColour.load())].name :
              tab == 7 && sampleStretchMode != SampleStretchMode::Varispeed ? (sampleStretchTask.valid() ? "RENDERING STRETCH..." :
                  sampleStretchMessage.isNotEmpty() ? sampleStretchMessage :
                  tuneAnalysis.valid() ? "DETECTING KEY AND BPM..." :
@@ -16387,7 +16444,12 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.mono; });
     });
     const auto midiSnapshot = std::atomic_load(&midiPlayback);
-    const bool savesChopNotes = std::any_of(midiSnapshot->notes.begin(), midiSnapshot->notes.end(),
+    const bool savesPadColours = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+        return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
+            return pad.padColour != 0;
+        });
+    });
+    const bool savesChopNotes = savesPadColours || std::any_of(midiSnapshot->notes.begin(), midiSnapshot->notes.end(),
         [](const auto& note) { return note.chop.active(); });
     const bool savesExternalInstrument = std::any_of(sequenceInstruments.begin(), sequenceInstruments.end(), [](const auto& entry) {
         const auto instrument = std::atomic_load(&entry);
@@ -16432,7 +16494,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesChopNotes) out << "OPENSAMPL 58\n";
+    if (savesPadColours) out << "OPENSAMPL 59\n";
+    else if (savesChopNotes) out << "OPENSAMPL 58\n";
     else if (savesExternalInstrument) out << "OPENSAMPL 57\n";
     else if (savesInstrumentMixer) out << "OPENSAMPL 56\n";
     else if (savesGridV54) out << "OPENSAMPL 54\n";
@@ -16601,6 +16664,7 @@ bool OpenSamplApp::saveProject() {
                 out << ' ' << pad.fadeIn << ' ' << pad.fadeOut << ' ' << pad.muteTargets[0] << ' '
                     << pad.muteTargets[1] << ' ' << pad.articulation << ' ' << pad.articulationRate << ' ' << pad.articulationHits;
             if (savesGridV54 || savesPadMono) out << ' ' << int(pad.mono);
+            if (savesPadColours) out << ' ' << pad.padColour;
             out << '\n';
         }
     }
@@ -16989,7 +17053,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 58 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 59 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -17338,6 +17402,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                     if (!(in >> mono) || (mono != 0 && mono != 1)) return false;
                     pad.mono = mono != 0;
                 }
+                if (version >= 59 && (!(in >> pad.padColour) ||
+                    pad.padColour < 0 || size_t(pad.padColour) >= padColours.size())) return false;
                 if (!std::isfinite(pad.start) || !std::isfinite(pad.end) ||
                     pad.start<0 || pad.end>1 || pad.start>=pad.end ||
                     pad.chopCount<0 || pad.chopCount>16) return false;
@@ -17822,6 +17888,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         for (auto& mask : slot.muteTargets) mask.store(0);
         std::atomic_store(&sampleEq6Profiles[size_t(&slot - slots.data())], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
         slot.drumIcon.store(0);
+        slot.padColour.store(0);
         for(int i=0;i<=16;++i) slot.chopPositions[size_t(i)].store(version>=10 ? row.chopPositions[size_t(i)] : float(i)/float(row.chopCount));
     }
     for (size_t i = 0; i < loadedInstruments.size(); ++i)

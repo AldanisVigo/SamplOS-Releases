@@ -667,6 +667,8 @@ private:
     std::atomic<bool> chopMarkerSelected {true};
     int chopK1Last = -1, chopK3Last = -1, chopFaderLast = -1;
 
+    std::array<std::atomic<int64_t>, 128> padFlashUntilMs {};
+
     struct Slot {
         std::shared_ptr<const Sample> sample; // atomic_load/store across threads
         std::atomic<float> start {0.0f};
@@ -678,6 +680,7 @@ private:
         std::array<std::atomic<uint64_t>, 2> muteTargets {};
         std::atomic<int> articulation {0}, articulationRate {3}, articulationHits {3};
         std::atomic<int> drumIcon {0};
+        std::atomic<int> padColour {0};
         std::atomic<float> gain {1.0f};
         std::atomic<float> pan {0.0f};
         std::atomic<int> pitch {0}; // semitone offset, -24..+24
@@ -735,6 +738,7 @@ private:
         std::array<float,17> chopPositions {};
         std::array<int, 4> stretchValues = defaultStretchValues;
         bool mono = true;
+        int padColour = 0;
         PadAssignment() { for (int i=0;i<=16;++i) chopPositions[size_t(i)]=float(i)/16.0f; }
     };
     struct InsertCoeffs {

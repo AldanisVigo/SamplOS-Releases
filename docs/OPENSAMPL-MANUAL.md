@@ -187,6 +187,9 @@ Select PLAY MODE. Move the fader down or hold SHIFT and turn the encoder left fo
 
 Move the fader up or hold SHIFT and turn right for PAD HOLD. The note follows the pad hold, then releases when you let go. Try it for a sustained sound or a loop you want to play only while held.
 
+### PAD — Color individual pads
+Open Sample Edit, go to the PAD tab, tap a pad and turn K3 Color. The pad shows the selected color at low brightness. Choose Default to restore its usual lighting. Save the project to keep colors with each sequence's Sample Kit. On Main and in the Arranger, pads in the selected bank flash when their notes play.
+
 ### PAD — Set mute groups for chops
 Select MUTE GROUP and choose OFF or a group from 1 to 16. Set the same group on every slice that should cut the others off. For example, put slices on Pads 1–4 in group 1 and leave the kick on OFF. Tap Pad 1 then Pad 2 to hear the first slice stop. The kick can play alongside them.
 

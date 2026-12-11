@@ -203,7 +203,7 @@ bool OpenSamplApp::sameSoundKit(const SoundKit& a, const SoundKit& b) {
                         p.articulation, p.articulationRate, p.articulationHits, p.start, p.end, p.gain, p.pan, p.attack, p.decay, p.sustain, p.release,
                         p.eqLow, p.eqMid, p.eqHigh, p.modRate, p.modDepth, p.zoom, p.fineTune, p.stretch,
                         p.pitch, p.chopCount, p.chopMarker, p.muteGroup, p.drumIcon, p.linkedPad, p.gated, p.mono, p.muted, p.reverse,
-                        p.loop, p.chopPositions);
+                        p.loop, p.chopPositions, p.padColour);
     };
     return std::equal(a.begin(), a.end(), b.begin(),
         [&](const auto& left, const auto& right) { return fields(left) == fields(right); });
