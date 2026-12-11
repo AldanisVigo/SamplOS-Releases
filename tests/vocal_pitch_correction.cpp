@@ -203,6 +203,17 @@ int main() {
         const auto& expected = opensampl_scales::levelScales[opensampl_scales::selectableLevelScales[i]];
         assert(&scaleDefinition(stored) == &expected);
     }
+    const float c = panelControl(2, 0.f, 1.f);
+    assert(key(c) == 0 && panelControl(2, 11.f / 127.f, c) == c);
+    const float cSharp = panelControl(2, 12.f / 127.f, c);
+    assert(key(cSharp) == 1 && panelControl(2, 10.f / 127.f, cSharp) == cSharp);
+    assert(key(panelControl(2, 9.f / 127.f, cSharp)) == 0);
+    assert(panelControl(3, 7.f / 127.f, 0.f) == 0.f);
+    const float major = panelControl(3, 8.f / 127.f, 0.f);
+    assert(scale(major) == 1 && panelControl(3, 6.f / 127.f, major) == major);
+    assert(scale(panelControl(3, 1.f, major)) == int(scaleCount) - 1);
+    assert(panelControl(4, 65.f / 127.f, 64.f / 127.f) == 64.f / 127.f);
+    assert(panelControl(4, 66.f / 127.f, 64.f / 127.f) == 66.f / 127.f);
     assert(opensampl_fx::arrangerParameterCount(opensampl_fx::arrangerPitchEffect) == 6);
     for (int rate : {44100, 48000}) {
         const auto tuned = render(rate, false, 0.5f);

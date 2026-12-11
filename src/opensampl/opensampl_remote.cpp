@@ -346,8 +346,13 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp) {
             const auto slot = size_t((input ? arrangerInputFxSlot : arrangerChannelFxSlot).load());
             const int type = input ? arrangerInputFxType[slot].load() :
                 arrangerChannelFxType[mixerInsertEditorIndex(channel)][slot].load();
-            if (type != 9 && type != 2 && type != opensampl_fx::arrangerTapeEffect &&
-                (type == opensampl_fx::arrangerPitchEffect ? y < 178 : y >= 134)) {
+            if (type == opensampl_fx::arrangerPitchEffect) {
+                if (in(30, 174, 260, 14)) button = softKey(1);
+                else if (in(30, 95, 260, 76)) {
+                    const int cell = std::clamp((x - 12) / 99, 0, 2) + (y >= 133 ? 3 : 0);
+                    arrangerFxParameter.store(opensampl_pitch::panelParameters[size_t(cell)]);
+                }
+            } else if (type != 9 && type != 2 && type != opensampl_fx::arrangerTapeEffect && y >= 134) {
                 const int column = std::clamp((x - 11) / 99, 0, 2);
                 const int target = arrangerFxParameter.load() / 3 * 3 + column;
                 if (target < opensampl_fx::arrangerParameterCount(type)) arrangerFxParameter.store(target);

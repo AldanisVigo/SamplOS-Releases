@@ -13,4 +13,4 @@ class SharedInsertEditorTests(unittest.TestCase):
         self.assertEqual(CPP.count('auto drawCompressorEditor ='), 1)
         self.assertEqual(CPP.count('drawEq6Editor('), 3)
         self.assertEqual(CPP.count('drawCompressorEditor('), 2)
-        self.assertEqual(CPP.count('drawInsertEditorFrame(theme);'), 2)
+        self.assertEqual(CPP.count('drawInsertEditorFrame(theme);'), 3)

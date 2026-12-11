@@ -34,6 +34,28 @@ inline float scaleControl(float position) noexcept {
 inline const auto& scaleDefinition(float value) noexcept {
     return opensampl_scales::levelScales[opensampl_scales::selectableLevelScales[size_t(scale(value))]];
 }
+// Physical knob order for the normal and shifted rows.
+inline constexpr std::array<int, 6> panelParameters {{2, 4, 5, 3, 1, 0}};
+
+inline float panelControl(int parameter, float position, float previous) noexcept {
+    if (parameter == 2 || parameter == 3) {
+        const bool root = parameter == 2;
+        const int old = root ? key(previous) : scale(previous);
+        const int count = root ? 12 : int(opensampl_scales::selectableLevelScales.size());
+        const int next = std::min(int(position * float(count)), count - 1);
+        if (next == old) return previous;
+        // Require a physical step past the boundary to reject CC jitter.
+        constexpr float margin = 1.f / 127.f;
+        if (next > old && position < 1.f && position < float(old + 1) / count + margin)
+            return previous;
+        if (next < old && position > 0.f && position > float(old) / count - margin)
+            return previous;
+        return root ? (float(next) + .5f) / count : scaleControl(position);
+    }
+    return position > 0.f && position < 1.f && std::abs(position - previous) < 1.5f / 127.f
+        ? previous : position;
+}
+
 inline float speedMs(float value) noexcept {
     const float slow = 1.f - std::clamp(value, 0.f, 1.f);
     return 200.f * slow * slow;

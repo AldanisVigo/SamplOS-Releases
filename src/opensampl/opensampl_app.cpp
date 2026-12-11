@@ -10047,10 +10047,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 else if ((type == 5 || type == 6 || type == 7) && index - 2 < 3)
                     target = &arrangerTimeFxParams[input ? 33 : ch][fx][size_t(index - 2)];
                 if (target) {
-                    if (type == opensampl_fx::arrangerPitchEffect && index == 3) {
-                        const float value = opensampl_pitch::scaleControl(position);
-                        target->store(value);
-                        captureInsertAutomation(channel, int(fx), index, value);
+                    if (type == opensampl_fx::arrangerPitchEffect) {
+                        const float previous = target->load();
+                        const float value = opensampl_pitch::panelControl(index, position, previous);
+                        if (value != previous) {
+                            target->store(value);
+                            captureInsertAutomation(channel, int(fx), index, value);
+                        }
                     } else {
                         target->store(position);
                         captureInsertAutomation(channel, int(fx), index, position);
@@ -10202,19 +10205,22 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 return;
             }
         } else if (type == opensampl_fx::arrangerPitchEffect) {
-            int parameter = -1;
-            const bool shifted = shiftHeld.load();
-            if (is_control(event.input, SurfaceControl::K1)) parameter = shifted ? 3 : 2;
-            else if (is_control(event.input, SurfaceControl::K2)) parameter = shifted ? 1 : 4;
-            else if (is_control(event.input, SurfaceControl::K3)) parameter = shifted ? 0 : 5;
-            if (parameter >= 0) {
+            const int knob = is_control(event.input, SurfaceControl::K1) ? 0 :
+                is_control(event.input, SurfaceControl::K2) ? 1 :
+                is_control(event.input, SurfaceControl::K3) ? 2 : -1;
+            if (knob >= 0) {
+                const int parameter = opensampl_pitch::panelParameters[size_t(knob + (shiftHeld.load() ? 3 : 0))];
+                auto& target = parameter == 0 ? (input ? arrangerInputFxAmount[fx] : arrangerChannelFxAmount[channel][fx]) :
+                    parameter == 1 ? (input ? arrangerInputFxMix[fx] : arrangerChannelFxMix[channel][fx]) :
+                    arrangerPitchParams[input ? 33 : channel][fx][size_t(parameter - 2)];
+                const float previous = target.load();
                 const float position = float(std::clamp(int(event.input.value), 0, 127)) / 127.f;
-                const float value = parameter == 3 ? opensampl_pitch::scaleControl(position) : position;
-                if (parameter == 0) (input ? arrangerInputFxAmount[fx] : arrangerChannelFxAmount[channel][fx]).store(value);
-                else if (parameter == 1) (input ? arrangerInputFxMix[fx] : arrangerChannelFxMix[channel][fx]).store(value);
-                else arrangerPitchParams[input ? 33 : channel][fx][size_t(parameter - 2)].store(value);
-                arrangerFxParameter.store(parameter);
-                captureInsertAutomation(selected, int(fx), parameter, value);
+                const float value = opensampl_pitch::panelControl(parameter, position, previous);
+                if (value != previous) {
+                    target.store(value);
+                    arrangerFxParameter.store(parameter);
+                    captureInsertAutomation(selected, int(fx), parameter, value);
+                }
                 return;
             }
         }
@@ -11982,7 +11988,7 @@ void OpenSamplApp::draw(juce::Graphics& g) {
         readout.filterSampleRate = float(audio_rate);
         readout.tempo = usesArrangerPlayback(3) ? bpm.load() : tempoForSequence(audibleSequence());
         readout.bank = activeBank.load();
-        if (artworkType > 0 && opensampl_fx::drawOriginalFxPanel(g, artworkType,
+        if (artworkType > 0 && artworkType != opensampl_fx::arrangerPitchEffect && opensampl_fx::drawOriginalFxPanel(g, artworkType,
                 readout, depth, rate, enabled)) {
             const auto brass = juce::Colour(0xffdfb076);
             if (!opensampl_fx::hasDedicatedRackFaceplate(artworkType))
@@ -13374,7 +13380,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                             (parameter < count ? opensampl_fx::arrangerParameterLabel(type, parameter) : "-");
                     }
                 } else if (type == opensampl_fx::arrangerPitchEffect) {
-                    controls[4] = "B2 LISTEN";
+                    controls[4] = "B2 AUTO KEY";
                     controls[0] = "K1 KEY";
                     controls[1] = "K2 SPEED";
                     controls[2] = "K3 FORMANT";
@@ -14726,17 +14732,50 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     drawPreset();
                     return;
                 }
+                if (type == opensampl_fx::arrangerPitchEffect) {
+                    using namespace opensampl_pitch;
+                    drawInsertEditorFrame(theme);
+                    const auto& params = arrangerPitchParams[input ? 33 : channel][fx];
+                    static constexpr const char* roots[] = {"C", "C#", "D", "D#", "E", "F",
+                                                            "F#", "G", "G#", "A", "A#", "B"};
+                    const float formant = formantSemitones(params[3].load());
+                    const std::array<juce::String, 6> values {{
+                        juce::String(juce::roundToInt(amount * 100)) + "%",
+                        juce::String(juce::roundToInt(mix * 100)) + "%",
+                        roots[key(params[0].load())], scaleDefinition(params[1].load()).name,
+                        juce::String(speedMs(params[2].load()), 1) + " ms",
+                        formant == 0.f ? juce::String("Live") : juce::String(formant, 1) + " st"
+                    }};
+                    text("PITCH CORRECTION", 20, 78, 280, 14, 12, theme, juce::Justification::centred);
+                    for (int cell = 0; cell < int(panelParameters.size()); ++cell) {
+                        const int parameter = panelParameters[size_t(cell)];
+                        const int x = 12 + cell % 3 * 99;
+                        const int y = 95 + cell / 3 * 38;
+                        const bool active = parameter == arrangerFxParameter.load();
+                        const auto control = juce::String(cell >= 3 ? "S+K" : "K") + juce::String(cell % 3 + 1);
+                        text(control + " " + opensampl_fx::arrangerParameterLabel(type, parameter),
+                             x, y, 98, 13, 9, active ? theme : dim, juce::Justification::centred);
+                        text(values[size_t(parameter)], x, y + 13, 98, 20, 13, fg, juce::Justification::centred);
+                    }
+                    const bool currentAnalysis = pitchKeyChannel == selected && pitchKeySlot == int(fx) &&
+                        (!instrumentFx || activePattern.load() == pitchKeyInstrumentSequence);
+                    const auto hint = currentAnalysis && pitchKeyMessage.isNotEmpty() ? pitchKeyMessage :
+                        juce::String("PLAY THE BACKING TRACK");
+                    text("B2 AUTO KEY", 18, 174, 89, 14, 10, theme);
+                    text(hint, 109, 174, 193, 14, 9, fg);
+                    const auto& pitch = input ? arrangerInputFx.states[fx].pitch :
+                        (instrumentFx ? instrumentFxDisplayState(fx) : arrangerChannelFx[channel].states[fx]).pitch;
+                    drawPitchCorrectionMeter(bypassed || mix <= 0.f ? MeterReading{} : pitch.meter(),
+                                             bypassed, mix <= 0.f);
+                    drawPreset();
+                    return;
+                }
                 if (type == 9) opensampl_fx::drawEq6RackPlate(g);
                 else if (type == 2) opensampl_fx::drawCompressorRackPlate(g);
                 else drawInsertEditorFrame(theme);
                 if (type != 9 && type != 2) {
                     const auto title = juce::String(canonicalName(type)) + "  /  SLOT " + juce::String(focused + 1);
-                    juce::String mode;
-                    if (type == opensampl_fx::arrangerPitchEffect) {
-                        const float formant = arrangerPitchParams[input ? 33 : channel][fx][3].load();
-                        mode = opensampl_pitch::formantSemitones(formant) == 0.f ? "  /  LIVE" : "  /  FORMANT";
-                    }
-                    text(title + mode, 20, 79, 280, 10, 9, fg, juce::Justification::centred);
+                    text(title, 20, 79, 280, 10, 9, fg, juce::Justification::centred);
                 }
                 if (type == 9) {
                     const int selectedParam=std::clamp(arrangerFxParameter.load(),0,19);
@@ -14763,8 +14802,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     // presentation as Pad Inserts. Only live DSP parameters
                     // are included in the arranger adapter's count.
                     const int count = opensampl_fx::arrangerParameterCount(type);
-                    const bool hardware = type != opensampl_fx::arrangerPitchEffect && drawHardwarePanel();
-                    if (!hardware && type != opensampl_fx::arrangerPitchEffect)
+                    const bool hardware = drawHardwarePanel();
+                    if (!hardware)
                         opensampl_fx::drawInsertVisual(g, canonical, amount, mix, peak, bypassed);
                     drawInsertParameterBank(count, selected, theme,
                         [&](int i) -> float {
@@ -14772,8 +14811,6 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                             if (i == 1) return mix;
                             if (opensampl_fx::isAdvancedArrangerEffect(type))
                                 return arrangerAdvancedParams[input ? 33 : channel][fx][size_t(i - 2)].load();
-                            if (type == opensampl_fx::arrangerPitchEffect)
-                                return arrangerPitchParams[input ? 33 : channel][fx][size_t(i-2)].load();
                             return arrangerTimeFxParams[input ? 33 : channel][fx][size_t(i-2)].load();
                         },
                         [&](int i) { return juce::String(opensampl_fx::arrangerParameterLabel(type,i)); },
@@ -14785,31 +14822,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                             if (opensampl_fx::isAdvancedArrangerEffect(type))
                                 return advancedValueLabel(type, i, value,
                                     arrangerAdvancedParams[input ? 33 : channel][fx][1].load() >= .5f);
-                            if (type == opensampl_fx::arrangerPitchEffect) {
-                                static constexpr const char* keys[] = {"C", "C#", "D", "D#", "E", "F",
-                                                                         "F#", "G", "G#", "A", "A#", "B"};
-                                if (i == 2) return keys[opensampl_pitch::key(value)];
-                                if (i == 3) return opensampl_pitch::scaleDefinition(value).name;
-                                if (i == 4) return juce::String(opensampl_pitch::speedMs(value), 1) + " ms";
-                                if (i == 5) {
-                                    const float shift = opensampl_pitch::formantSemitones(value);
-                                    return shift == 0.f ? juce::String("LIVE") :
-                                        juce::String(shift, 1) + " st";
-                                }
-                            }
                             return juce::String(int(value * 100)) + "%";
-                        }, type == opensampl_fx::arrangerPitchEffect ? 6 : hardware ? 65 : 44);
-                }
-                if (type == opensampl_fx::arrangerPitchEffect) {
-                    const auto& pitch = input ? arrangerInputFx.states[fx].pitch :
-                        (instrumentFx ? instrumentFxDisplayState(fx) : arrangerChannelFx[channel].states[fx]).pitch;
-                    const bool bypassed = input ? arrangerInputFxBypass[fx].load() :
-                        arrangerChannelFxBypass[channel][fx].load();
-                    const auto keyHint = pitchKeyChannel == selected && pitchKeySlot == int(fx) &&
-                        pitchKeyMessage.isNotEmpty() ? pitchKeyMessage : juce::String("PLAY THE BACKING TRACK, THEN PRESS B2");
-                    text(keyHint, 18, 176, 284, 12, 9, dim, juce::Justification::centred);
-                    drawPitchCorrectionMeter(bypassed || mix <= 0.f ? opensampl_pitch::MeterReading{} :
-                        pitch.meter(), bypassed, mix <= 0.f);
+                        }, hardware ? 65 : 44);
                 }
                 drawPreset();
             } else {
