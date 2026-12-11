@@ -1898,7 +1898,8 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     if (!instrument && (!sample || !sample->frames() || (sound ? sound->muted : slots[pad].muted.load())))
         return nullptr;
     const bool mono = !instrument && (chop.active() || (sound ? sound->mono : slots[pad].mono.load(std::memory_order_relaxed)));
-    const bool padHold = !chop.active() && (sound ? sound->gated : slots[pad].gated.load(std::memory_order_relaxed));
+    const bool padHold = !chop.active() &&
+        ((layer && layer->keygroup) || (sound ? sound->gated : slots[pad].gated.load(std::memory_order_relaxed)));
     if (!layer) previousPitch = lastPitch();
     const unsigned glideFrames = portamentoMs > 0 && previousPitch != pitch
         ? std::max(1u, audio_rate * unsigned(portamentoMs) / 1000u) : 0u;
@@ -3901,7 +3902,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         if (sounding->instrument) sounding->synthLevelKey = hit.physicalKey;
                     }
                 }
-                const bool followsNote = hit.followPad ||
+                // Every tone of a held keygroup chord shares the physical
+                // trigger's gate. Keep this independent of the single-note
+                // origin used for portamento.
+                const bool keygroupGate = sounding && sounding->nativeKeygroup &&
+                    hit.duration < 0 && hit.physicalKey >= 0;
+                const bool followsNote = hit.followPad || keygroupGate ||
                     (sounding && sounding->noteOrigin == PadNoteOrigin::Levels);
                 if (sounding && followsNote) forVoiceStrike(*sounding, [&](Voice& member) {
                     member.synthLevelKey = hit.physicalKey;
@@ -3948,9 +3954,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         levelRecorded[w % levelRecordCapacity] = {source, hit.pitch, hit.velocity,
                             onset, pattern, std::max(256, hit.duration), clipId, false,
                             midiRenderTick.load(std::memory_order_relaxed) + uint64_t(timing.forward), requestedStop};
-                        const bool padHold = sounding && !levelInstrument && followsNote &&
+                        const bool padHold = keygroupGate || (sounding && !levelInstrument && followsNote &&
                             (sounding->soundKit ? (*sounding->soundKit)[size_t(source)].gated :
-                                                 slots[size_t(source)].gated.load(std::memory_order_relaxed));
+                                                 slots[size_t(source)].gated.load(std::memory_order_relaxed)));
                         if (sounding && (levelInstrument || padHold || sounding->noteOrigin == PadNoteOrigin::Levels) && hit.duration < 0) {
                             sounding->levelRecordPitch = sounding->instrument ? sounding->synthNote : hit.pitch;
                             sounding->synthRecordOnset = onset;
@@ -4288,7 +4294,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             const bool gatedPad = !voice.instrument && (sound ? sound->gated : control.gated);
             bool padReleased = false;
             if (!voice.instrument && voice.muteGroupFade < 0 && (voice.nativeKeygroup || ageSeconds >= .004) &&
-                (gatedPad || voice.noteOrigin == PadNoteOrigin::Levels)) {
+                (gatedPad || voice.nativeKeygroup || voice.noteOrigin == PadNoteOrigin::Levels)) {
                 const int levelKey = voice.synthLevelKey;
                 const bool released = levelKey >= 0 && voice.durationSeconds < 0.0
                     ? page.load(std::memory_order_relaxed) != 9 ||
