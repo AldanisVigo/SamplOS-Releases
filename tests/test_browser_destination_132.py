@@ -17,7 +17,7 @@ class BrowserDestination(unittest.TestCase):
         self.assertIn("if (browserForAudioTrack.load()) browserOpenOrLoad();", CPP)
         self.assertIn("audioClipImportRequest = AudioClipImportRequest{file, playlistTrack.load(), tick};", CPP)
         self.assertIn("importArrangerAudio(request->file, request->track, request->tick)", CPP)
-        self.assertIn("browserAssignments.push_back({pad, activePattern.load(), file});", CPP)
+        self.assertIn("browserAssignments.push_back({pad, activePattern.load(), file, sourceRoot});", CPP)
         self.assertIn("assignFile(unsigned(assignment.pad), assignment.file, true)", CPP)
 
     def test_tap_selects_and_auditions_pad_while_shift_previews_highlight(self):

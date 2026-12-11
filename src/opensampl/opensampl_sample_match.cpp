@@ -50,7 +50,8 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
     if (results) {
         for (const auto& sample : *results) {
             if (scan->cancel.load(std::memory_order_relaxed)) break;
-            if (!opensampl_browser::withinSource(sample.file, sample.root) || !sample.file.existsAsFile()) continue;
+            if (!sample.file.hasFileExtension("wav") ||
+                !opensampl_browser::withinSource(sample.file, sample.root) || !sample.file.existsAsFile()) continue;
             consider(sample, sample.file.getSize(), sample.file.getLastModificationTime().toMilliseconds());
         }
     } else if (opensampl_browser::withinSource(folder, root)) {

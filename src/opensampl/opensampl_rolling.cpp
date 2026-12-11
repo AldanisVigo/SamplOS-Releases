@@ -240,6 +240,7 @@ void OpenSamplApp::serviceRollingCapture() {
     for (size_t i = 0; i < destinations.size(); ++i) if (destinations[i]) {
         slots[i].mono.store(true);
         std::atomic_store(&slots[i].sample, sample);
+        std::atomic_store(&slots[i].keygroup, std::shared_ptr<const KeygroupProgram>{});
         slots[i].start.store(0.f);
         slots[i].end.store(1.f);
         captureSoundKitPad(sequence, unsigned(i), false);

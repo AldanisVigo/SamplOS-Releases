@@ -270,6 +270,7 @@ void OpenSamplApp::serviceStemSeparation() {
         slot.start.store(0.f); slot.end.store(1.f);
         slot.mono.store(true);
         std::atomic_store(&slot.sample, std::move(result.samples[i]));
+        std::atomic_store(&slot.keygroup, std::shared_ptr<const KeygroupProgram>{});
         captureSoundKitPad(stemSequence, unsigned(pad));
         assigned.add(padLabel(int(pad)));
     }

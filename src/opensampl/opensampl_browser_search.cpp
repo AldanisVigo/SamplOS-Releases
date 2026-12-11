@@ -6,7 +6,7 @@
 
 OpenSamplApp::BrowserSearchResults OpenSamplApp::searchBrowserSamples(
         std::array<juce::File, 3> roots, juce::String query,
-        const std::shared_ptr<std::atomic<bool>>& cancel) {
+        const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups) {
     BrowserSearchResults results;
     juce::StringArray words;
     words.addTokens(query.trim(), " \t\n\r", "");
@@ -21,9 +21,9 @@ OpenSamplApp::BrowserSearchResults OpenSamplApp::searchBrowserSamples(
             const auto name = file.getFileNameWithoutExtension();
             if (std::all_of(words.begin(), words.end(), [&](const auto& word) {
                     return name.containsIgnoreCase(word);
-                })) results.push_back({file, root});
+                }) && (file.hasFileExtension("wav") || isKeygroupProgram(file))) results.push_back({file, root});
             return true;
-        });
+        }, includeKeygroups);
     }
     if (cancel->load(std::memory_order_relaxed)) return {};
     std::sort(results.begin(), results.end(), [](const auto& left, const auto& right) {
@@ -77,7 +77,7 @@ void OpenSamplApp::serviceBrowserSearch() {
         browserSearchCancel = std::make_shared<std::atomic<bool>>(false);
         try {
             browserSearchWorker = std::async(std::launch::async, &OpenSamplApp::searchBrowserSamples,
-                                             browserStorageRoots(), browserSearchQuery, browserSearchCancel);
+                                             browserStorageRoots(), browserSearchQuery, browserSearchCancel, !browserForAudioTrack.load());
         } catch (const std::system_error&) {
             browserSearchError = "Could not start sample search";
         }
@@ -188,7 +188,7 @@ void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
         g.setFont(juce::Font(opensampl_display::type(size)));
         g.drawFittedText(value, x, y, w, h, juce::Justification::centredLeft, 1);
     };
-    label("Search Samples", 12, 5, 296, 25, 18.f, ink);
+    label("Search Samples & Keygroups", 12, 5, 296, 25, 18.f, ink);
     if (browserSearchEditing) {
         const auto& entry = browserSearchKeyboard;
         const auto value = juce::String::fromUTF8(entry.text.c_str());
@@ -220,11 +220,12 @@ void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
             g.setColour(selected);
             g.fillRoundedRectangle(9.f, float(y), 302.f, 18.f, 3.f);
         }
-        label(item.file.getFileNameWithoutExtension(), 13, y, 292, 17, 12.f, ink);
+        const auto name = (item.file.hasFileExtension("xpm") ? "[KG] " : "") + item.file.getFileNameWithoutExtension();
+        label(name, 13, y, 292, 17, 12.f, ink);
     }
     if (!count) {
         const auto status = browserSearchError.isNotEmpty() ? browserSearchError :
-            browserSearchResults ? juce::String("No matching WAV samples") : juce::String("Searching sample storage...");
+            browserSearchResults ? juce::String("No matching samples or keygroups") : juce::String("Searching sample storage...");
         label(status, 13, 91, 292, 24, 13.f, muted);
     }
     if (count) {
@@ -232,10 +233,10 @@ void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
         const auto path = item.file.getParentDirectory().getRelativePathFrom(item.root.getParentDirectory());
         label(path, 12, 171, 294, 13, 9.f, muted);
     }
-    juce::String status = count ? juce::String(browserSearchRow + 1) + " / " + juce::String(count) + " samples" : juce::String{};
+    juce::String status = count ? juce::String(browserSearchRow + 1) + " / " + juce::String(count) + " results" : juce::String{};
     if (arranger && audioClipImportError) status = audioClipImportError;
     if (const int loaded = browserAssignmentNotice.load(); !arranger && loaded)
-        status = loaded > 0 ? "Loaded to " + destination : "Could not load WAV";
+        status = loaded > 0 ? "Loaded to " + destination : "Could not load file";
     label(status, 12, 184, 296, 14, 10.f, accent);
     label("S+B1 Edit search      S+B3 Match results", 12, 199, 296, 14, 10.f, muted);
     label(arranger ? "B1 Back       B2 Preview       B3 Insert" : "B1 Back       B2 Preview       B3 Load",

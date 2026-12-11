@@ -12,11 +12,12 @@ class BrowserStorageRoots(unittest.TestCase):
     def test_folder_navigation_and_containment(self):
         for token in ('browserEnter()', 'browserBack()', 'browserWithin(', 'isSymbolicLink()', 'findFilesAndDirectories'):
             self.assertIn(token, SRC)
-    def test_assign_only_audio(self):
+    def test_assign_only_supported_browser_media(self):
         start = SRC.index("void OpenSamplApp::browserOpenOrLoad()")
         end = SRC.index("bool OpenSamplApp::browserBack()", start)
         handler = SRC[start:end]
-        guard = handler.index("if (!browserWav(file) || !opensampl_browser::withinSource(file, sourceRoot)) return;")
+        guard = handler.index("if (!opensampl_browser::withinSource(file, sourceRoot)) return;")
+        self.assertIn("if (!browserWav(file) && !keygroup) return;", handler)
         self.assertLess(guard, handler.index("browserAssignments.push_back"))
         self.assertIn("queueBrowserFile((*files)[index]);", handler)
         self.assertIn("queueBrowserFile(sample.file, sample.root);", (APP / "opensampl_sample_match.cpp").read_text())

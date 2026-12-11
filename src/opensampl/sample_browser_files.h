@@ -13,7 +13,7 @@ inline bool withinSource(const juce::File& file, const juce::File& root) {
 
 template <typename Visit>
 bool visitSamples(const juce::File& directory, const std::atomic<bool>& cancel, bool skipProjectData,
-                  Visit&& visit) {
+                  Visit&& visit, bool includePrograms = false) {
     const auto walk = [&](const auto& descend, const juce::File& folder) -> bool {
         for (const auto& entry : juce::RangedDirectoryIterator(folder, false, "*",
                 juce::File::findFilesAndDirectories, juce::File::FollowSymlinks::no)) {
@@ -27,8 +27,8 @@ bool visitSamples(const juce::File& directory, const std::atomic<bool>& cancel, 
                     name.equalsIgnoreCase("autorun") ||
                     (skipProjectData && name.endsWithIgnoreCase("_[ProjectData]"))) continue;
                 if (!descend(descend, file)) return false;
-            } else if (file.hasFileExtension("wav") && !name.endsWithIgnoreCase(".xpm.wav") &&
-                       !visit(entry)) return false;
+            } else if (((file.hasFileExtension("wav") && !name.endsWithIgnoreCase(".xpm.wav")) ||
+                        (includePrograms && file.hasFileExtension("xpm"))) && !visit(entry)) return false;
         }
         return true;
     };

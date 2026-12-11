@@ -91,6 +91,7 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
             stopGeneration.load(std::memory_order_relaxed)
         };
         voice->synthNote = recordedPitch;
+        voice->levelRecordPitch = recordedPitch;
         voice->synthRecordOnset = timing.tick;
         voice->synthRecordPattern = pattern;
         voice->synthRecordClip = clip;

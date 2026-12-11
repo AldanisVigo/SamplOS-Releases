@@ -38,7 +38,7 @@ bool flag(const juce::XmlElement& element, const char* key, bool fallback = fals
     return field.isEmpty() ? fallback : field == "1" || field.equalsIgnoreCase("true");
 }
 
-bool isDrumProgram(const juce::File& file) {
+bool hasProgramType(const juce::File& file, const juce::String& type) {
     juce::FileInputStream stream(file);
     if (!stream.openedOk() || file.getSize() > programLimit) return false;
     std::array<char, 4096> bytes {};
@@ -48,7 +48,7 @@ bool isDrumProgram(const juce::File& file) {
     const int start = prefix.indexOf("<Program ");
     if (start < 0) return false;
     const auto tag = prefix.substring(start).upToFirstOccurrenceOf(">", false, false);
-    return tag.containsIgnoreCase("type=\"Drum\"") || tag.containsIgnoreCase("type='Drum'");
+    return tag.containsIgnoreCase("type=\"" + type + "\"") || tag.containsIgnoreCase("type='" + type + "'");
 }
 
 std::vector<juce::File> packFiles(const juce::File& folder) {
@@ -78,6 +78,23 @@ bool previewFolder(const juce::File& file) {
 }
 } // namespace
 
+bool OpenSamplApp::isKeygroupProgram(const juce::File& file) {
+    return file.hasFileExtension("xpm") && hasProgramType(file, "Keygroup");
+}
+
+juce::File OpenSamplApp::keygroupPack(const juce::File& program, const juce::File& root) {
+    const auto expansions = root.getChildFile("Expansions");
+    if (program.isAChildOf(expansions)) {
+        const auto content = expansions.getChildFile("Content");
+        const auto parent = program.isAChildOf(content) ? content : expansions;
+        auto pack = program.getParentDirectory();
+        while (pack != parent && pack.getParentDirectory() != parent)
+            pack = pack.getParentDirectory();
+        return pack;
+    }
+    return program.getParentDirectory();
+}
+
 std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce::File& root) {
     std::vector<ExpansionPack> packs;
     if (!root.isDirectory() || root.isSymbolicLink()) return packs;
@@ -106,7 +123,7 @@ std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce
         for (const auto& file : files) {
             if (file.hasFileExtension("wav") && previewFolder(file))
                 previews.emplace(file.getFileName().toLowerCase(), file);
-            else if (file.hasFileExtension("xpm") && isDrumProgram(file))
+            else if (file.hasFileExtension("xpm") && (hasProgramType(file, "Drum") || isKeygroupProgram(file)))
                 programs.push_back(file);
         }
         if (programs.empty()) continue;
@@ -136,7 +153,7 @@ std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce
             }
         }
         for (const auto& program : programs) {
-            ExpansionKit kit {program.getFileNameWithoutExtension(), program, {}};
+            ExpansionKit kit {program.getFileNameWithoutExtension(), program, {}, isKeygroupProgram(program)};
             const auto direct = program.getSiblingFile(program.getFileName() + ".wav");
             if (inside(direct, root) && direct.existsAsFile()) kit.preview = direct;
             else {
@@ -177,9 +194,12 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
     if (!inside(request.program, request.root)) { result.status = "Kit file unavailable"; return result; }
     const auto xml = readXml(request.program, programLimit);
     const auto* program = xml && xml->hasTagName("MPCVObject") ? xml->getChildByName("Program") : nullptr;
-    const auto* instruments = program && program->getStringAttribute("type").equalsIgnoreCase("Drum") ?
+    const auto type = program ? program->getStringAttribute("type") : juce::String{};
+    const bool keygroup = type.equalsIgnoreCase("Keygroup");
+    const auto* instruments = program && (keygroup || type.equalsIgnoreCase("Drum")) ?
         program->getChildByName("Instruments") : nullptr;
-    if (!instruments) { result.status = "Unsupported drum program"; return result; }
+    if (!instruments) { result.status = "Unsupported MPC program"; return result; }
+    if (keygroup && !request.load && request.preparePads) return result;
 
     using AudioIndex = std::multimap<juce::String, juce::File>;
     AudioIndex audio, trimmedAudio;
@@ -206,7 +226,8 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         const auto path = value(layer, "SampleFile").replaceCharacter('\\', '/');
         if (path.isNotEmpty() && !juce::File::isAbsolutePath(path)) {
             const auto relative = programFolder.getChildFile(path);
-            if (inside(relative, request.pack) && relative.existsAsFile() && relative.hasFileExtension("wav"))
+            if (inside(relative, keygroup ? request.root : request.pack) &&
+                relative.existsAsFile() && relative.hasFileExtension("wav"))
                 return relative;
         }
         if (name.isEmpty()) name = path;
@@ -221,13 +242,23 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         return uniqueSample(trimmedFirst, trimmedLast);
     };
 
-    auto kit = readKit ? std::make_unique<SoundKit>() : nullptr;
+    auto kit = readKit && !keygroup ? std::make_unique<SoundKit>() : nullptr;
+    auto groups = keygroup && readKit ? std::make_shared<KeygroupProgram>() : nullptr;
+    if (groups) {
+        groups->program = request.program;
+        groups->pack = request.pack;
+    }
     std::map<juce::String, std::shared_ptr<const Sample>> decoded;
     size_t bytes = 0;
     for (const auto* instrument : instruments->getChildWithTagNameIterator("Instrument")) {
         const int pad = instrument->getIntAttribute("number", 0) - 1;
         const auto* sourceLayers = instrument->getChildByName("Layers");
-        if (pad < 0 || pad >= 128 || !sourceLayers) continue;
+        if ((!keygroup && (pad < 0 || pad >= 128)) || !sourceLayers ||
+            (keygroup && flag(*instrument, "Mute"))) continue;
+        if (groups && groups->zones.size() >= 128) {
+            result.status = "Too many keygroup zones";
+            return result;
+        }
         auto layers = std::make_shared<PadLayers>();
         layers->mode = LayerPlay(std::clamp(int(number(*instrument, "ZonePlay", 1.f, 0.f, 2.f)), 0, 2));
         PadAssignment assignment;
@@ -238,13 +269,13 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
             if (layerCount >= layers->layers.size()) { result.status = "More than four layers on one pad"; return result; }
             const auto file = resolve(*source);
             if (!readKit) {
-                if (!flag(*source, "Mute") && file != juce::File() && inside(file, request.pack)) {
+                if (!flag(*source, "Mute") && file != juce::File() && inside(file, keygroup ? request.root : request.pack)) {
                     result.preview = decodeWav(file, true, previewFrames);
                     if (result.preview) { result.status = "Pad sample preview"; return result; }
                 }
                 continue;
             }
-            if (file == juce::File() || !inside(file, request.pack)) {
+            if (file == juce::File() || !inside(file, keygroup ? request.root : request.pack)) {
                 result.status = "Missing or ambiguous WAV: " + value(*source, "SampleName");
                 return result;
             }
@@ -257,19 +288,42 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
             }
             auto& layer = layers->layers[layerCount];
             const float frames = float(sample->frames());
-            const float begin = number(*source, "SampleStart", 0.f, 0.f, frames - 1);
-            const float end = number(*source, "SampleEnd", 0.f, 0.f, frames);
+            const bool customSlice = keygroup && number(*source, "SliceIndex", 128.f, 0.f, 129.f) == 129.f;
+            const float begin = number(*source, customSlice ? "SliceStart" : "SampleStart", 0.f, 0.f, frames - 1);
+            const float end = number(*source, customSlice ? "SliceEnd" : "SampleEnd", 0.f, 0.f, frames);
             layer.start = begin / frames;
             layer.end = end > begin ? end / frames : 1.f;
             layer.gain = number(*source, "Volume", 1.f, 0.f, 2.f);
             layer.pan = number(*source, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f;
             layer.tune = number(*source, "TuneCoarse", 0.f, -36.f, 36.f) +
                          number(*source, "TuneFine", 0.f, -100.f, 100.f) / 100.f;
-            layer.low = int(number(*source, "VelStart", 0.f, 0.f, 127.f));
-            layer.high = int(number(*source, "VelEnd", 127.f, float(layer.low), 127.f));
+            layer.low = int(number(*source, "VelStart", number(*source, "LowVel", 0.f, 0.f, 127.f), 0.f, 127.f));
+            layer.high = int(number(*source, "VelEnd", number(*source, "HighVel", 127.f, float(layer.low), 127.f),
+                                    float(layer.low), 127.f));
+            if (keygroup) {
+                // MPC layers encode MIDI root notes as one-based values (61 = MIDI 60).
+                const float root = number(*source, "RootNote", 0.f, 0.f, 128.f);
+                if (root > 0.f) layer.tune += 61.f - root;
+                if (flag(*source, customSlice ? "SliceLoop" : "Loop")) {
+                    layer.loopBegin = size_t(number(*source, customSlice ? "SliceLoopStart" : "LoopStart",
+                                                   begin, begin, frames - 1));
+                    const float stop = end > begin ? end : frames;
+                    layer.loopEnd = customSlice ? size_t(stop) :
+                        size_t(number(*source, "LoopEnd", stop, 0.f, stop));
+                    if (layer.loopEnd <= layer.loopBegin + 1) layer.loopEnd = 0;
+                }
+                layer.tune += number(*instrument, "TuneCoarse", 0.f, -36.f, 36.f) +
+                              number(*instrument, "TuneFine", 0.f, -100.f, 100.f) / 100.f;
+                layer.gain *= number(*instrument, "Volume", 1.f, 0.f, 2.f);
+                layer.pan = std::clamp(layer.pan + number(*instrument, "Pan", .5f, 0.f, 1.f) * 2.f - 1.f, -1.f, 1.f);
+            }
             layer.muted = flag(*source, "Mute");
             layer.reverse = number(*source, "Direction", 0.f, 0.f, 2.f) == 1.f;
-            if (layerCount++ == 0) {
+            if (groups) {
+                layer.sample = sample;
+                if (!groups->firstSample && !layer.muted) groups->firstSample = sample;
+                ++layerCount;
+            } else if (layerCount++ == 0) {
                 assignment.sample = sample;
                 assignment.start = layer.start;
                 assignment.end = layer.end;
@@ -277,6 +331,12 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
             } else layer.sample = sample;
         }
         if (!layerCount) continue;
+        if (groups) {
+            const int low = int(number(*instrument, "LowNote", 0.f, 0.f, 127.f));
+            const int high = int(number(*instrument, "HighNote", 127.f, float(low), 127.f));
+            groups->zones.push_back({low, high, std::move(*layers)});
+            continue;
+        }
         if ((*kit)[size_t(pad)].sample) { result.status = "Duplicate pad in drum program"; return result; }
         assignment.layers = std::move(layers);
         assignment.gain = number(*instrument, "Volume", 1.f, 0.f, 2.f);
@@ -291,6 +351,13 @@ OpenSamplApp::ExpansionMedia OpenSamplApp::readExpansion(const ExpansionRequest&
         (*kit)[size_t(pad)] = std::move(assignment);
         ++result.pads;
         if (layerCount > 1) ++result.layeredPads;
+    }
+    if (groups) {
+        if (groups->firstSample) {
+            result.keygroup = std::move(groups);
+            result.status = "Keygroup ready";
+        } else result.status = "No playable keygroup samples";
+        return result;
     }
     if (result.pads) result.kit = std::move(kit);
     else result.status = readKit ? "No mapped WAV pads in kit" : "No playable preview";

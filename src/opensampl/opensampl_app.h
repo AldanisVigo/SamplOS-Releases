@@ -684,6 +684,7 @@ private:
         float start = 0.f, end = 1.f, gain = 1.f, pan = 0.f, tune = 0.f;
         int low = 0, high = 127;
         bool muted = false, reverse = false;
+        size_t loopBegin = 0, loopEnd = 0;
     };
     static constexpr int maxPortamentoMs = 500;
     enum class PadNoteOrigin : uint8_t { Sequence, Levels, External, Other };
@@ -713,6 +714,18 @@ private:
         LayerPlay mode = LayerPlay::Velocity;
         std::array<PadLayer, 4> layers;
     };
+    struct KeygroupZone {
+        int low = 0, high = 127;
+        PadLayers samples;
+    };
+    struct KeygroupProgram {
+        juce::File program, pack;
+        std::vector<KeygroupZone> zones;
+        std::shared_ptr<const Sample> firstSample;
+    };
+    bool installKeygroup(unsigned pad, int sequence, std::shared_ptr<const KeygroupProgram>);
+    static bool isKeygroupProgram(const juce::File&);
+    static juce::File keygroupPack(const juce::File& program, const juce::File& root);
     bool padLayersOpen = false;
     int padLayerRow = 0;
     std::array<bool, 16> padLayerConsumed {};
@@ -727,6 +740,7 @@ private:
     struct Slot {
         std::shared_ptr<const Sample> sample; // atomic_load/store across threads
         std::shared_ptr<const PadLayers> layers; // atomic_load/store across threads
+        std::shared_ptr<const KeygroupProgram> keygroup;
         std::atomic<float> start {0.0f};
         std::atomic<float> end {1.0f};
         std::atomic<bool> gated {false}, mono {true};
@@ -783,6 +797,7 @@ private:
     const Slot* stagedChopTune(unsigned source, unsigned slice, int mode) const;
 
     struct PadAssignment {
+        std::shared_ptr<const KeygroupProgram> keygroup;
         std::shared_ptr<const Sample> sample;
         std::shared_ptr<const PadLayers> layers;
         std::shared_ptr<const opensampl_input_fx::PadEq6> eq6;
@@ -1084,6 +1099,7 @@ private:
         double position = 0.0;
         double increment = 1.0;
         double glideTarget = 1.0, glideFactor = 1.0;
+        size_t sampleLoopBegin = 0, sampleLoopEnd = 0;
         double noteEndAge = -1.0;
         unsigned glideFrames = 0;
         unsigned layerIndex = 0;
@@ -1584,7 +1600,7 @@ private:
     opensampl_lyrics::Editor browserSearchKeyboard {64};
     juce::String browserSearchQuery, browserSearchError;
     static BrowserSearchResults searchBrowserSamples(std::array<juce::File, 3> roots, juce::String query,
-                                                     const std::shared_ptr<std::atomic<bool>>& cancel);
+                                                     const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups = true);
     bool browserSearchSurface(const SurfaceEvent&);
     void serviceBrowserSearch();
     void drawBrowserSearch(juce::Graphics&);
@@ -1632,6 +1648,7 @@ private:
     struct ExpansionKit {
         juce::String name;
         juce::File program, preview;
+        bool keygroup = false;
     };
     struct ExpansionPack {
         juce::String name;
@@ -1643,11 +1660,13 @@ private:
         bool audition = false, load = false, preparePads = false;
         int sequence = 0;
         unsigned revision = 0;
+        int destinationPad = 0;
     };
     struct ExpansionMedia {
         juce::Image artwork;
         std::shared_ptr<const Sample> preview;
         std::unique_ptr<SoundKit> kit;
+        std::shared_ptr<const KeygroupProgram> keygroup;
         juce::String status;
         int pads = 0;
         int layeredPads = 0;
@@ -1721,7 +1740,7 @@ private:
     std::shared_ptr<const std::vector<juce::File>> browserFiles =
         std::make_shared<const std::vector<juce::File>>();
     std::atomic<int> browserIndex {0};
-    struct BrowserAssignment { int pad; int pattern; juce::File file; };
+    struct BrowserAssignment { int pad; int pattern; juce::File file, root; };
     std::deque<BrowserAssignment> browserAssignments; // guarded by insertAutomationMutex
     std::atomic<int> browserAssignmentNotice {0}; // signed one-based destination: success/failure
     std::atomic<bool> browserForAudioTrack {false};

@@ -114,6 +114,7 @@ void OpenSamplApp::serviceFlatten() {
         slot.chopMarker.store(count - std::clamp(slot.chopMarker.load(), 1, count - 1));
     }
     std::atomic_store(&slot.sample, std::move(output));
+    std::atomic_store(&slot.keygroup, std::shared_ptr<const KeygroupProgram>{});
     captureSoundKitPad(flattenSequence, pad);
     typedDrumParametersDirty.store(true, std::memory_order_release);
     flattenPad = -1;

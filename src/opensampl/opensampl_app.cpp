@@ -1005,7 +1005,8 @@ void OpenSamplApp::scanBrowser() {
         for (const auto& entry : found) {
             // Do not follow symbolic links out of the selected storage root.
             if (entry.isSymbolicLink() || !browserWithin(entry, browserRoot)) continue;
-            if (entry.isDirectory() || browserWav(entry)) updated->push_back(entry);
+            if (entry.isDirectory() || browserWav(entry) ||
+                (!browserForAudioTrack.load() && isKeygroupProgram(entry))) updated->push_back(entry);
         }
         std::sort(updated->begin(), updated->end(), [](const juce::File& a, const juce::File& b) {
             if (a.isDirectory() != b.isDirectory()) return a.isDirectory();
@@ -1127,7 +1128,9 @@ void OpenSamplApp::queueBrowserFile(const juce::File& file) {
 }
 
 void OpenSamplApp::queueBrowserFile(const juce::File& file, const juce::File& sourceRoot) {
-    if (!browserWav(file) || !opensampl_browser::withinSource(file, sourceRoot)) return;
+    if (!opensampl_browser::withinSource(file, sourceRoot)) return;
+    const bool keygroup = !browserForAudioTrack.load() && isKeygroupProgram(file);
+    if (!browserWav(file) && !keygroup) return;
     if (browserForAudioTrack.load()) {
         const int64_t tick = playing.load() ? midiAbsoluteTick.load() :
             int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
@@ -1140,7 +1143,7 @@ void OpenSamplApp::queueBrowserFile(const juce::File& file, const juce::File& so
         browserAssignmentNotice.store(-pad - 1);
         return;
     }
-    browserAssignments.push_back({pad, activePattern.load(), file});
+    browserAssignments.push_back({pad, activePattern.load(), file, sourceRoot});
 }
 
 bool OpenSamplApp::browserBack() {
@@ -1255,11 +1258,32 @@ bool OpenSamplApp::assignFile(unsigned pad, const juce::File& file, bool recordH
     EditHistoryScope history(*this, recordHistory);
     slots[pad].mono.store(true);
     std::atomic_store(&slots[pad].layers, std::shared_ptr<const PadLayers>{});
+    std::atomic_store(&slots[pad].keygroup, std::shared_ptr<const KeygroupProgram>{});
     std::atomic_store(&slots[pad].sample, sample);
     slots[pad].start.store(0); slots[pad].end.store(1);
     // Only this pad changed. Never overwrite other pads in this sequence.
     captureSoundKitPad(activePattern.load(std::memory_order_relaxed), pad);
     publishTypedDrumKit();
+    return true;
+}
+
+bool OpenSamplApp::installKeygroup(unsigned pad, int sequence, std::shared_ptr<const KeygroupProgram> program) {
+    if (!program || !program->firstSample || pad >= slots.size()) return false;
+    std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+    if (sequence != activePattern.load() || editTakeActive() || captureState.load() != 0 ||
+        std::atomic_load(&sequenceInstruments[size_t(sequence)])) return false;
+    EditHistoryScope history(*this);
+    auto& slot = slots[pad];
+    std::atomic_store(&slot.layers, std::shared_ptr<const PadLayers>{});
+    std::atomic_store(&slot.sample, program->firstSample);
+    std::atomic_store(&slot.keygroup, std::move(program));
+    slot.start.store(0.f);
+    slot.end.store(1.f);
+    slot.gated.store(true);
+    slot.mono.store(false);
+    slot.loop.store(false);
+    captureSoundKitPad(sequence, pad);
+    selectedPad.store(int(pad));
     return true;
 }
 
@@ -1378,6 +1402,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         auto& slot = slots[firstPad + i];
         std::atomic_store(&slot.sample, pitchedSlices[i] ? pitchedSlices[i] : sample);
         std::atomic_store(&slot.layers, std::shared_ptr<const PadLayers>{});
+        std::atomic_store(&slot.keygroup, std::shared_ptr<const KeygroupProgram>{});
         const float begin = i == 0 ? sliceEdges[i] :
             trimMarkerPosition(int(chopFrame(sliceEdges[i], sample->frames())), int(sample->frames()), true);
         const float end = i + 1 == count ? sliceEdges[i + 1] :
@@ -1751,7 +1776,54 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         return rememberGlidePitch({arrangerClipId, midiPort, stopGeneration.load(std::memory_order_relaxed),
                                   pad, instrumentSequence, arrangerTrack, midiChannel, noteOrigin}, pitch);
     };
+    const auto keygroup = !instrument && !chop.active() ?
+        (sound ? sound->keygroup : std::atomic_load(&slots[pad].keygroup)) : nullptr;
     if (!instrument && !chop.active() && !layer) {
+        if (keygroup) {
+            previousPitch = lastPitch();
+            if (++layerStrikeCounter == 0) ++layerStrikeCounter;
+            const auto strike = layerStrikeCounter;
+            auto& cycle = layerCycle[size_t(std::clamp(instrumentSequence, 0, 127))][pad];
+            bool advanceCycle = false;
+            Voice* lead = nullptr;
+            for (size_t index = 0; index < keygroup->zones.size(); ++index) {
+                const auto& zone = keygroup->zones[index];
+                if (pitch < zone.low || pitch > zone.high) continue;
+                std::array<unsigned, 4> eligible {};
+                unsigned count = 0;
+                for (unsigned i = 0; i < zone.samples.layers.size(); ++i) {
+                    const auto& candidate = zone.samples.layers[i];
+                    if (!candidate.sample || candidate.muted) continue;
+                    if (zone.samples.mode == LayerPlay::Velocity &&
+                        (int(velocity) < candidate.low || int(velocity) > candidate.high)) continue;
+                    eligible[count++] = i;
+                }
+                if (!count) continue;
+                unsigned first = 0, last = count;
+                if (zone.samples.mode == LayerPlay::Cycle) {
+                    first = unsigned(cycle % count);
+                    last = first + 1;
+                    advanceCycle = true;
+                } else if (zone.samples.mode == LayerPlay::Random) {
+                    layerRandom ^= layerRandom << 13;
+                    layerRandom ^= layerRandom >> 17;
+                    layerRandom ^= layerRandom << 5;
+                    first = unsigned(layerRandom % count);
+                    last = first + 1;
+                }
+                for (unsigned n = first; n < last; ++n) {
+                    const auto i = eligible[n];
+                    auto* voice = startVoice(pad, velocity, fromSequencer, pitch, lengthTicks, durationMicro,
+                                             arrangerTrack, soundSequence, arrangerClipId, progressionVoice,
+                                             instrumentPitch, linkSourcePad, notePan, chop, &zone.samples.layers[i],
+                                             true, !lead, strike, noteOrigin, unsigned(index * 4 + i),
+                                             midiPort, midiChannel, previousPitch);
+                    if (!lead) lead = voice;
+                }
+            }
+            if (advanceCycle) ++cycle;
+            return lead;
+        }
         const auto layered = sound ? sound->layers : std::atomic_load(&slots[pad].layers);
         if (layered) {
             std::array<unsigned, 4> eligible {};
@@ -1998,10 +2070,13 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.extraLayer = extraLayer;
     voice.layerStrike = layerStrike;
     voice.layerIndex = layerIndex;
-    voice.noteOrigin = portamentoMs ? noteOrigin : PadNoteOrigin::Other;
+    voice.noteOrigin = portamentoMs || (keygroup && noteOrigin == PadNoteOrigin::Levels) ?
+        noteOrigin : PadNoteOrigin::Other;
     voice.noteEndAge = noteDuration * audio_rate;
     voice.glideFrames = glideFrames;
     voice.glideTarget = increment;
+    voice.sampleLoopBegin = layer ? layer->loopBegin : 0;
+    voice.sampleLoopEnd = layer ? layer->loopEnd : 0;
     voice.articulation = voice.instrument || voice.chop ? 0 : sound ? sound->articulation : slots[pad].articulation.load(std::memory_order_relaxed);
     voice.articulationHits = 0;
     voice.articulationNext = voice.articulationPeriod = 0;
@@ -2178,8 +2253,18 @@ void OpenSamplApp::servicePreview() {
             root = voice.page == 4 ? sdRoot() : request->sourceRoot != juce::File() ? request->sourceRoot : browserRoot;
         }
         const auto& file = request->file;
-        if (opensampl_browser::withinSource(file, root) && browserWav(file))
-            voice.sample = decodeWav(file, voice.page == 4);
+        if (opensampl_browser::withinSource(file, root)) {
+            if (browserWav(file)) voice.sample = decodeWav(file, voice.page == 4);
+            else if (voice.page == 5 && isKeygroupProgram(file)) {
+                ExpansionRequest preview;
+                preview.root = root;
+                preview.pack = keygroupPack(file, root);
+                preview.program = file;
+                preview.preview = file.getSiblingFile(file.getFileName() + ".wav");
+                preview.audition = true;
+                voice.sample = readExpansion(preview).preview;
+            }
+        }
         if (voice.sample) voice.end = voice.sample->frames();
     }
     auto status = ProjectPreviewStatus::Idle;
@@ -4144,6 +4229,16 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     --voice.articulationHits;
                 }
             }
+            const bool zoneLoop = voice.sampleLoopEnd > voice.sampleLoopBegin + 1;
+            if (zoneLoop && !voice.reverse && voice.position >= double(voice.sampleLoopEnd)) {
+                const double length = double(voice.sampleLoopEnd - voice.sampleLoopBegin);
+                voice.position = double(voice.sampleLoopBegin) +
+                    std::fmod(voice.position - double(voice.sampleLoopEnd), length);
+            } else if (zoneLoop && voice.reverse && voice.position < double(voice.sampleLoopBegin)) {
+                const double length = double(voice.sampleLoopEnd - voice.sampleLoopBegin);
+                voice.position = double(voice.sampleLoopEnd - 1) -
+                    std::fmod(double(voice.sampleLoopBegin) - voice.position, length);
+            }
             const bool sampleEnded = !voice.instrument &&
                 (voice.position < double(voice.begin) || voice.position >= double(voice.end)) &&
                 (voice.chop || !(sound ? sound->loop : control.loop));
@@ -4211,7 +4306,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     voice.position = voice.reverse ? double(voice.end - 1) : double(voice.begin);
                 }
                 const size_t index = size_t(voice.position);
-                const size_t next = std::min(index + 1, voice.end - 1);
+                const size_t next = zoneLoop && !voice.reverse && index + 1 == voice.sampleLoopEnd ?
+                    voice.sampleLoopBegin : std::min(index + 1, voice.end - 1);
                 const float fraction = float(voice.position - double(index));
                 const auto& data = voice.sample->stereo;
                 const float a = sound ? std::max(.001f,sound->attack) : control.attack;
@@ -4222,7 +4318,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
                 const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
                 const float release = sound ? std::max(.001f,sound->release) : control.release;
-                const float tail = !voice.chop && (sound ? sound->loop : slot.loop.load(std::memory_order_relaxed)) ? 1.0f : std::clamp(float(remainingSeconds / release), 0.0f, 1.0f);
+                const float tail = (zoneLoop || (!voice.chop && (sound ? sound->loop : control.loop))) ? 1.0f : std::clamp(float(remainingSeconds / release), 0.0f, 1.0f);
                 const float fadeIn = sound ? sound->fadeIn : control.fadeIn;
                 const float fadeOut = sound ? sound->fadeOut : control.fadeOut;
                 float fade = 1.f;
@@ -5515,7 +5611,7 @@ void OpenSamplApp::changeParameter(int delta) {
             if (nextIndex != oldIndex && browserAutoPreview.load(std::memory_order_relaxed) &&
                 browserDirectory != juce::File()) {
                 const auto& file = (*files)[size_t(nextIndex)];
-                if (browserWav(file) && !file.isSymbolicLink() && browserWithin(file, browserRoot)) {
+                if ((browserWav(file) || isKeygroupProgram(file)) && !file.isSymbolicLink() && browserWithin(file, browserRoot)) {
                     requestFilePreview(file);
                 } else {
                     // A directory or other non-audio entry must not keep playing the last sound.
@@ -5807,6 +5903,7 @@ void OpenSamplApp::finishPadCopy() {
         to.stretchValues = from.stretchValues;
         std::atomic_store(&sampleEq6Profiles[size_t(dest)], std::atomic_load(&sampleEq6Profiles[size_t(source)]));
         std::atomic_store(&to.sample, sample);
+        std::atomic_store(&to.keygroup, std::atomic_load(&from.keygroup));
         std::atomic_store(&to.layers, std::atomic_load(&from.layers));
         captureSoundKitPad(activePattern.load(), unsigned(dest));
     }
@@ -6018,6 +6115,7 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
     auto& to = (*sequenceKits[size_t(sequence)])[pad];
     to.sample = std::atomic_load(&from.sample);
     to.layers = std::atomic_load(&from.layers);
+    to.keygroup = std::atomic_load(&from.keygroup);
     to.eq6 = std::atomic_load(&sampleEq6Profiles[pad]);
     to.stretchValues = from.stretchValues;
 #define COPY_PAD_FIELD(f) to.f = from.f.load()
@@ -6087,6 +6185,7 @@ void OpenSamplApp::captureSoundKit(int sequence) {
         const auto& from=slots[i]; auto& to=kit[i];
         to.sample=std::atomic_load(&from.sample);
         to.layers=std::atomic_load(&from.layers);
+        to.keygroup=std::atomic_load(&from.keygroup);
         to.eq6=std::atomic_load(&sampleEq6Profiles[i]);
         to.stretchValues=from.stretchValues;
 #define COPY_FIELD(f) to.f=from.f.load()
@@ -6143,6 +6242,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
         std::atomic_store(&sampleEq6Profiles[i], from.eq6);
         std::atomic_store(&to.sample,from.sample);
         std::atomic_store(&to.layers,from.layers);
+        std::atomic_store(&to.keygroup,from.keygroup);
     }
     publishTypedDrumKit();
 }
@@ -9115,6 +9215,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const int target = clearPadConfirm.exchange(-1);
                 if (target >= 0 && target < 128) {
                     std::atomic_store(&slots[size_t(target)].sample, std::shared_ptr<const Sample>{});
+                    std::atomic_store(&slots[size_t(target)].keygroup, std::shared_ptr<const KeygroupProgram>{});
                     std::atomic_store(&slots[size_t(target)].layers, std::shared_ptr<const PadLayers>{});
                     held[size_t(target)].store(false, std::memory_order_release);
                     trigger[size_t(target)].store(0, std::memory_order_release);
@@ -9188,12 +9289,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             requestPadPreview(destination);
             return;
         }
-        if (browserSelectedAudio()) {
+        {
             const auto files = std::atomic_load(&browserFiles);
             const int index = browserIndex.load();
             if (index >= 0 && size_t(index) < files->size()) {
                 const auto file = (*files)[size_t(index)];
-                if (browserWithin(file, browserRoot) && !file.isSymbolicLink()) {
+                if ((browserSelectedAudio() || (!browserForAudioTrack.load() && isKeygroupProgram(file))) &&
+                    browserWithin(file, browserRoot) && !file.isSymbolicLink()) {
                     // Chromatic browser keyboard: pad 8 is the original pitch.
                     requestFilePreview(file, std::exp2(double(event.pad - 7) / 12.0));
                 }
@@ -11237,7 +11339,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 5) browserBack();
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 5) {
         if (browserForAudioTrack.load()) browserOpenOrLoad();
-        else browserEnter();
+        else if (!browserEnter()) {
+            const auto files = std::atomic_load(&browserFiles);
+            const auto row = size_t(browserIndex.load());
+            if (row < files->size() && isKeygroupProgram((*files)[row])) requestFilePreview((*files)[row]);
+        }
     }
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 1) {
         if (editTab.load() >= 10) { sampleEditToolsReturnPage = 0; sampleEditToolsOpen.store(true); }
@@ -16781,7 +16887,10 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.mono; });
     });
     const auto midiSnapshot = std::atomic_load(&midiPlayback);
-    const bool savesPortamento = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const bool savesKeygroups = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+        return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return bool(pad.keygroup); });
+    });
+    const bool savesPortamento = savesKeygroups || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.portamentoMs > 0; });
     });
     const bool savesLayers = savesPortamento || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
@@ -16837,7 +16946,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesPortamento) out << "OPENSAMPL 61\n";
+    if (savesKeygroups) out << "OPENSAMPL 62\n";
+    else if (savesPortamento) out << "OPENSAMPL 61\n";
     else if (savesLayers) out << "OPENSAMPL 60\n";
     else if (savesPadColours) out << "OPENSAMPL 59\n";
     else if (savesChopNotes) out << "OPENSAMPL 58\n";
@@ -16868,7 +16978,7 @@ bool OpenSamplApp::saveProject() {
             << slot.pan << ' ' << slot.gated << ' ' << slot.muted << ' ' << slot.pitch
             << ' ' << slot.reverse << ' ' << slot.loop;
         const auto sample = slot.sample;
-        out << ' ' << std::quoted(sample ? serializeProjectMedia(sample->path.toStdString()) : std::string{})
+        out << ' ' << std::quoted(sample && !slot.keygroup ? serializeProjectMedia(sample->path.toStdString()) : std::string{})
             << ' ' << slot.attack << ' ' << slot.decay << ' ' << slot.sustain << ' ' << slot.release
             << ' ' << slot.eqLow << ' ' << slot.eqMid << ' ' << slot.eqHigh
             << ' ' << slot.modRate << ' ' << slot.modDepth << ' ' << slot.stretch
@@ -16987,7 +17097,7 @@ bool OpenSamplApp::saveProject() {
         out << int(kit != nullptr) << '\n';
         if (!kit) continue;
         for (const auto& pad : *kit) {
-            out << std::quoted(pad.sample ? serializeProjectMedia(pad.sample->path.toStdString()) : std::string{})
+            out << std::quoted(pad.sample && !pad.keygroup ? serializeProjectMedia(pad.sample->path.toStdString()) : std::string{})
                 << ' ' << pad.start << ' ' << pad.end << ' ' << pad.gain << ' ' << pad.pan
                 << ' ' << pad.attack << ' ' << pad.decay << ' ' << pad.sustain << ' ' << pad.release
                 << ' ' << pad.eqLow << ' ' << pad.eqMid << ' ' << pad.eqHigh
@@ -17012,6 +17122,8 @@ bool OpenSamplApp::saveProject() {
             if (savesPadColours) out << ' ' << pad.padColour;
             if (savesLayers) writePadLayers(out, pad.layers.get());
             if (savesPortamento) out << ' ' << pad.portamentoMs;
+            if (savesKeygroups) out << ' ' << std::quoted(pad.keygroup ?
+                serializeProjectMedia(pad.keygroup->program.getFullPathName().toStdString()) : std::string{});
             out << '\n';
         }
     }
@@ -17400,7 +17512,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 61 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 62 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -17697,6 +17809,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         }
     }
     std::array<std::unique_ptr<SoundKit>,128> loadedKits {};
+    std::map<juce::File, std::shared_ptr<const KeygroupProgram>> loadedKeygroups;
     if (version >= 28) {
         std::string marker;
         if (!(in >> marker) || marker != "SEQUENCE_KITS_V28") return false;
@@ -17754,6 +17867,32 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 if (version >= 60 && !readPadLayers(in, pad.layers)) return false;
                 if (version >= 61 && (!(in >> pad.portamentoMs) ||
                     pad.portamentoMs < 0 || pad.portamentoMs > maxPortamentoMs)) return false;
+                if (version >= 62) {
+                    std::string path;
+                    if (!(in >> std::quoted(path))) return false;
+                    if (!path.empty()) {
+                        const auto file = resolveProjectMedia(path);
+                        juce::File sourceRoot;
+                        for (const auto& root : browserStorageRoots())
+                            if (opensampl_browser::withinSource(file, root)) {
+                                sourceRoot = root;
+                                break;
+                            }
+                        if (sourceRoot == juce::File() || !isKeygroupProgram(file)) return false;
+                        auto& program = loadedKeygroups[file];
+                        if (!program) {
+                            ExpansionRequest request;
+                            request.root = sourceRoot;
+                            request.pack = keygroupPack(file, sourceRoot);
+                            request.program = file;
+                            request.load = true;
+                            program = readExpansion(request).keygroup;
+                        }
+                        if (!program) return false;
+                        pad.keygroup = program;
+                        pad.sample = program->firstSample;
+                    }
+                }
                 if (!std::isfinite(pad.start) || !std::isfinite(pad.end) ||
                     pad.start<0 || pad.end>1 || pad.start>=pad.end ||
                     pad.chopCount<0 || pad.chopCount>16) return false;
@@ -18223,6 +18362,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         auto& slot = slots[pad];
         const auto& row = rows[pad];
         std::atomic_store(&slot.sample, restoredSamples[pad]);
+        std::atomic_store(&slot.keygroup, std::shared_ptr<const KeygroupProgram>{});
         std::atomic_store(&slot.layers, std::shared_ptr<const PadLayers>{});
         slot.start.store(row.start); slot.end.store(row.end);
         slot.gain.store(row.gain); slot.pan.store(row.pan); slot.pitch.store(row.pitch);
@@ -19660,8 +19800,18 @@ void OpenSamplApp::service(Hardware& hardware) {
         assignments.swap(browserAssignments);
     }
     for (const auto& assignment : assignments) {
-        const bool loaded = assignment.pattern == activePattern.load() &&
-                            assignFile(unsigned(assignment.pad), assignment.file, true);
+        bool loaded = false;
+        if (assignment.pattern == activePattern.load()) {
+            if (assignment.file.hasFileExtension("xpm")) {
+                ExpansionRequest request;
+                request.root = assignment.root;
+                request.pack = keygroupPack(assignment.file, assignment.root);
+                request.program = assignment.file;
+                request.load = true;
+                auto result = readExpansion(request);
+                loaded = installKeygroup(unsigned(assignment.pad), assignment.pattern, std::move(result.keygroup));
+            } else loaded = assignFile(unsigned(assignment.pad), assignment.file, true);
+        }
         browserAssignmentNotice.store(loaded ? assignment.pad + 1 : -assignment.pad - 1);
         notice.store(loaded ? 3 : 2);
     }

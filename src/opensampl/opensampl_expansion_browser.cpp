@@ -48,13 +48,15 @@ void OpenSamplApp::selectExpansionMedia(bool audition, bool load) {
     request.artwork = newCover || !expansionArtwork.isValid() ? pack.artwork : juce::File();
     request.revision = expansionRevision;
     request.sequence = activePattern.load();
+    request.destinationPad = browserDestinationPad.load();
     request.load = load;
     if (expansionPack >= 0) {
         const auto& kit = pack.kits[size_t(index)];
         request.program = kit.program;
         request.preview = kit.preview;
         request.audition = !load && audition;
-        if (!load) {
+        expansionPadUnavailable = kit.keygroup;
+        if (!load && !kit.keygroup) {
             expansionPadPreparation = request;
             expansionPadPreparation->audition = false;
             expansionPadPreparation->artwork = juce::File();
@@ -285,6 +287,12 @@ void OpenSamplApp::serviceExpansionBrowser() {
                 if (sequence != activePattern.load() || editTakeActive() || captureState.load() != 0 ||
                     std::atomic_load(&sequenceInstruments[size_t(sequence)])) {
                     expansionStatus = "Destination sequence changed";
+                } else if (result.keygroup) {
+                    const unsigned pad = unsigned(request->destinationPad);
+                    if (installKeygroup(pad, sequence, std::move(result.keygroup))) {
+                        activeBank.store(int(pad / 16));
+                        expansionStatus = "Keygroup loaded  /  16 LEVELS PITCH to play";
+                    } else expansionStatus = "Could not load keygroup to selected pad";
                 } else if (result.kit) {
                     EditHistoryScope history(*this);
                     auto& destination = sequenceKits[size_t(sequence)];
@@ -341,7 +349,7 @@ void OpenSamplApp::drawExpansionBrowser(juce::Graphics& g) {
         g.drawFittedText(value, x, y, w, h, juce::Justification::centredLeft, 1);
     };
     if (expansionSearchOpen) {
-        label("Search expansions and kits", 12, 11, 296, 28, 17.f, ink);
+        label("Search expansions and programs", 12, 11, 296, 28, 17.f, ink);
         const auto text = juce::String::fromUTF8(expansionSearch.text.c_str());
         label(text.isEmpty() ? "Type with the pads" : text, 12, 49, 296, 31, 16.f, accent);
         drawPhoneKeypad(g, 112, false);
@@ -363,7 +371,8 @@ void OpenSamplApp::drawExpansionBrowser(juce::Graphics& g) {
     const int first = std::clamp(expansionRow - 2, 0, std::max(0, int(expansionRows.size()) - visible));
     for (int row = first; row < first + visible && row < int(expansionRows.size()); ++row) {
         const int index = expansionRows[size_t(row)];
-        const auto& name = inPack ? expansionPacks[size_t(expansionPack)].kits[size_t(index)].name :
+        const auto* program = inPack ? &expansionPacks[size_t(expansionPack)].kits[size_t(index)] : nullptr;
+        const auto name = program ? (program->keygroup ? "[KG] " : "") + program->name :
             expansionPacks[size_t(index)].name;
         const int y = 53 + (row - first) * 20;
         if (row == expansionRow) {
@@ -375,16 +384,24 @@ void OpenSamplApp::drawExpansionBrowser(juce::Graphics& g) {
     if (expansionRows.empty() && expansionStatus.isEmpty())
         label("No matches", 136, 61, 167, 20, 13.f, muted);
     label(expansionStatus, 12, 177, 296, 18, 11.f, accent);
-    label(inPack ? "Pads: audition bank " + juce::String::charToString(juce::juce_wchar('A' + expansionPreviewBank.load())) +
+    const bool keygroup = inPack && !expansionRows.empty() &&
+        expansionPacks[size_t(expansionPack)].kits[size_t(expansionRows[size_t(expansionRow)])].keygroup;
+    label(keygroup ? juce::String("Keygroup  /  K3 Volume  /  S+B2 Search") : inPack ? "Pads: audition bank " + juce::String::charToString(juce::juce_wchar('A' + expansionPreviewBank.load())) +
                    "   /   K3 Volume   /   S+B2 Search" : juce::String("Wheel to browse   /   SAMPLE to Main"),
           12, 195, 296, 16, 10.f, muted);
-    label(expansionLoading ? "B1 Cancel load" : inPack ? "B1 Back      B2 Preview      B3 Load kit" :
+    label(expansionLoading ? "B1 Cancel load" : keygroup ? "B1 Back    B2 Preview    B3 Load keygroup" :
+          inPack ? "B1 Back      B2 Preview      B3 Load kit" :
           "B1 Back      B2 Search      B3 Open",
           12, 214, 296, 19, 13.f, ink);
     if (expansionConfirm) {
         card(g, {13.f, 63.f, 294.f, 113.f});
-        label("Load kit into Seq " + juce::String(activePattern.load() + 1) + "?", 25, 77, 268, 24, 16.f, ink);
-        label("Replaces the pads mapped by this kit.", 25, 105, 268, 18, 12.f, muted);
+        const int pad = browserDestinationPad.load();
+        label(keygroup ? "Load keygroup to pad " + juce::String::charToString('A' + pad / 16) +
+                         juce::String(pad % 16 + 1) + "?" :
+                         "Load kit into Seq " + juce::String(activePattern.load() + 1) + "?",
+              25, 77, 268, 24, 16.f, ink);
+        label(keygroup ? "Play it with 16 Levels Pitch or MIDI." : "Replaces the pads mapped by this kit.",
+              25, 105, 268, 18, 12.f, muted);
         label("B1 Cancel                   B3 Load", 25, 140, 265, 20, 13.f, accent);
     }
 }
