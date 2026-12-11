@@ -1,10 +1,10 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.18**. USB Network Remote on firmware 1.4 now fills the browser window and offers fullscreen with whole-pixel scaling of the native MPC display.
+The latest MPC build is **v0.1.0-beta.157-instruments.19**. It adds per-pad Glide in 16 Levels Pitch and Scales, pad colors and playback lights, zero-crossing chop snap, and MPC Expansion browsing with kit audition and pad layers. The sample browser now supports keypad keyword search and matching by project key and tempo.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
-- [Public installer releases](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest)
+- [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
 
