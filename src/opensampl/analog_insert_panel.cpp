@@ -220,7 +220,8 @@ void drawRackStatus(juce::Graphics& g, int x, int centerY, int width, const Anal
                      juce::Justification::centred, 1);
 }
 
-void drawRackChassis(juce::Graphics& g, const char* name, uint32_t finish, const AnalogReadout& meter, bool enabled) {
+void drawRackChassis(juce::Graphics& g, const char* name, uint32_t finish, const AnalogReadout& meter,
+                     bool enabled, bool compactTitle = false) {
     g.fillAll(juce::Colour(0xff100d0b));
     const juce::Rectangle<float> plate(3.f, 3.f, 314.f, 234.f);
     g.setGradientFill({juce::Colour(finish), 0.f, 3.f,
@@ -235,9 +236,10 @@ void drawRackChassis(juce::Graphics& g, const char* name, uint32_t finish, const
     g.setColour(enabled ? juce::Colour(0xff88d486) : juce::Colour(0xff534841));
     g.fillEllipse(254.f, 22.f, 7.f, 7.f);
     label(g, enabled ? "ON" : "OFF", 264, 15, 38, 22);
-    g.setFont(juce::Font(opensampl_display::type(15.f)));
+    g.setFont(juce::Font(opensampl_display::type(compactTitle ? 13.f : 15.f)));
     g.setColour(ink);
-    g.drawFittedText(name, 36, 44, 248, 23, juce::Justification::centred, 1);
+    g.drawFittedText(name, 36, compactTitle ? 42 : 44, 248, compactTitle ? 19 : 23,
+                     juce::Justification::centred, 1);
 
     for (float x : {11.f, 301.f})
         for (float y : {51.f, 222.f}) {
@@ -437,9 +439,9 @@ void drawFittedRackFaceplate(juce::Graphics& g, const RackDesign& design, const 
     g.drawHorizontalLine(159, 24.f, 296.f);
 }
 
-void drawRackRecess(juce::Graphics& g, juce::Colour metal) {
-    const juce::Rectangle<float> frame(20.f, 70.f, 280.f, 87.f);
-    g.setGradientFill({metal.brighter(.35f), 20.f, 70.f, metal.darker(.65f), 20.f, 157.f, false});
+void drawRackRecess(juce::Graphics& g, juce::Colour metal, float top = 70.f) {
+    const juce::Rectangle<float> frame(20.f, top, 280.f, 87.f);
+    g.setGradientFill({metal.brighter(.35f), 20.f, top, metal.darker(.65f), 20.f, frame.getBottom(), false});
     g.fillRoundedRectangle(frame, 6.f);
     g.setColour(brass.withAlpha(.58f));
     g.drawRoundedRectangle(frame, 6.f, 1.f);
@@ -790,13 +792,15 @@ bool drawOriginalFxPanel(juce::Graphics& g, int arrangerType, const AnalogReadou
         const auto display = std::find_if(std::begin(displays), std::end(displays),
             [arrangerType](const InsertWindow& candidate) { return candidate.type == arrangerType; });
         if (display == std::end(displays)) return false;
-        drawRackChassis(g, display->name, display->finish, meter, enabled);
+        const bool pitch = arrangerType == arrangerPitchEffect;
+        drawRackChassis(g, display->name, display->finish, meter, enabled, pitch);
         const auto source = display->source;
-        if (arrangerType == arrangerPitchEffect) {
-            drawRackRecess(g, juce::Colour(0xff55473e));
-            g.reduceClipRegion(30, 79, 260, 69);
+        if (pitch) {
+            constexpr int meterTop = 62;
+            drawRackRecess(g, juce::Colour(0xff55473e), float(meterTop));
+            g.reduceClipRegion(30, meterTop + 9, 260, 69);
             g.addTransform(juce::AffineTransform::translation(-float(source.getX()), -float(source.getY()))
-                .scaled(260.f / source.getWidth(), 69.f / source.getHeight()).translated(30.f, 79.f));
+                .scaled(260.f / source.getWidth(), 69.f / source.getHeight()).translated(30.f, float(meterTop + 9)));
         } else {
             g.reduceClipRegion(23, 70, 274, 84);
             g.addTransform(juce::AffineTransform::translation(-float(source.getX()), -float(source.getY()))

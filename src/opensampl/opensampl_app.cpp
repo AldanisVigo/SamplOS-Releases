@@ -12023,21 +12023,22 @@ void OpenSamplApp::draw(juce::Graphics& g) {
             const auto brass = juce::Colour(0xffdfb076);
             if (!opensampl_fx::hasDedicatedRackFaceplate(artworkType))
                 opensampl_fx::drawRackControls(g);
+            const bool pitchRack = artworkType == opensampl_fx::arrangerPitchEffect;
             for (size_t i = 0; i < dials.size(); ++i) {
                 const auto& dial = dials[i];
                 if (dial.name.isEmpty()) continue;
                 const bool twoKnobs = artworkType == 3 && dials[1].name.isNotEmpty() && dials[2].name.isEmpty();
                 const int x = twoKnobs ? 99 + int(i) * 122 : 57 + int(i) * 103;
-                const bool active = artworkType == opensampl_fx::arrangerPitchEffect ?
+                const bool active = pitchRack ?
                     opensampl_pitch::panelParameters[i + (shifted ? 3 : 0)] == selected : int(i) == selected % 3;
-                opensampl_fx::drawReferenceKnob(g, float(x), 197.f, dial.value, active, artworkType == 3 ? int(i) : -1);
+                opensampl_fx::drawReferenceKnob(g, float(x), pitchRack ? 193.f : 197.f, dial.value, active, artworkType == 3 ? int(i) : -1);
                 g.setColour(active ? juce::Colours::white : brass);
                 g.setFont(juce::Font(opensampl_display::type(10.f)));
-                g.drawFittedText(dial.name, x - 49, 166, 98, 13, juce::Justification::centred, 1);
-                g.drawFittedText(dial.display, x - 49, 215,
+                g.drawFittedText(dial.name, x - 49, pitchRack ? 164 : 166, 98, 13, juce::Justification::centred, 1);
+                g.drawFittedText(dial.display, x - 49, pitchRack ? 209 : 215,
                                  98, 16, juce::Justification::centred, 1);
             }
-            if (artworkType == opensampl_fx::arrangerPitchEffect) {
+            if (pitchRack) {
                 g.setColour(brass);
                 g.setFont(juce::Font(opensampl_display::type(9.f)));
                 g.drawFittedText(pitchScale, 21, 152, pitchStatus.isEmpty() ? 278 : 133, 13,
@@ -12045,10 +12046,10 @@ void OpenSamplApp::draw(juce::Graphics& g) {
                 if (pitchStatus.isNotEmpty())
                     g.drawFittedText(pitchStatus, 154, 152, 146, 13, juce::Justification::centredRight, 1);
                 g.setFont(juce::Font(opensampl_display::type(8.f)));
-                g.drawFittedText("B1 BACK", 26, 229, 63, 10, juce::Justification::centred, 1);
-                g.drawFittedText(shifted ? "B2 PRESET" : "B2 AUTO KEY", 108, 229, 104, 10,
+                g.drawFittedText("B1 BACK", 26, 223, 63, 10, juce::Justification::centred, 1);
+                g.drawFittedText(shifted ? "B2 PRESET" : "B2 AUTO KEY", 108, 223, 104, 10,
                                  juce::Justification::centred, 1);
-                g.drawFittedText(pitchRightAction, 225, 229, 74, 10, juce::Justification::centred, 1);
+                g.drawFittedText(pitchRightAction, 225, 223, 74, 10, juce::Justification::centred, 1);
             }
             displayLayout.store(DisplayLayout::Main, std::memory_order_release);
             return;
