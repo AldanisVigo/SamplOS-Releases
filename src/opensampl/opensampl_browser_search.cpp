@@ -192,13 +192,23 @@ void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
     if (browserSearchEditing) {
         const auto& entry = browserSearchKeyboard;
         const auto value = juce::String::fromUTF8(entry.text.c_str());
-        label(value.isEmpty() ? "Type a keyword with the pads" : value, 12, 47, 296, 31, 15.f, accent);
-        if (value.isNotEmpty()) {
-            const auto before = juce::String::fromUTF8(entry.text.data(), int(entry.cursor));
+        if (value.isEmpty()) {
+            label("Type a keyword with the pads", 12, 47, 296, 31, 15.f, accent);
+        } else {
+            constexpr int left = 12, top = 47, width = 296, height = 31;
             const juce::Font font(opensampl_display::type(15.f));
-            const float x = std::min(307.f, 12.f + juce::GlyphArrangement::getStringWidth(font, before));
+            const float baseline = float(top) + .5f * (float(height) + font.getAscent() - font.getDescent());
+            const auto before = juce::String::fromUTF8(entry.text.data(), int(entry.cursor));
+            const float cursor = juce::GlyphArrangement::getStringWidth(font, before);
+            const float scroll = std::max(0.f, cursor - float(width - 2));
+            const float x = float(left) - scroll;
+            juce::Graphics::ScopedSaveState clipped(g);
+            g.reduceClipRegion(left, top, width, height);
             g.setColour(accent);
-            g.fillRect(x, 69.f, 1.5f, 8.f);
+            juce::GlyphArrangement glyphs;
+            glyphs.addLineOfText(font, value, x, baseline);
+            glyphs.draw(g);
+            g.fillRect(x + cursor, baseline - font.getAscent(), 1.f, font.getHeight());
         }
         drawPhoneKeypad(g, 112, false);
         label("B1 Cancel         B2 Clear         B3 Search", 12, 212, 296, 20, 12.f, ink);

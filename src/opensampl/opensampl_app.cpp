@@ -11892,6 +11892,11 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
                       ? ButtonLight::Bright : ButtonLight::Off);
     lights.button(SurfaceButton::KnobFx, knobFxOpen.load() ? ButtonLight::Bright : ButtonLight::Off);
     if (page.load() == 5) {
+        if (browserSearchEditing.load(std::memory_order_relaxed)) {
+            for (unsigned pad = 0; pad < 16; ++pad)
+                lights.pad(pad, opensampl_lyrics::Editor::isKeyPad(int(pad)) ? Rgb {0, 0, 110} : Rgb {0, 110, 0});
+            return;
+        }
         if (const auto preview = std::atomic_load(&expansionPadKit)) {
             const unsigned bank = unsigned(expansionPreviewBank.load());
             for (unsigned i = 0; i < 8; ++i) lights.bank(i, i == bank);

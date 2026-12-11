@@ -1613,7 +1613,8 @@ private:
     std::shared_ptr<const BrowserSearchResults> browserSearchResults;
     std::future<BrowserSearchResults> browserSearchWorker;
     std::shared_ptr<std::atomic<bool>> browserSearchCancel;
-    bool browserSearchOpen = false, browserSearchEditing = false, browserSearchPending = false;
+    bool browserSearchOpen = false, browserSearchPending = false;
+    std::atomic<bool> browserSearchEditing {false};
     int browserSearchRow = 0;
     std::array<bool, 16> browserSearchPadConsumed {};
     opensampl_lyrics::Editor browserSearchKeyboard {64};
