@@ -20,6 +20,6 @@ class ProgressionPolyphony319(unittest.TestCase):
 
     def test_progression_tag_follows_scheduled_hit(self):
         self.assertIn('mode == 6, mode == 5, mode == 6 ? key : -1', CPP)
-        self.assertIn('0, hit.progression);', CPP)
+        self.assertIn('0, hit.progression,', CPP)
 
 if __name__ == '__main__': unittest.main()

@@ -1608,11 +1608,11 @@ void OpenSamplApp::releaseArrangerPadTimeFx(Voice& voice) noexcept {
     voice.timeFxTailFrames = 0;
 }
 
-void OpenSamplApp::finishVoiceRecording(Voice& voice) {
+void OpenSamplApp::finishVoiceRecording(Voice& voice, int overlapMicroticks) {
     if (voice.synthRecordOnset < 0) return;
     const unsigned write = levelRecordWrite.load(std::memory_order_relaxed);
     if (write - levelRecordRead.load(std::memory_order_acquire) < levelRecordCapacity) {
-        const int duration = std::max(1, int((voice.age - voice.synthRecordAge) *
+        const int duration = std::max(1, overlapMicroticks + int((voice.age - voice.synthRecordAge) *
             (double(std::max(30, bpm.load(std::memory_order_relaxed))) * 1024.0 /
             (60.0 * double(audio_rate)))));
         levelRecorded[write % levelRecordCapacity] = {int(voice.pad), voice.instrument ? voice.synthNote : voice.levelRecordPitch, 0,
@@ -1704,7 +1704,8 @@ int64_t padLightTimeMs(std::chrono::steady_clock::time_point now) {
 } // namespace
 
 OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, bool fromSequencer, int pitch, int lengthTicks, int durationMicro, int arrangerTrack, int soundSequence, uint64_t arrangerClipId, bool progressionVoice, int instrumentPitch, int linkSourcePad, int notePan, opensampl::ChopSlice chop,
-                                         const PadLayer* layer, bool extraLayer, bool firstLayerVoice, uint32_t layerStrike) {
+                                         const PadLayer* layer, bool extraLayer, bool firstLayerVoice, uint32_t layerStrike,
+                                         PadNoteOrigin noteOrigin, unsigned layerIndex, size_t midiPort, int midiChannel) {
     if (!velocity) return nullptr;
     const auto soundKit = soundSequence >= 0 && soundSequence < 128
         ? std::atomic_load(&playbackSoundKits[size_t(soundSequence)]) : nullptr;
@@ -1750,7 +1751,8 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                 auto* voice = startVoice(pad, velocity, fromSequencer, pitch, lengthTicks, durationMicro,
                                          arrangerTrack, soundSequence, arrangerClipId, progressionVoice,
                                          instrumentPitch, linkSourcePad, notePan, chop,
-                                         &layered->layers[index], index != 0, started == nullptr, strike);
+                                         &layered->layers[index], index != 0, started == nullptr, strike,
+                                         noteOrigin, index, midiPort, midiChannel);
                 if (!started) started = voice;
             }
             return started;
@@ -1761,6 +1763,61 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     if (!instrument && (!sample || !sample->frames() || (sound ? sound->muted : slots[pad].muted.load())))
         return nullptr;
     const bool mono = !instrument && (chop.active() || (sound ? sound->mono : slots[pad].mono.load(std::memory_order_relaxed)));
+    const bool padHold = !chop.active() && (sound ? sound->gated : slots[pad].gated.load(std::memory_order_relaxed));
+    const int portamentoMs = !instrument && !chop.active() && linkSourcePad < 0 && fromSequencer &&
+        noteOrigin != PadNoteOrigin::Other && !progressionVoice
+        ? (sound ? sound->portamentoMs : slots[pad].portamentoMs.load(std::memory_order_relaxed)) : 0;
+    const int gateTicks = lengthTicks > 0 ? lengthTicks : (fromSequencer ? 16 : 0);
+    const double noteDuration = fromSequencer && (padHold || instrument || portamentoMs) && gateTicks > 0
+        ? double(durationMicro > 0 ? durationMicro : gateTicks * 16) * 60.0
+            / (double(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) * 1024.0)
+        : -1.0;
+    double increment = 1.0;
+    if (sample) {
+        const double semitones = chop.active() ? chop.semitones :
+            double(sound ? sound->pitch : slots[pad].pitch.load(std::memory_order_relaxed)) +
+            double(sound ? sound->fineTune : slots[pad].fineTune.load(std::memory_order_relaxed)) / 100.0 +
+            (layer ? layer->tune : 0.f);
+        increment = (sample->rate / double(audio_rate)) * std::exp2((semitones + pitch - 60) / 12.0);
+    }
+    if (portamentoMs > 0) {
+        for (unsigned n = 0; n < activeVoiceCount; ++n) {
+            auto& previous = voices[activeVoiceIndices[n]];
+            if (!previous.active || previous.chop || previous.instrument || previous.pad != pad ||
+                previous.layerIndex != layerIndex || previous.muteGroupSequence != instrumentSequence ||
+                previous.arrangerTrack != arrangerTrack || previous.arrangerClipId != arrangerClipId ||
+                previous.noteOrigin != noteOrigin || previous.muteGroupFade >= 0) continue;
+            if (noteOrigin == PadNoteOrigin::External &&
+                (previous.externalPort != midiPort || previous.externalChannel != midiChannel)) continue;
+
+            const bool heldNote = noteOrigin == PadNoteOrigin::Levels
+                ? previous.synthLevelKey >= 0 &&
+                    levelsPadHeld[size_t(previous.synthLevelKey)].load(std::memory_order_relaxed)
+                : noteOrigin == PadNoteOrigin::External
+                    ? previous.externalNote >= 0 && !previous.externalGateReleased
+                    : previous.age + 0.5 < previous.noteEndAge;
+            const bool hasSource = (previous.position >= double(previous.begin) &&
+                previous.position < double(previous.end)) || (sound ? sound->loop : slots[pad].loop.load());
+            if (heldNote && hasSource && previous.sample == sample && previous.glideTarget != increment) {
+                // The old note was still held at the new onset. Keep a short
+                // overlap in live recordings so playback makes the same glide.
+                finishVoiceRecording(previous, 2);
+                previous.glideFrames = std::max(1u, audio_rate * unsigned(portamentoMs) / 1000u);
+                previous.glideFactor = std::pow(increment / previous.increment, 1.0 / previous.glideFrames);
+                previous.glideTarget = increment;
+                previous.noteEndAge = previous.age + noteDuration * audio_rate;
+                previous.durationSeconds = padHold && noteOrigin == PadNoteOrigin::Sequence
+                    ? previous.noteEndAge / audio_rate : -1.0;
+                previous.notePan = std::clamp(notePan, -100, 100) * .01f + (layer ? layer->pan : 0.f);
+                previous.layerStrike = layerStrike;
+                if (soundSequence >= 0 && !mixExportActive.load(std::memory_order_relaxed))
+                    padFlashUntilMs[pad].store(padLightTimeMs(Clock::now()) + 75, std::memory_order_relaxed);
+                return &previous;
+            }
+            previous.articulationHits = 0;
+            previous.muteGroupFade = opensampl_mute_group::fadeFrames;
+        }
+    }
     unsigned voiceIndex = pad;
     if (extraLayer || (fromSequencer && (lengthTicks > 0 || arrangerTrack >= 0)) ||
         (!instrument && !mono && !manualChopMode.load(std::memory_order_relaxed))) {
@@ -1907,8 +1964,11 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.chop = chop.active();
     voice.extraLayer = extraLayer;
     voice.layerStrike = layerStrike;
-    const bool padHold = !voice.chop && (sound ? sound->gated : slots[pad].gated.load(std::memory_order_relaxed));
-    const int gateTicks = lengthTicks > 0 ? lengthTicks : (fromSequencer ? 16 : 0);
+    voice.layerIndex = layerIndex;
+    voice.noteOrigin = portamentoMs ? noteOrigin : PadNoteOrigin::Other;
+    voice.noteEndAge = noteDuration * audio_rate;
+    voice.glideFrames = 0;
+    voice.glideTarget = increment;
     voice.articulation = voice.instrument || voice.chop ? 0 : sound ? sound->articulation : slots[pad].articulation.load(std::memory_order_relaxed);
     voice.articulationHits = 0;
     voice.articulationNext = voice.articulationPeriod = 0;
@@ -1921,10 +1981,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
             unsigned(std::max(1, tempo) * opensampl_sample_pad::repeatsPerBeat[size_t(rate)]));
         voice.articulationHits = voice.articulation == 3 ? int((hits - 1) * velocity / 127) : hits - 1;
     }
-    voice.durationSeconds = fromSequencer && (padHold || voice.instrument) && gateTicks > 0
-        ? double(durationMicro > 0 ? durationMicro : gateTicks * 16) * 60.0
-            / (double(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) * 1024.0)
-        : -1.0;
+    voice.durationSeconds = padHold || voice.instrument ? noteDuration : -1.0;
     voice.muteGroup = 0;
     voice.muteGroupFade = -1;
     voice.releaseStarted = -1.0;
@@ -1947,7 +2004,9 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
             const bool mutedByGroup = voice.muteGroup > 0 && previous.muteGroup == voice.muteGroup;
             const bool mutedByTarget = previous.pad != pad &&
                 (muteTargets[previous.pad / 64] & (uint64_t(1) << (previous.pad % 64)));
-            if ((mono && previous.pad == pad) || mutedByGroup || mutedByTarget) {
+            const bool samePadLane = previous.pad == pad && (!portamentoMs ||
+                (previous.arrangerTrack == arrangerTrack && previous.arrangerClipId == arrangerClipId));
+            if ((mono && samePadLane) || mutedByGroup || mutedByTarget) {
                 previous.articulationHits = 0;
                 previous.muteGroupFade = opensampl_mute_group::fadeFrames;
             }
@@ -1962,11 +2021,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.reverse = voice.chop ? chop.reverse : extraLayer ? layer->reverse : sound ? sound->reverse : slots[pad].reverse.load(std::memory_order_relaxed);
     voice.sequenced = fromSequencer;
     voice.position = voice.reverse ? double(voice.end - 1) : double(voice.begin);
-    const double semitones = voice.chop ? chop.semitones :
-        double(sound ? sound->pitch : slots[pad].pitch.load(std::memory_order_relaxed)) +
-        double(sound ? sound->fineTune : slots[pad].fineTune.load(std::memory_order_relaxed)) / 100.0 +
-        (layer ? layer->tune : 0.f);
-    voice.increment = (voice.sample->rate / double(audio_rate)) * std::exp2((semitones + pitch - 60) / 12.0);
+    voice.increment = increment;
     // A pad can sound simultaneously in several Arranger sequences. Cache
     // sequence EQ on the voice; the shared pad cache cannot represent both.
     if (sound) {
@@ -3344,7 +3399,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             auto* voice = startVoice(pad, velocity, levelStrike, padPitch,
                                      levelStrike ? (hit.duration + 15) / 16 : 0, levelStrike ? hit.duration : 0,
                                      repeatTrack, repeatTrack >= 0 ? pattern : -1,
-                                     0, false, instrumentNote);
+                                     0, false, instrumentNote, -1, 0, {},
+                                     nullptr, false, true, 0, PadNoteOrigin::Other);
             if (voice && (voice->instrument || slots[pad].gated.load(std::memory_order_relaxed)))
                 forVoiceStrike(*voice, [&](Voice& member) {
                     member.durationSeconds = double(hit.duration) * 60.0 / (double(transportTempo) * 1024.0);
@@ -3662,7 +3718,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     // The normal pad's voice index is known to work on the
                     // device. Preserve the performance pitch and MIDI gate.
                     sounding = startVoice(unsigned(source), unsigned(hit.velocity), true, hit.pitch,
-                                          0, 0, performanceUsbTrack, performanceUsbSequence);
+                                          0, 0, performanceUsbTrack, performanceUsbSequence, 0, false, -1, -1, 0, {},
+                                          nullptr, false, true, 0, hit.followPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) forVoiceStrike(*sounding, [&](Voice& member) {
                         member.durationSeconds = hit.duration < 0 ? -1.0 : double(hit.duration) * 60.0 /
                             (double(transportTempo) * 1024.0);
@@ -3670,7 +3727,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 } else {
                     sounding = startVoice(unsigned(source),unsigned(hit.velocity),true,hit.pitch,
                                std::max(1,(hit.duration+15)/16),std::max(1,hit.duration),
-                               performanceUsbTrack, performanceUsbSequence, 0, hit.progression);
+                               performanceUsbTrack, performanceUsbSequence, 0, hit.progression, -1, -1, 0, {},
+                               nullptr, false, true, 0, hit.followPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) {
                         if (hit.duration < 0) forVoiceStrike(*sounding, [](Voice& member) { member.durationSeconds = -1.0; });
                         if (sounding->instrument) sounding->synthLevelKey = hit.physicalKey;
@@ -3724,7 +3782,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         const bool padHold = sounding && !levelInstrument && hit.followPad &&
                             (sounding->soundKit ? (*sounding->soundKit)[size_t(source)].gated :
                                                  slots[size_t(source)].gated.load(std::memory_order_relaxed));
-                        if (sounding && (levelInstrument || padHold) && hit.duration < 0) {
+                        if (sounding && (levelInstrument || padHold || sounding->noteOrigin == PadNoteOrigin::Levels) && hit.duration < 0) {
                             sounding->levelRecordPitch = sounding->instrument ? sounding->synthNote : hit.pitch;
                             sounding->synthRecordOnset = onset;
                             sounding->synthRecordPattern = pattern;
@@ -4045,8 +4103,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             const bool sampleEnded = !voice.instrument &&
                 (voice.position < double(voice.begin) || voice.position >= double(voice.end)) &&
                 (voice.chop || !(sound ? sound->loop : control.loop));
+            const bool gatedPad = !voice.instrument && (sound ? sound->gated : control.gated);
             if (!voice.instrument && voice.muteGroupFade < 0 && ageSeconds >= .004 &&
-                (sound ? sound->gated : control.gated)) {
+                (gatedPad || voice.noteOrigin == PadNoteOrigin::Levels)) {
                 const int levelKey = voice.synthLevelKey;
                 const bool released = levelKey >= 0 && voice.durationSeconds < 0.0
                     ? page.load(std::memory_order_relaxed) != 9 ||
@@ -4054,7 +4113,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     : !voice.sequenced && !held[voice.gatePad].load(std::memory_order_relaxed);
                 if (released) {
                     finishVoiceRecording(voice);
-                    voice.muteGroupFade = opensampl_mute_group::fadeFrames;
+                    if (gatedPad) voice.muteGroupFade = opensampl_mute_group::fadeFrames;
                 }
             }
             const bool sampleGateEnded = !voice.instrument &&
@@ -4481,6 +4540,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             }
             if (voice.instrument || sourceEnded) continue;
             const double depth = voice.chop ? 0. : sound ? sound->modDepth : slot.modDepth.load(std::memory_order_relaxed);
+            if (voice.glideFrames)
+                voice.increment = --voice.glideFrames ? voice.increment * voice.glideFactor : voice.glideTarget;
             double speed = voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : slot.stretch.load(std::memory_order_relaxed));
             if (depth > 0.0) {
                 const double rate = sound ? sound->modRate : slot.modRate.load(std::memory_order_relaxed);
@@ -5678,6 +5739,7 @@ void OpenSamplApp::finishPadCopy() {
         to.gated.store(from.gated.load()); to.muteGroup.store(from.muteGroup.load()); to.gain.store(from.gain.load());
         to.drumIcon.store(from.drumIcon.load());
         to.padColour.store(from.padColour.load());
+        to.portamentoMs.store(from.portamentoMs.load());
         to.linkedPad.store(from.linkedPad.load() == dest ? -1 : from.linkedPad.load());
         to.fadeIn.store(from.fadeIn.load()); to.fadeOut.store(from.fadeOut.load());
         to.articulation.store(from.articulation.load()); to.articulationRate.store(from.articulationRate.load());
@@ -5924,7 +5986,7 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
     COPY_PAD_FIELD(fadeIn); COPY_PAD_FIELD(fadeOut); COPY_PAD_FIELD(articulation);
     COPY_PAD_FIELD(mono); COPY_PAD_FIELD(articulationRate); COPY_PAD_FIELD(articulationHits);
     for (size_t i = 0; i < to.muteTargets.size(); ++i) to.muteTargets[i] = from.muteTargets[i].load();
-    COPY_PAD_FIELD(linkedPad); COPY_PAD_FIELD(muteGroup); COPY_PAD_FIELD(drumIcon); COPY_PAD_FIELD(padColour); COPY_PAD_FIELD(muted); COPY_PAD_FIELD(reverse); COPY_PAD_FIELD(loop);
+    COPY_PAD_FIELD(linkedPad); COPY_PAD_FIELD(muteGroup); COPY_PAD_FIELD(drumIcon); COPY_PAD_FIELD(padColour); COPY_PAD_FIELD(portamentoMs); COPY_PAD_FIELD(muted); COPY_PAD_FIELD(reverse); COPY_PAD_FIELD(loop);
 #undef COPY_PAD_FIELD
     for (size_t j = 0; j < 17; ++j)
         to.chopPositions[j] = from.chopPositions[j].load();
@@ -5992,7 +6054,7 @@ void OpenSamplApp::captureSoundKit(int sequence) {
         COPY_FIELD(fadeIn); COPY_FIELD(fadeOut); COPY_FIELD(articulation);
         COPY_FIELD(articulationRate); COPY_FIELD(articulationHits);
         for (size_t j = 0; j < to.muteTargets.size(); ++j) to.muteTargets[j] = from.muteTargets[j].load();
-        COPY_FIELD(reverse); COPY_FIELD(loop); COPY_FIELD(linkedPad); COPY_FIELD(muteGroup); COPY_FIELD(drumIcon); COPY_FIELD(padColour);
+        COPY_FIELD(reverse); COPY_FIELD(loop); COPY_FIELD(linkedPad); COPY_FIELD(muteGroup); COPY_FIELD(drumIcon); COPY_FIELD(padColour); COPY_FIELD(portamentoMs);
 #undef COPY_FIELD
         for (size_t j=0;j<17;++j) to.chopPositions[j]=from.chopPositions[j].load();
     }
@@ -6030,7 +6092,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
         RESTORE_FIELD(fadeIn); RESTORE_FIELD(fadeOut); RESTORE_FIELD(articulation);
         RESTORE_FIELD(articulationRate); RESTORE_FIELD(articulationHits);
         for (size_t j = 0; j < to.muteTargets.size(); ++j) to.muteTargets[j].store(from.muteTargets[j]);
-        RESTORE_FIELD(reverse); RESTORE_FIELD(loop); RESTORE_FIELD(linkedPad); RESTORE_FIELD(muteGroup); RESTORE_FIELD(drumIcon); RESTORE_FIELD(padColour);
+        RESTORE_FIELD(reverse); RESTORE_FIELD(loop); RESTORE_FIELD(linkedPad); RESTORE_FIELD(muteGroup); RESTORE_FIELD(drumIcon); RESTORE_FIELD(padColour); RESTORE_FIELD(portamentoMs);
 #undef RESTORE_FIELD
         for (size_t j=0;j<17;++j) to.chopPositions[j].store(from.chopPositions[j]);
         to.stretchValues = from.stretchValues;
@@ -8716,12 +8778,16 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     if (page.load() == 1 && editTab.load() == 2 && !event.syncing &&
         is_control(event.input, SurfaceControl::K3)) {
         const unsigned pad = unsigned(selectedPad.load());
-        const int colour = int(event.input.value) * int(padColours.size()) / 128;
-        if (slots[pad].padColour.exchange(colour) != colour) {
+        const bool glide = shiftHeld.load();
+        auto& setting = glide ? slots[pad].portamentoMs : slots[pad].padColour;
+        const int value = glide ? int(std::lround(maxPortamentoMs * double(event.input.value) / 127))
+                                : int(event.input.value) * int(padColours.size()) / 128;
+        if (setting.exchange(value) != value) {
             const int sequence = activePattern.load();
             auto& kit = sequenceKits[size_t(sequence)];
             if (!kit) captureSoundKitPad(sequence, pad, false);
-            (*kit)[pad].padColour = colour;
+            if (glide) (*kit)[pad].portamentoMs = value;
+            else (*kit)[pad].padColour = value;
             publishSequenceSoundKit(sequence);
         }
         return;
@@ -13324,6 +13390,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 controls[0] = "K1 FADE IN";
                 controls[1] = "K2 FADE OUT";
                 controls[2] = "K3 COLOR";
+                shifted[2] = "S: GLIDE";
                 controls[5] = "B3 MUTE TARGETS";
                 shifted[5] = "S: LAYERS";
             }
@@ -14071,9 +14138,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         text(tab==1 ? (thresholdChopMode ? "S+B2 MODE  |  B3 ASSIGN" :
              "S+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
              sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
-             "FADE IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%   /   FADE OUT " +
-             juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%   /   COLOR " +
-             padColours[size_t(slot.padColour.load())].name :
+             "IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%  /  OUT " +
+             juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%  /  " +
+             padColours[size_t(slot.padColour.load())].name + "  /  GLIDE " +
+             (slot.portamentoMs.load() ? juce::String(slot.portamentoMs.load()) + " ms" : juce::String("OFF")) :
              tab == 7 && sampleStretchMode != SampleStretchMode::Varispeed ? (sampleStretchTask.valid() ? "RENDERING STRETCH..." :
                  sampleStretchMessage.isNotEmpty() ? sampleStretchMessage :
                  tuneAnalysis.valid() ? "DETECTING KEY AND BPM..." :
@@ -16591,7 +16659,10 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.mono; });
     });
     const auto midiSnapshot = std::atomic_load(&midiPlayback);
-    const bool savesLayers = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const bool savesPortamento = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+        return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.portamentoMs > 0; });
+    });
+    const bool savesLayers = savesPortamento || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return bool(pad.layers); });
     });
     const bool savesPadColours = savesLayers || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
@@ -16644,7 +16715,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesLayers) out << "OPENSAMPL 60\n";
+    if (savesPortamento) out << "OPENSAMPL 61\n";
+    else if (savesLayers) out << "OPENSAMPL 60\n";
     else if (savesPadColours) out << "OPENSAMPL 59\n";
     else if (savesChopNotes) out << "OPENSAMPL 58\n";
     else if (savesExternalInstrument) out << "OPENSAMPL 57\n";
@@ -16817,6 +16889,7 @@ bool OpenSamplApp::saveProject() {
             if (savesGridV54 || savesPadMono) out << ' ' << int(pad.mono);
             if (savesPadColours) out << ' ' << pad.padColour;
             if (savesLayers) writePadLayers(out, pad.layers.get());
+            if (savesPortamento) out << ' ' << pad.portamentoMs;
             out << '\n';
         }
     }
@@ -17205,7 +17278,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 60 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 61 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -17557,6 +17630,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 if (version >= 59 && (!(in >> pad.padColour) ||
                     pad.padColour < 0 || size_t(pad.padColour) >= padColours.size())) return false;
                 if (version >= 60 && !readPadLayers(in, pad.layers)) return false;
+                if (version >= 61 && (!(in >> pad.portamentoMs) ||
+                    pad.portamentoMs < 0 || pad.portamentoMs > maxPortamentoMs)) return false;
                 if (!std::isfinite(pad.start) || !std::isfinite(pad.end) ||
                     pad.start<0 || pad.end>1 || pad.start>=pad.end ||
                     pad.chopCount<0 || pad.chopCount>16) return false;
@@ -18043,6 +18118,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         std::atomic_store(&sampleEq6Profiles[size_t(&slot - slots.data())], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
         slot.drumIcon.store(0);
         slot.padColour.store(0);
+        slot.portamentoMs.store(0);
         for(int i=0;i<=16;++i) slot.chopPositions[size_t(i)].store(version>=10 ? row.chopPositions[size_t(i)] : float(i)/float(row.chopCount));
     }
     for (size_t i = 0; i < loadedInstruments.size(); ++i)

@@ -685,6 +685,8 @@ private:
         int low = 0, high = 127;
         bool muted = false, reverse = false;
     };
+    static constexpr int maxPortamentoMs = 500;
+    enum class PadNoteOrigin : uint8_t { Sequence, Levels, External, Other };
     enum class LayerPlay : uint8_t { Cycle, Velocity, Random };
     struct PadLayers {
         LayerPlay mode = LayerPlay::Velocity;
@@ -714,6 +716,7 @@ private:
         std::atomic<int> articulation {0}, articulationRate {3}, articulationHits {3};
         std::atomic<int> drumIcon {0};
         std::atomic<int> padColour {0};
+        std::atomic<int> portamentoMs {0};
         std::atomic<float> gain {1.0f};
         std::atomic<float> pan {0.0f};
         std::atomic<int> pitch {0}; // semitone offset, -24..+24
@@ -773,6 +776,7 @@ private:
         std::array<int, 4> stretchValues = defaultStretchValues;
         bool mono = true;
         int padColour = 0;
+        int portamentoMs = 0;
         PadAssignment() { for (int i=0;i<=16;++i) chopPositions[size_t(i)]=float(i)/16.0f; }
     };
     struct InsertCoeffs {
@@ -1058,6 +1062,11 @@ private:
         double synthRecordAge = 0.;
         double position = 0.0;
         double increment = 1.0;
+        double glideTarget = 1.0, glideFactor = 1.0;
+        double noteEndAge = -1.0;
+        unsigned glideFrames = 0;
+        unsigned layerIndex = 0;
+        PadNoteOrigin noteOrigin = PadNoteOrigin::Other;
         size_t end = 0;
         size_t begin = 0;
         bool reverse = false;
@@ -1139,7 +1148,7 @@ private:
     };
     std::array<StolenVoiceTail,16> stolenVoiceTails {};
     unsigned stolenVoiceTailCount = 0;
-    void finishVoiceRecording(Voice& voice);
+    void finishVoiceRecording(Voice& voice, int overlapMicroticks = 0);
     void retireVoice(unsigned index, bool declick);
     void makeVoiceRoom(unsigned index, unsigned incomingCost);
     // Published by audio thread, read by UI. -1 means no active playback.
@@ -1442,7 +1451,8 @@ private:
     bool transportWasPlaying = false;
     Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {},
                       const PadLayer* layer = nullptr, bool extraLayer = false, bool firstLayerVoice = true,
-                      uint32_t layerStrike = 0);
+                      uint32_t layerStrike = 0, PadNoteOrigin noteOrigin = PadNoteOrigin::Sequence,
+                      unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
     bool saveProject();
