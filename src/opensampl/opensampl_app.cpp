@@ -11892,9 +11892,9 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
                       ? ButtonLight::Bright : ButtonLight::Off);
     lights.button(SurfaceButton::KnobFx, knobFxOpen.load() ? ButtonLight::Bright : ButtonLight::Off);
     if (page.load() == 5) {
-        if (browserSearchEditing.load(std::memory_order_relaxed)) {
-            for (unsigned pad = 0; pad < 16; ++pad)
-                lights.pad(pad, opensampl_lyrics::Editor::isKeyPad(int(pad)) ? Rgb {0, 0, 110} : Rgb {0, 110, 0});
+        if (browserSearchEditing.load(std::memory_order_relaxed) ||
+            expansionSearchOpen.load(std::memory_order_relaxed)) {
+            lightPhoneKeypad(lights);
             return;
         }
         if (const auto preview = std::atomic_load(&expansionPadKit)) {
@@ -11932,10 +11932,11 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     }
     if (rollingLights(lights)) return;
     if (generateStage == GenerateStage::Prompt || timingEditor == TimingEditor::Marker ||
-        lyricsOpen.load(std::memory_order_relaxed) || mixerPresetNaming.load(std::memory_order_relaxed) ||
+        (lyricsOpen.load(std::memory_order_relaxed) && !lyricsReadMode.load(std::memory_order_relaxed)) ||
+        mixerPresetNaming.load(std::memory_order_relaxed) ||
+        instrumentPage.load(std::memory_order_relaxed) == 6 ||
         (page.load() == 4 && projectNaming.load() && !projectNameClearConfirm.load() && !projectNamePresetsOpen.load())) {
-        for (unsigned pad = 0; pad < 16; ++pad)
-            lights.pad(pad, opensampl_lyrics::Editor::isKeyPad(int(pad)) ? Rgb {0, 0, 110} : Rgb {0, 110, 0});
+        lightPhoneKeypad(lights);
         return;
     }
     if (page.load() == 3 && arrangerMixerOpen.load()) {

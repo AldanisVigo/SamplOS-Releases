@@ -3,6 +3,43 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/popup_style.h"
 
+namespace {
+void drawKeypadLine(juce::Graphics& g, juce::Rectangle<int> bounds, const juce::Font& font,
+                    const juce::String& value, const juce::String& hint, juce::Colour colour,
+                    std::optional<float> caret) {
+    const float baseline = float(bounds.getY()) + .5f * (float(bounds.getHeight()) + font.getAscent() - font.getDescent());
+    const float textWidth = juce::GlyphArrangement::getStringWidth(font, value);
+    const float scroll = caret ? std::clamp(*caret - float(bounds.getWidth() - 12),
+        0.f, std::max(0.f, textWidth - float(bounds.getWidth() - 2))) : 0.f;
+    const float x = float(bounds.getX()) - scroll;
+    juce::Graphics::ScopedSaveState clipped(g);
+    g.reduceClipRegion(bounds);
+    g.setColour(value.isEmpty() ? opensampl_popup::muted : colour);
+    juce::GlyphArrangement glyphs;
+    glyphs.addLineOfText(font, value.isEmpty() ? hint : value,
+                         x + (value.isEmpty() && !hint.isEmpty() && caret ? 5.f : 0.f), baseline);
+    glyphs.draw(g);
+    if (caret) {
+        g.setColour(opensampl_popup::accent);
+        g.fillRect(x + *caret, baseline - font.getAscent(), 1.f, font.getHeight());
+    }
+}
+}
+
+void OpenSamplApp::drawKeypadInput(juce::Graphics& g, const opensampl_lyrics::Editor& editor,
+                                   const juce::String& hint, juce::Rectangle<int> bounds,
+                                   float fontSize, juce::Colour colour) {
+    const juce::Font font(opensampl_display::type(fontSize));
+    const auto value = juce::String::fromUTF8(editor.text.c_str());
+    const auto prefix = juce::String::fromUTF8(editor.text.data(), int(editor.cursor));
+    drawKeypadLine(g, bounds, font, value, hint, colour, juce::GlyphArrangement::getStringWidth(font, prefix));
+}
+
+void OpenSamplApp::lightPhoneKeypad(SurfaceLights& lights) {
+    for (unsigned pad = 0; pad < 16; ++pad)
+        lights.pad(pad, opensampl_lyrics::Editor::isKeyPad(int(pad)) ? Rgb{0, 0, 110} : Rgb{0, 110, 0});
+}
+
 bool OpenSamplApp::lyricsSurface(const SurfaceEvent& event) {
     const auto kind = event.midi.status & 0xf0;
     const bool padDown = kind == 0x90 && event.midi.value > 0;
@@ -177,14 +214,11 @@ void OpenSamplApp::drawLyrics(juce::Graphics& g) {
             g.setColour(opensampl_popup::selected.brighter(.35f));
             g.fillRoundedRectangle(left, float(y), right - left, 16.f, 2.f);
         }
-        g.setFont(mono);
-        g.setColour(ink);
-        g.drawText(juce::String::fromUTF8(value.data() + start, int(length)), 16, y, 286, 16,
-                   juce::Justification::centredLeft, false);
-        if (!lyricsReadMode && line == cursorLine && juce::Time::getMillisecondCounter() % 1000u < 700u) {
-            g.setColour(accent);
-            g.fillRect(xAt(lyricsEditor.cursor), float(y + 2), 1.5f, 12.f);
-        }
+        const auto lineText = juce::String::fromUTF8(value.data() + start, int(length));
+        if (!lyricsReadMode && line == cursorLine)
+            drawKeypadLine(g, {16, y, 286, 16}, mono, lineText, {}, ink, xAt(lyricsEditor.cursor) - 16.f);
+        else
+            drawKeypadLine(g, {16, y, 286, 16}, mono, lineText, {}, ink, std::nullopt);
     }
     if (!lyricsReadMode) {
         drawPhoneKeypad(g, 154, true);
@@ -212,8 +246,7 @@ void OpenSamplApp::drawPhoneKeypad(juce::Graphics& g, int top, bool multiline) {
         const char* label = padLabels[pad];
         if (pad == 7 && !multiline) label = "UNDERSCORE";
         if (pad == 15 && multiline) label = shiftHeld.load() ? "PASTE" : "COPY";
-        g.drawText(label, x, y, 71, 17,
-                   juce::Justification::centred, false);
+        g.drawFittedText(label, x + 2, y, 67, 17, juce::Justification::centred, 1);
     }
 }
 
@@ -256,19 +289,7 @@ void OpenSamplApp::drawProjectNameEditor(juce::Graphics& g) {
     text("SHIFT+B3 PRESETS", 202, 34, 106, 16, 9, muted);
     g.setColour(opensampl_popup::surface);
     g.fillRoundedRectangle(12.f, 58.f, 296.f, 44.f, 5.f);
-    const auto name = juce::String::fromUTF8(projectNameEditor.text.c_str());
-    const int cursor = juce::String::fromUTF8(projectNameEditor.text.data(), int(projectNameEditor.cursor)).length();
-    const int first = std::max(0, cursor - 24);
-    const auto shown = name.substring(first, first + 26);
-    const juce::Font font(opensampl_display::type(juce::Font::getDefaultMonospacedFontName(), 15.f, juce::Font::plain));
-    g.setFont(font);
-    g.setColour(name.isEmpty() ? muted : ink);
-    g.drawText(name.isEmpty() ? "Enter project name" : shown, 18, 61, 280, 33, juce::Justification::centredLeft, true);
-    if (juce::Time::getMillisecondCounter() % 1000u < 700u) {
-        g.setColour(accent);
-        g.fillRect(18.f + juce::GlyphArrangement::getStringWidth(font, shown.substring(0, cursor - first)),
-                   86.f, 8.f, 1.5f);
-    }
+    drawKeypadInput(g, projectNameEditor, "Enter project name", {18, 61, 280, 33}, 15.f, ink);
     text("WHEEL TO MOVE CURSOR", 12, 113, 174, 15, 9, muted);
     text("SHIFT+B2 CLEAR", 217, 113, 91, 15, 9, muted);
     drawPhoneKeypad(g, 143, false);

@@ -1058,7 +1058,7 @@ private:
     opensampl_lyrics::Editor lyricsEditor;
     std::array<bool,16> lyricsConsumedPads {};
     std::atomic<bool> lyricsOpen {false};
-    bool lyricsReadMode = false;
+    std::atomic<bool> lyricsReadMode {false};
     bool lyricsVocalReady = false;
     std::atomic<int64_t> arrangerSeekTick {-1};
     std::atomic<int64_t> pendingMidiTakeSeek {-1};
@@ -1475,6 +1475,10 @@ private:
     void beginProjectNameEditing(const juce::String& initial);
     bool projectNamePadSurface(const SurfaceEvent&);
     void drawPhoneKeypad(juce::Graphics&, int top, bool multiline);
+    static void lightPhoneKeypad(SurfaceLights&);
+    static void drawKeypadInput(juce::Graphics&, const opensampl_lyrics::Editor&, const juce::String& hint,
+                                juce::Rectangle<int>, float fontSize, juce::Colour);
+    void drawBrowserKeypad(juce::Graphics&, const opensampl_lyrics::Editor&, const juce::String& title);
     void drawProjectNameEditor(juce::Graphics&);
     bool shutdownInProgress = false;
     std::atomic<bool> projectNameClearConfirm {false};
@@ -1707,7 +1711,8 @@ private:
     std::optional<ExpansionRequest> expansionPending, expansionInFlight;
     unsigned expansionRevision = 0;
     int expansionPack = -1, expansionRow = 0;
-    bool expansionBrowserOpen = false, expansionSearchOpen = false, expansionConfirm = false;
+    bool expansionBrowserOpen = false, expansionConfirm = false;
+    std::atomic<bool> expansionSearchOpen {false};
     bool expansionScanRequested = false, expansionLoading = false;
     std::array<bool, 16> expansionPadsConsumed {};
     opensampl_lyrics::Editor expansionSearch {64};

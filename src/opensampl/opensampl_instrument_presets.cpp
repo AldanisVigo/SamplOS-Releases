@@ -164,11 +164,7 @@ void OpenSamplApp::drawUserInstrumentPresets(juce::Graphics& g, int mode, const 
     if (mode == 6) {
         g.setColour(opensampl_popup::surface);
         g.fillRoundedRectangle(12.f, 60.f, 296.f, 38.f, 4.f);
-        const auto name = juce::String::fromUTF8(userInstrumentPresetName.text.c_str());
-        const int cursor = juce::String::fromUTF8(userInstrumentPresetName.text.data(),
-            int(userInstrumentPresetName.cursor)).length();
-        text(name.isEmpty() ? "Enter a preset name" : name.substring(0, cursor) + "|" + name.substring(cursor),
-             18, 63, 284, 30, 14.f, ink);
+        drawKeypadInput(g, userInstrumentPresetName, "Enter a preset name", {18, 63, 284, 30}, 14.f, ink);
         drawPhoneKeypad(g, 114, false);
         text(userInstrumentPresetMessage, 12, 196, 296, 15, 10.f, accent);
         text("B1 CANCEL", 12, 217, 110, 16, 10.f, muted);

@@ -349,11 +349,7 @@ void OpenSamplApp::drawExpansionBrowser(juce::Graphics& g) {
         g.drawFittedText(value, x, y, w, h, juce::Justification::centredLeft, 1);
     };
     if (expansionSearchOpen) {
-        label("Search expansions and programs", 12, 11, 296, 28, 17.f, ink);
-        const auto text = juce::String::fromUTF8(expansionSearch.text.c_str());
-        label(text.isEmpty() ? "Type with the pads" : text, 12, 49, 296, 31, 16.f, accent);
-        drawPhoneKeypad(g, 112, false);
-        label("B1 Cancel          B2 Clear          B3 Search", 12, 209, 296, 21, 12.f, ink);
+        drawBrowserKeypad(g, expansionSearch, "Search Expansions & Programs");
         return;
     }
     const bool inPack = expansionPack >= 0;

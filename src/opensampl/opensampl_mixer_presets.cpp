@@ -197,7 +197,7 @@ void OpenSamplApp::drawMixerPresets(juce::Graphics& g) {
         text("B1 BACK", 12, 34, 92, 18, 10, muted);
         text("B3 SAVE", 220, 34, 88, 18, 10, accent, juce::Justification::centredRight);
         card(g, {12.f, 58.f, 296.f, 56.f});
-        text(juce::String::fromUTF8(mixerPresetName.text.c_str()), 22, 70, 274, 30, 15, ink);
+        drawKeypadInput(g, mixerPresetName, "Enter a preset name", {22, 70, 274, 30}, 15.f, ink);
         text(mixerPresetMessage.isEmpty() ? "PAD KEYPAD  /  WHEEL CURSOR" : mixerPresetMessage,
              12, 115, 296, 20, 9, muted);
         drawPhoneKeypad(g, 141, false);

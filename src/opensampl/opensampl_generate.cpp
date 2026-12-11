@@ -299,11 +299,7 @@ void OpenSamplApp::drawGeneration(juce::Graphics& g) {
         text(generateUseContext ? generateContext : juce::String("Project context off"), 52, 11, quiet);
         g.setColour(panel);
         g.fillRoundedRectangle(10.f, 81.f, 300.f, 47.f, 4.f);
-        const auto prompt = juce::String::fromUTF8(generateEditor.text.c_str());
-        const int cursor = juce::String::fromUTF8(generateEditor.text.data(), int(generateEditor.cursor)).length();
-        const int first = std::max(0, cursor - 24);
-        const auto displayed = prompt.substring(first, cursor) + "|" + prompt.substring(cursor, first + 36);
-        text(prompt.isEmpty() ? "e.g. Dry punchy kick drum" : displayed, 87, 13, paper);
+        drawKeypadInput(g, generateEditor, "e.g. Dry punchy kick drum", {16, 87, 288, 30}, 13.f, paper);
         text(generateMessage, 119, 10, quiet);
         drawPhoneKeypad(g, 141, false);
         text("B1 BACK      B2 GENERATE      B3 CONTEXT", 213, 10, accent);

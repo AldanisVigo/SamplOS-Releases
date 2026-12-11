@@ -180,6 +180,21 @@ bool OpenSamplApp::browserSearchSurface(const SurfaceEvent& event) {
     return true;
 }
 
+void OpenSamplApp::drawBrowserKeypad(juce::Graphics& g, const opensampl_lyrics::Editor& editor,
+                                     const juce::String& title) {
+    using namespace opensampl_popup;
+    screen(g);
+    g.setColour(ink);
+    g.setFont(juce::Font(opensampl_display::type(18.f)));
+    g.drawFittedText(title, 12, 5, 296, 25, juce::Justification::centredLeft, 1);
+    drawKeypadInput(g, editor, "Type a keyword with the pads", {12, 47, 296, 31}, 15.f, accent);
+    drawPhoneKeypad(g, 112, false);
+    g.setColour(ink);
+    g.setFont(juce::Font(opensampl_display::type(12.f)));
+    g.drawFittedText("B1 Cancel         B2 Clear         B3 Search", 12, 212, 296, 20,
+                     juce::Justification::centredLeft, 1);
+}
+
 void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
     using namespace opensampl_popup;
     screen(g);
@@ -188,32 +203,11 @@ void OpenSamplApp::drawBrowserSearch(juce::Graphics& g) {
         g.setFont(juce::Font(opensampl_display::type(size)));
         g.drawFittedText(value, x, y, w, h, juce::Justification::centredLeft, 1);
     };
-    label("Search Samples & Keygroups", 12, 5, 296, 25, 18.f, ink);
     if (browserSearchEditing) {
-        const auto& entry = browserSearchKeyboard;
-        const auto value = juce::String::fromUTF8(entry.text.c_str());
-        if (value.isEmpty()) {
-            label("Type a keyword with the pads", 12, 47, 296, 31, 15.f, accent);
-        } else {
-            constexpr int left = 12, top = 47, width = 296, height = 31;
-            const juce::Font font(opensampl_display::type(15.f));
-            const float baseline = float(top) + .5f * (float(height) + font.getAscent() - font.getDescent());
-            const auto before = juce::String::fromUTF8(entry.text.data(), int(entry.cursor));
-            const float cursor = juce::GlyphArrangement::getStringWidth(font, before);
-            const float scroll = std::max(0.f, cursor - float(width - 2));
-            const float x = float(left) - scroll;
-            juce::Graphics::ScopedSaveState clipped(g);
-            g.reduceClipRegion(left, top, width, height);
-            g.setColour(accent);
-            juce::GlyphArrangement glyphs;
-            glyphs.addLineOfText(font, value, x, baseline);
-            glyphs.draw(g);
-            g.fillRect(x + cursor, baseline - font.getAscent(), 1.f, font.getHeight());
-        }
-        drawPhoneKeypad(g, 112, false);
-        label("B1 Cancel         B2 Clear         B3 Search", 12, 212, 296, 20, 12.f, ink);
+        drawBrowserKeypad(g, browserSearchKeyboard, "Search Samples & Keygroups");
         return;
     }
+    label("Search Samples & Keygroups", 12, 5, 296, 25, 18.f, ink);
     label(browserSearchQuery, 12, 35, 204, 19, 13.f, accent);
     const bool arranger = browserForAudioTrack.load();
     const int pad = browserDestinationPad.load();

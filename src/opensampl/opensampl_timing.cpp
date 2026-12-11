@@ -247,17 +247,7 @@ void OpenSamplApp::drawTimingMarkerEditor(juce::Graphics& g) {
     text("SHIFT+B3 ARRANGE SECTION", 14, 119, 292, 20, 11, muted);
     g.setColour(panel);
     g.fillRoundedRectangle(12.f, 72.f, 296.f, 46.f, 5.f);
-    const auto name = juce::String::fromUTF8(markerEditor.text.c_str());
-    const juce::Font font(opensampl_display::type(juce::Font::getDefaultMonospacedFontName(), 15.f, juce::Font::plain));
-    g.setFont(font);
-    g.setColour(name.isEmpty() ? muted : ink);
-    g.drawText(name.isEmpty() ? "Section name" : name, 21, 72, 280, 46,
-               juce::Justification::centredLeft, false);
-    if (juce::Time::getMillisecondCounter() % 1000u < 700u) {
-        const auto prefix = juce::String::fromUTF8(markerEditor.text.data(), int(markerEditor.cursor));
-        g.setColour(accent);
-        g.fillRect(21.f + juce::GlyphArrangement::getStringWidth(font, prefix), 105.f, 7.f, 1.5f);
-    }
+    drawKeypadInput(g, markerEditor, "Section name", {21, 72, 280, 46}, 15.f, ink);
     text("WHEEL: MOVE CURSOR", 14, 120, 292, 18, 10, muted);
     drawPhoneKeypad(g, 143, false);
 }
