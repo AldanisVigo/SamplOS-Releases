@@ -78,6 +78,7 @@ def header(sections):
         header_lines.append(f"inline constexpr Page pages_{index}[] = {{")
         for page in pages:
             content = page.caption if page.image else "\n".join(page.lines).strip().replace("`", "")
+            content = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", content)
             data = f"{images[page.image]}, sizeof({images[page.image]})" if page.image else "nullptr, 0"
             header_lines.append(f"    {{{quote(page.title)}, {quote(content)}, {data}}},")
         header_lines.append("};")

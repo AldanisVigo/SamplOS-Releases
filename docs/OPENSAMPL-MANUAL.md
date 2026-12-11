@@ -52,6 +52,49 @@ SHIFT + Pad 2 halves the active sequence and discards events beyond the new end.
 
 Review the result in the grid. Use undo to restore the previous sequence. Loading, saving and changing pages are separate from editing a sequence.
 
+## Recording and input setup
+
+### Choose what to record
+Use **SAMPLE REC on Main** to capture audio you want to play from a pad. Use **SAMPLE REC in Arranger** to put a vocal, instrument or other audio take on the song timeline. Use **SEQ REC** to record notes from the pads or a MIDI keyboard. MIDI clips keep the performance editable and play it through the assigned kit or instrument.
+
+### Open the IN channel
+1. Press **SHIFT + Pad 12** for Arranger, then **SHIFT + MUTE** for its mixer.
+2. Turn the encoder until **IN** is highlighted. Press **SHIFT + B2** to open Input Source. In the picker, turn the encoder and press **B3** or push the encoder to apply. **K3** also changes the source directly on the IN strip.
+3. Play the source and check the IN meter before arming a take. From other screens, **SHIFT + SAMPLE** opens the same source picker.
+
+### Built-in mic and rear line inputs
+For the onboard microphone, choose **Built-in Mic**. Speak or play near the MPC and check the meter. Connect headphones before turning on mic monitoring. On Main, pad-started mic recording keeps monitoring off by default and trims pad strikes at the beginning and end.
+
+For a drum machine, synth or mixer with stereo outputs, connect left and right to the corresponding rear inputs and choose **Rear Line 1/L + 2/R (Stereo)**. Verify that both sides move on the meter. For one mono cable, choose **Rear Line 1/L (Mono)** or **Rear Line 2/R (Mono)** to match the physical jack. SamplOS copies that channel to left and right. For an external microphone, feed the line inputs from a suitable preamp or mixer.
+
+### USB audio from a computer or interface
+To sample a computer, connect the MPC with a USB-C data cable. In the computer or DAW audio settings, select the MPC as the output device, then play the sound. On the MPC choose **USB-C from Computer** and check its IN meter. If you also route the MPC back into the DAW, turn off monitoring on the DAW return channel to prevent a feedback loop.
+
+For a compatible class-compliant audio interface, connect it to the MPC as a USB host device and plug the source into the interface. Select **USB Audio Interface** on IN. Set the gain on the interface and check the IN meter. **USB Interface Playback** in SamplOS Settings controls whether the stereo master also plays through the interface.
+
+### Set levels and monitoring
+Send the loudest part you expect to record. If it clips at the source or interface, lower the output or input gain there. On the IN strip, **K1** adjusts input level and **K2** pans it. **B2** controls IN mute and **B3** switches live monitoring. Listen through headphones and leave some space below the top of the meter. You can capture with monitoring off. Lowering Main Volume only changes what you hear.
+
+### Record wet or dry
+On the IN strip, press **PAD FX** to add or edit input effects. Use **B1** to return through the insert list to the strip. Press **SHIFT + B3** to choose **REC WET** or **REC DRY**. Wet writes the IN effects into the recorded WAV. Dry leaves the IN inserts out of the file while still letting you hear them with monitoring on. To keep effects editable after the take, record dry and add the effect to the destination track.
+
+### Record to a pad
+1. Select the input and check the meter. Press **SAMPLE** to return to Main with a Sample Kit.
+2. Press **SAMPLE REC** and tap the destination pad to start. Push the encoder instead if you want to choose the pad after the take. With the built-in mic, use encoder start and **STOP** for a take without pad-tap trimming.
+3. Finish with the same pad, **STOP**, or the encoder where applicable. Check the destination in **Assign Recording**. Tap pads to add or remove destinations and use **PAD BANK** to reach another bank. Press **B2** or push the encoder to assign. Confirm any overwrite separately.
+4. Play the pad, then press **SHIFT + CHOP** and choose Trim to clean up the edges. Save the project after the sample is assigned.
+
+### Record onto the Arranger timeline
+1. In Arranger, hold **SHIFT** and turn the encoder to select a **Mix** or **Audio** track. Turn without SHIFT to cue the start bar. For a dedicated audio row, select an empty track, hold **SHIFT** and push the encoder, turn to **Audio**, then push to apply.
+2. With transport stopped, press **SAMPLE REC** to show **Headphones Recommended**. Press **SAMPLE REC** again or **B3** to start. **SHIFT + Pad 4** toggles Count-In. With Count-In on, wait through four clicks. With it off, recording begins immediately. **B1** opens lyrics at **REC READY** and **B2** cancels.
+3. To start during playback, press **SAMPLE REC** at the bar where you want the take to begin. Watch for **RECORDING AUDIO**. Press **STOP** or **SAMPLE REC** to finish and wait for the save.
+4. Play back the new clip. The WAV is in **OpenSampl / Recordings** on the SD card. Save the project to keep the clip's placement and any edits.
+
+### Find a take or troubleshoot the input
+If a Drum or Instrument track was selected, SamplOS looks for the first Mix or Audio track. If neither exists, it looks for an empty row and uses it for audio. Select the destination explicitly when placement matters. **NO TRACK AVAILABLE FOR AUDIO** means you need a compatible or empty row.
+
+If the IN meter stays still, check the source picker, cable and jack, or USB routing. If the meter moves and you hear nothing while performing, check IN mute, monitoring and headphone level. If the recording itself is silent, play the clip with IN monitoring off, then check the track mute, solo, level and output routing. If **CAN'T WRITE TO SD CARD** appears, exit SD Card Access and check available space before retrying.
+
 ## Samples and browsing
 
 ### Sounds browser
@@ -256,6 +299,34 @@ Press SHIFT + B2 to cycle through Length, BPM/Key and Varispeed. In Varispeed, u
 Set Start and End in TRIM around the sound or the exact bars you want to repeat. Go to LOOP, select LOOP and set it to ON. You can also press LOOP outside Arranger to open this tab. Tap the pad to check the seam.
 
 If the join clicks or the rhythm slips, adjust Start or End and listen again. Use PAD HOLD for a loop you want to sustain only while holding a pad. Turn LOOP off to restore regular playback.
+
+## MPC Expansions and Keygroups
+
+### Prepare an expansion on the SD card
+Export the expansion from MPC Desktop to the SD card, or copy its unpacked folder into **Expansions** at the card root. Keep the .xpm programs and WAVs in their original relative folders. Keep the manifest, cover image and optional **[Previews]** folder with the pack. A packed .xpn must be exported or unpacked first. If copying a desktop layout that already has separate **Content** and **Expansions** folders, put both inside the card's top-level **Expansions** folder.
+
+### Find a pack or program
+1. Start on Main with a drum sequence. Press **SAMPLE SELECT** to open Sample Browser, then **SHIFT + B2** to open MPC Expansions.
+2. Turn the encoder to browse covers. Press **B2 Search**, type an expansion or program name, and press **B3 Search**. The blue pads type letters and the green pads edit the query. Press **B3** or push the encoder on a pack to open it.
+3. In the program list, use **SHIFT + B2** to refine the search. Drum kits and keygroups appear in the same list. **[KG]** labels a keygroup. **B1** backs out one level.
+
+### Audition a kit, then load it
+Highlight a drum kit and press **B2 Preview**. Turn **K1** to enable or disable automatic previews and use **K3** for preview volume. If there's no kit demo, B2 auditions a WAV from the kit when available. Tap the hardware pads to audition the highlighted kit and use **PAD BANK** to hear its other banks. These are temporary preview sounds.
+
+When you're ready, press **B3 Load kit**, check the target sequence, and press **B3** again. This replaces the mapped pads and their layers in that drum sequence. Existing sequence notes and unmapped pads stay in place. Press **SAMPLE** to play the loaded kit on Main. **SHIFT + Minus** undoes the import. Save the project when you're happy with the kit.
+
+### Inspect the sounds and layers on a pad
+After loading a kit, choose a pad, press **SHIFT + CHOP**, and open the **Pad** tab. Press **SHIFT + B3 Layers**. Turn the encoder to pick a layer and press **B2** to hear it. Use **K1** and **K2** for its velocity range and **K3** for level. Push the encoder to mute or unmute it. Use **B3** to choose Velocity / Stack, Cycle or Random. A pad can have up to four imported drum layers.
+
+### Load and play a keygroup
+A keygroup places samples across notes and velocities, like a sampled piano or bass. Pick a destination pad before opening MPC Expansions. Highlight a **[KG]** program, press **B2** to hear its preview when available, then press **B3 Load keygroup** and confirm the pad shown. A keygroup occupies one destination pad.
+
+For a loose .xpm on the card, open its folder in Sample Browser or press **SHIFT + B1** and search by filename. Highlight the keygroup, select the destination pad and press **B3**. After loading, select that pad and play it in 16 Levels **Pitch**, **Scales**, **Chords**, or **Progressions**, or use a MIDI keyboard. Note On programs enter their release when you lift the pad or key.
+
+### Shape a keygroup and keep the project portable
+Select the keygroup pad, press **SHIFT + CHOP**, and choose **Envelope**. The editor starts from the imported envelope. Shorten **Decay**, lower **Sustain**, then play and release a note. Increase **Release** if you want a longer tail. Listen in the 16 Levels mode you plan to record with and save the project to retain your edits.
+
+Keep the .xpm and its WAVs together on the card. If you see **Missing or ambiguous WAV**, check that the export includes the sample and that there is one matching file. Re-export the pack with its original sample folders when needed. Cover art needs a readable image and manifest. A missing cover alone does not prevent loading a program. Imported MPC plugin instruments and effects require their original host.
 
 ## Chop and stems
 
@@ -647,6 +718,16 @@ Turn the encoder to select part A, B, C or D. **K1** adjusts level, **K2** adjus
 ### Navigate the song
 Open Arranger with SHIFT + Pad 12. Turn the encoder to move the edit cursor across bars. Hold SHIFT while turning to select another track. The top-right readout shows your bar, track number and type. Push the encoder to select the clip overlapping that bar and track.
 
+### Build an arrangement from a beat
+Start with a drum sequence on Main. Press **SHIFT + Pad 12** to enter Arranger. Stop playback, select a Mix or Drum row with **SHIFT + encoder**, and turn the encoder without SHIFT to cue bar 1. Press **B1 Add** to place the active sequence. The clip is a reference to the sequence, so its notes remain editable.
+
+Cue the next open bar and add another sequence or copy a clip using **B3 Copy**. Add a bass or keys part on a separate Mix or Instrument row. Cue an empty spot and press **SEQ REC** to record the new part. Press **STOP** when done. For a vocal or guitar part, select a Mix or Audio row and use the recording walkthrough in **Recording and input setup**.
+
+### Edit, listen, and finish a song
+Turn the encoder to a clip and push to select it. Open a MIDI clip's note grid with **SEQ**. Use **K3** and **SHIFT + K3** to adjust a selected clip's edges. Use **K1** and **SHIFT + K1** for audio fades. Press **SHIFT + Pad 12** to return to Arranger after editing notes.
+
+Use **SHIFT + PLAY** to listen from the edit cursor. Set a loop with **SHIFT + LOOP** for repeated edits. Label song sections with **SHIFT + Pad 5**. Open the track mixer with **SHIFT + MUTE** to set levels and add effects. Save from **SHIFT + Pad 16**, then **B3** in Projects. Stop in Arranger and press **SHIFT + B3** to export a stereo mix.
+
 ### Zoom and follow playback
 Move the fader to change how many tracks are visible at once. Hold SHIFT and move the fader to zoom the timeline horizontally. Use a wide view for the song structure and a close view for edits.
 
@@ -749,7 +830,7 @@ To add eighth-note hi-hats to an eight-bar drum take, select its track and cue a
 ### Set up direct audio recording
 Open the mixer with SHIFT + MUTE and select IN. Press SHIFT + B2 to open Input Source. Turn the encoder to choose a source, then press B3 or push the encoder to apply. Choose Rear Line 1/L + 2/R (Stereo) to keep both channels separate. For a mono instrument, choose Rear Line 1/L (Mono) or Rear Line 2/R (Mono) to copy that jack to both channels for centered recording and monitoring at neutral pan. Built-in Mic, USB-C from Computer, and USB Audio Interface are also available. K3 also changes the source directly. B3 toggles monitoring. SHIFT + B3 chooses REC WET to print the IN inserts or REC DRY to capture without printing them. Press B1 to return to Arranger.
 
-Choose a Mix or Audio track and cue the start bar. If a Drum or Instrument track is selected, choose a Mix or Audio track to control where the take lands.
+Choose a Mix or Audio track and cue the start bar. With a Drum or Instrument track selected, the recorder uses the first Mix or Audio track, then checks for an empty row if every track has a restricted type. Choose the destination yourself to keep the take on the intended row.
 
 ### Capture an audio take on the timeline
 During playback, press SAMPLE REC to start capturing input at the running playhead. Playback continues and the current screen stays open. From STOP, press SAMPLE REC to open Headphones Recommended. Press B3 or SAMPLE REC again to start from the Arranger cursor on the selected Audio or Mix track. With Count-In on, recording begins after four clicks. Press B1 to open lyrics in Read mode and wait at REC READY. Turn the encoder to cue, or press PLAY to rehearse, then press SAMPLE REC to start the take.
@@ -866,9 +947,10 @@ Press ERASE to remove the selected point when the take has another point. To rem
 
 ### 1. Connect and select the input
 Open Arranger with SHIFT + Pad 12. Press SHIFT + MUTE to open its mixer.
-Turn the encoder to IN. With the IN channel strip visible, turn K3 to select
-Line for the rear audio inputs, Mic for the onboard microphone, or USB for
-a compatible interface on USB-C.
+Turn the encoder to IN. Press SHIFT + B2 for Input Source, or turn K3 on the
+IN strip. Choose the rear line input that matches your cabling, Built-in Mic,
+USB-C from Computer, or USB Audio Interface. See Recording and input setup
+for hookup and level checks for each source.
 
 Plug in headphones before monitoring an open mic. For Line or USB, connect
 the microphone through a preamp or interface suited to it.
@@ -949,8 +1031,9 @@ rehearsal. Cueing is available before or between takes. Watch the bar and
 beat readout and the playhead strip above the words.
 
 ### Give yourself a lead-in
-Count-in is for SEQ REC. For a vocal lead-in, cue the bar before your entry
-and press SAMPLE REC to capture that extra bar. Trim the lead-in afterward.
+With Count-In enabled, a stopped audio take starts after four clicks. For a
+longer lead-in, cue the bar before your entry and press SAMPLE REC to capture
+that extra bar. Trim the lead-in afterward.
 You can also press PLAY from an earlier bar and press SAMPLE REC when the
 playhead reaches the point where you want the WAV to begin.
 
@@ -972,7 +1055,7 @@ selected on the destination track. Play it back and check the beginning
 and end. You can trim or fade the clip from Arranger.
 
 The WAV is stored in SD Card / OpenSampl / Recordings. Save the project via
-SHIFT + Pad 16, then B1, to keep the clip placement and lyrics together.
+SHIFT + Pad 16, then B3, to keep the clip placement and lyrics together.
 Keep the recording WAVs with the project when moving or backing it up.
 
 ### If you get no sound or no clip
@@ -1005,6 +1088,16 @@ The sound flows from pad inserts and pad mix to Arranger track inserts and mix, 
 
 ### Routing and sends
 ![The routing view shows the track output and the four shared-effect send levels.](manual-images/routing.png)
+
+### Follow the signal through the mixers
+**MUTE** on Main opens the pad mixer for a Sample Kit or the instrument mixer for a synth. These controls belong to the source sequence. In Arranger, **SHIFT + MUTE** opens its track mixer. That mixer controls each track after the sequence's own mixer. Audio clips go directly into the Arranger track mixer. For example, change one snare on its pad channel, then change the whole drum part on its Arranger track.
+
+From a track, the signal goes to the selected output, normally **Master**. Submixes group tracks, and returns blend shared effects from track sends. **IN** handles live input and **MSTR** is the final output. Use the channel meters along the path to see where a signal disappears or clips.
+
+### Balance a song and use a shared effect
+1. Open the Arranger Mixer and start playback. Turn the encoder to select the drum track. Set **K1** or the fader for volume and **K2** for pan. Press **B3 Solo** to hear it alone, then press B3 again to return to the mix. Use **B2 Mute** to audition the song without that track.
+2. Balance the bass and vocal tracks against the drums. Check the Master meter with all solos cleared. If it clips, reduce contributing channel levels and check again.
+3. For shared reverb, select **Return 1** and add Reverb to an insert. Set the return effect Mix to 100% wet. On each track that should use it, press **SHIFT + B3** for routing and turn **K1** to raise the **Return 1** send. K2, K3 and the fader control Returns 2, 3 and 4. Press B1 to go back. Leave the track output on Master to hear its dry sound alongside the return. Use the return level to adjust the shared reverb in the mix.
 
 ### Track mixer, buses and sends
 In Arranger, press SHIFT + MUTE for the mixer. Use the wheel to select channels. K1 sets volume and K2 sets pan on regular tracks. B2 mutes and B3 solos.
@@ -1064,6 +1157,21 @@ Turn **K1** for depth, **K2** for attack, and **K3** for release. Depth controls
 Hold **SHIFT** and turn **K3** to add saturation to the targets. At 0% the tone stays clean. Press **B3** to bypass ducking and Color, and **B1** to return. Save the project to keep the trigger, targets and controls.
 
 ## Inserts and effects
+
+### Insert your first effect
+In Arranger, open the mixer with **SHIFT + MUTE** and highlight the track. Press **PAD FX** or **SHIFT + B1** to open its insert list. Turn the encoder to an empty slot, then turn **K3** or hold **SHIFT** while turning the encoder to choose an effect. Push the encoder to open its editor. In the Instrument Mixer's slot list, **K3** chooses the effect. Use the on-screen labels for the current mixer.
+
+Start playback so you can hear the result. Turn the encoder to select a parameter and adjust it with the fader or **SHIFT + encoder**. The on-screen knob labels show the available shortcuts. Press **B1** to go back to the slot list and add a second effect. The chain processes the slots in order from 1 through 8.
+
+### Set how much effect you hear
+**Mix** blends the original signal and the processed signal. At 0% you hear the dry signal. At 100% you hear the fully processed signal. **Amount**, Drive, Threshold and other parameters control what the effect does. For example, raise a Reverb's Mix to hear more room sound, then adjust Decay to change how long it lasts.
+
+In the Arranger insert list, **SHIFT + K2** adjusts Mix for the selected slot. In an editor, follow the displayed label. EQ6 uses **SHIFT + K2** for Mix because K2 controls band gain. Pitch Correct also uses **SHIFT + K2** for Mix. Use **B3 Bypass** on a regular Arranger channel to compare the effect. On the IN editor, **B3** controls monitoring. Use **SHIFT + encoder push** there to bypass the insert.
+
+### Reorder a chain and compare it
+To hear why order matters, try **EQ6 → Compressor** on a vocal. Cutting bass in EQ6 first changes what reaches the compressor. Putting EQ6 after the compressor changes the tone after compression.
+
+Stop playback, return to the insert list, and highlight the effect. Press **SHIFT + Minus** to move it earlier or **SHIFT + Plus** to move it later. In Arranger Inserts you can also press **B2 Move**, turn the encoder to position the insert, then press **B2** or push to leave Move mode. Resume playback at the same bar and compare. Save the project once the chain is set.
 
 ### Choose and edit inserts
 On the selected track in the mixer, press PAD FX or SHIFT + B1 to open inserts. Turn the wheel to choose a slot. Hold SHIFT while turning to select an effect. Push to open its editor. The knob legend names the selected parameter and any shifted alternatives.
