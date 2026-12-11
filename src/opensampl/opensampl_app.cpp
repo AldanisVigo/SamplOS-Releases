@@ -7789,8 +7789,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             shiftHeld.store(event.input.pressed);
         } else if (event.input.kind == SurfaceInput::Kind::Button && event.input.pressed) {
             arrangerRecordWarning.store(false);
-            if (is_button(event.input, SurfaceButton::TopLeft) ||
-                is_button(event.input, SurfaceButton::WheelPush)) {
+            if (is_button(event.input, SurfaceButton::TopRight) ||
+                is_button(event.input, SurfaceButton::SampleRecord)) {
+                startArrangerVocalTake();
+            } else if (is_button(event.input, SurfaceButton::TopLeft) ||
+                       is_button(event.input, SurfaceButton::WheelPush)) {
                 lyricsEditor.commit();
                 lyricsReadMode = true;
                 lyricsVocalReady = true;
@@ -12864,7 +12867,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         opensampl_popup::card(g, {12.f, 48.f, 296.f, 176.f});
         text("HEADPHONES RECOMMENDED", 20, 66, 280, 30, 15, accent, juce::Justification::centred);
         text("USE HEADPHONES TO AVOID FEEDBACK", 18, 113, 284, 24, 11, fg, juce::Justification::centred);
-        text("B1 OPEN LYRICS   B2 CANCEL", 20, 171, 280, 24, 12, fg, juce::Justification::centred);
+        text("B1 LYRICS", 20, 171, 93, 24, 12, fg, juce::Justification::centred);
+        text("B2 CANCEL", 113, 171, 94, 24, 12, fg, juce::Justification::centred);
+        text("B3 RECORD", 207, 171, 93, 24, 12, accent, juce::Justification::centred);
         return;
     }
     if (referenceTheme) {

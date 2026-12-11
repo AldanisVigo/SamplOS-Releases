@@ -741,7 +741,7 @@ Open the mixer with SHIFT + MUTE and select IN. Press SHIFT + B2 to open Input S
 Choose an Audio track and cue the start bar. If another type is selected, the recorder looks for the first Audio track, then an empty track.
 
 ### Capture an audio take on the timeline
-During playback, press SAMPLE REC to start capturing input at the running playhead. Playback continues and the current screen stays open. From STOP, press SAMPLE REC to open Headphones Recommended. Press B1 to open lyrics in Read mode and wait at REC READY. Turn the encoder to cue, or press PLAY to rehearse, then press SAMPLE REC to start the take.
+During playback, press SAMPLE REC to start capturing input at the running playhead. Playback continues and the current screen stays open. From STOP, press SAMPLE REC to open Headphones Recommended. Press B3 or SAMPLE REC again to record from the Arranger cursor. Press B1 to open lyrics in Read mode and wait at REC READY. Turn the encoder to cue, or press PLAY to rehearse, then press SAMPLE REC to start the take.
 
 Press STOP or SAMPLE REC to finish. The WAV saves on the SD card and appears as an Audio clip at the take start. See Vocal recording and lyrics for monitoring, lead-in, keypad editing and recording with the lyrics open.
 
@@ -898,7 +898,7 @@ SAMPLE REC again when you want the take to begin. B1 at the warning opens
 the lyrics screen without starting the take.
 
 ### Headphones prompt
-![B1 opens lyrics for the take. B2 cancels the prompt.](manual-images/vocal-headphones.png)
+![The Headphones Recommended prompt.](manual-images/vocal-headphones.png)
 
 ### Ready to record
 ![REC READY appears beside the current bar. The strip above the words follows the playhead.](manual-images/vocal-ready.png)

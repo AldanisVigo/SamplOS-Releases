@@ -213,7 +213,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp) {
             else button = softKey(x < 99 ? 0 : 1);
         }
     } else if (arrangerRecordWarning.load()) {
-        if (in(20, 170, 280, 25)) button = softKey(x < 160 ? 0 : 1);
+        if (in(20, 170, 280, 25)) button = softKey(x < 113 ? 0 : x < 207 ? 1 : 2);
     } else if (lyricsOpen) {
         if (in(12, 41, 60, 15)) button = softKey(0);
         else if (in(84, 41, 57, 15)) button = softKey(1);
