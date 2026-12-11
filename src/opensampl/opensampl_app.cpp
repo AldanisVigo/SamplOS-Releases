@@ -1044,6 +1044,7 @@ bool OpenSamplApp::browserEnter() {
 void OpenSamplApp::openBrowser(bool forAudioTrack) {
     const int previousPage = page.load();
     closeExpansionBrowser();
+    closeSampleMatch();
     if (previousPage != 5) browserReturnPage = previousPage;
     browserForAudioTrack.store(forAudioTrack);
     if (!forAudioTrack) browserDestinationPad.store(selectedPad.load());
@@ -1116,8 +1117,11 @@ void OpenSamplApp::browserOpenOrLoad() {
     const auto files = std::atomic_load(&browserFiles);
     const size_t index = size_t(browserIndex.load());
     if (index >= files->size() || browserDirectory == juce::File()) return;
-    const auto& file = (*files)[index];
-    if (!browserWav(file) || !browserWithin(file, browserRoot)) return;
+    queueBrowserFile((*files)[index]);
+}
+
+void OpenSamplApp::queueBrowserFile(const juce::File& file) {
+    if (!browserWav(file) || !browserWithin(file, browserRoot) || file.isSymbolicLink()) return;
     if (browserForAudioTrack.load()) {
         const int64_t tick = playing.load() ? midiAbsoluteTick.load() :
             int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
@@ -1390,6 +1394,8 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
 }
 
 OpenSamplApp::~OpenSamplApp() {
+    if (sampleMatchScan) sampleMatchScan->cancel.store(true);
+    if (sampleMatchWorker.valid()) sampleMatchWorker.wait();
     stopNetworkRemote();
     if (chopPreviewRender.valid()) chopPreviewRender.wait();
     if (clipEditJob.valid()) clipEditJob.wait();
@@ -7707,7 +7713,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     // Project operation results remain visible until explicitly acknowledged,
     // including after a successful load switches from Projects to Arranger.
     if (projectLoading.load(std::memory_order_acquire) && event.input.pressed) return;
-    if (expansionBrowserSurface(event) || padLayersSurface(event)) return;
+    if (expansionBrowserSurface(event) || sampleMatchSurface(event) || padLayersSurface(event)) return;
     if (projectOperationVisible.load() && event.input.pressed &&
         is_button(event.input, SurfaceButton::TopLeft)) {
         projectOperationVisible.store(false);
@@ -12043,6 +12049,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawPadLayers(g);
         return;
     }
+    if (page.load() == 5 && sampleMatchOpen && deviceDialog == DeviceDialog::None) {
+        drawSampleMatch(g);
+        return;
+    }
     if (page.load() == 5 && expansionBrowserOpen && deviceDialog == DeviceDialog::None) {
         drawExpansionBrowser(g);
         return;
@@ -14880,7 +14890,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             text(audioClipImportError ? juce::String(audioClipImportError) :
                      juce::String("PUSH OR B3 TO INSERT AT PLAYHEAD"),
                  17, statusY, 285, 12, 10, accent);
-            text("PADS: AUDITION PITCH  |  PAD 8: ORIGINAL", 17, statusY + 12, 285, 10, 9, dim);
+            text("PAD 8: ORIGINAL  |  S+B3 MATCH SAMPLES", 17, statusY + 12, 285, 10, 9, dim);
         } else {
             const int destination = browserDestinationPad.load();
             const int result = browserAssignmentNotice.load();
@@ -14889,6 +14899,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     juce::String::charToString(juce::juce_wchar('A' + p / 16));
             };
             text(padName(destination) + "  |  S+B2 EXPANSIONS", 17, statusY, 286, 12, 11, accent);
+            if (!result) text("S+B3 MATCH SAMPLES", 17, statusY + 12, 286, 10, 9, dim);
             if (result)
                 text(padName(std::abs(result) - 1) + (result > 0 ? "  LOADED" : "  LOAD FAILED"),
                      17, statusY + 12, 286, 10, 9, result > 0 ? fg : juce::Colour(0xffff7777));
@@ -19385,6 +19396,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         if (!changed) undoPatternStep(undoRequest > 0);
     }
     serviceExpansionBrowser();
+    serviceSampleMatch();
     servicePreview();
     serviceChopPreview();
     const auto files = std::atomic_load(&browserFiles);

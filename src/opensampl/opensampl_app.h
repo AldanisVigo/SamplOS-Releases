@@ -14,6 +14,7 @@
 #include "opensampl/instrument_library.h"
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
+#include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
 #include "opensampl/rolling_audio.h"
 #include "opensampl/arranger_routing.h"
@@ -1532,6 +1533,42 @@ private:
     void scanBrowser();
     bool browserEnter();
     void browserOpenOrLoad();
+    void queueBrowserFile(const juce::File&);
+    struct SampleMatchEntry {
+        juce::File file;
+        opensampl_sample_analysis::Result tags;
+    };
+    struct SampleMatchScan {
+        std::atomic<bool> cancel {false}, finished {false};
+        std::atomic<int> examined {0};
+        std::mutex mutex;
+        std::vector<SampleMatchEntry> available;
+        bool limited = false;
+    };
+    struct SampleMatchCacheEntry {
+        juce::int64 bytes = 0, modified = 0;
+        opensampl_sample_analysis::Result tags;
+    };
+    using SampleMatchCache = std::map<juce::String, SampleMatchCacheEntry>;
+    std::shared_ptr<SampleMatchCache> sampleMatchCache = std::make_shared<SampleMatchCache>();
+    std::shared_ptr<SampleMatchScan> sampleMatchScan;
+    std::future<void> sampleMatchWorker;
+    juce::File sampleMatchFolder, sampleMatchRoot;
+    opensampl_sample_match::Target sampleMatchTarget;
+    std::vector<SampleMatchEntry> sampleMatches;
+    std::vector<size_t> sampleMatchRows;
+    std::array<bool, 16> sampleMatchPadConsumed {};
+    Clock::time_point sampleMatchRefresh {};
+    int sampleMatchRow = 0;
+    bool sampleMatchOpen = false, sampleMatchStart = false;
+    static void scanSampleMatches(juce::File folder, juce::File root,
+                                  std::shared_ptr<SampleMatchScan>, std::shared_ptr<SampleMatchCache>);
+    void beginSampleMatch();
+    void closeSampleMatch();
+    void serviceSampleMatch();
+    void filterSampleMatch();
+    bool sampleMatchSurface(const SurfaceEvent&);
+    void drawSampleMatch(juce::Graphics&);
     void openBrowser(bool forAudioTrack = false);
     bool browserBack();
     struct ExpansionKit {

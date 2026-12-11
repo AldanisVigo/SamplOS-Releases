@@ -169,6 +169,11 @@ From the Pad tab, press B3 Mute Targets. Tap each pad the source should cut off 
 ### Retrigger, stutter and velocity repeat
 Tap Pad 1 in the tool grid. Retrigger restarts the sample at the selected beat division. Hold Stutter repeats a short slice while you hold a pad live, up to Max Hits. Velocity Repeat uses the incoming strike strength to choose how many repeats to play. Set Mode, Hits per Beat and Max Hits with the encoder and fader. Choose Off for standard playback.
 
+### Find samples by key and tempo
+In the sample Browser, open the folder you want to search and press SHIFT + B3 for Match Samples. The search includes its subfolders. The target uses the current sequence tempo or the project tempo when browsing from the Arranger. It uses the Grid key and scale when set to a tonal scale, otherwise the 16 Levels key. Turn K1 to change the search root and K2 to switch major or minor. These knobs only change the search.
+
+SamplOS reads key and tempo from names such as `Soul Loop 92 BPM Bb minor.wav` and analyzes untagged WAVs in the background. Results include the same key and relative major or minor near the target BPM. An asterisk marks a half- or double-tempo match. Turn the wheel to browse, press B2 to preview, and use K3 for preview volume. Tap a destination pad and press B3 to load, or press B3 to insert the sample when browsing for an Arranger audio track. Preview and load use the original WAV at its original pitch and tempo.
+
 ### Browse MPC expansion kits
 Export an expansion to your SD card from MPC Desktop, or place an unpacked expansion folder in `Expansions` at the root of the card. Keep the drum program (.xpm), samples, optional artwork and `[Previews]` together. For desktop installations copied as-is, place the `Content` and `Expansions` folders inside the card's `Expansions` folder. The browser uses the artwork and title from the expansion manifest when present. Packed XPN files need to be exported or unpacked first.
 
