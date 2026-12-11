@@ -687,6 +687,27 @@ private:
     };
     static constexpr int maxPortamentoMs = 500;
     enum class PadNoteOrigin : uint8_t { Sequence, Levels, External, Other };
+    struct GlideLane {
+        uint64_t clip = 0;
+        size_t midiPort = 0;
+        unsigned generation = 0, pad = 0;
+        int sequence = -1, track = -1, midiChannel = -1;
+        PadNoteOrigin origin = PadNoteOrigin::Other;
+        bool operator==(const GlideLane& other) const {
+            return clip == other.clip && midiPort == other.midiPort && generation == other.generation &&
+                pad == other.pad && sequence == other.sequence && track == other.track &&
+                midiChannel == other.midiChannel && origin == other.origin;
+        }
+    };
+    struct GlidePitch {
+        GlideLane lane;
+        int pitch = 60;
+        uint64_t stamp = 0;
+    };
+    // Audio-thread history outlives individual sample voices.
+    std::array<std::array<GlidePitch, 4>, 512> glidePitches {};
+    uint64_t glidePitchStamp = 0;
+    int rememberGlidePitch(const GlideLane& lane, int pitch);
     enum class LayerPlay : uint8_t { Cycle, Velocity, Random };
     struct PadLayers {
         LayerPlay mode = LayerPlay::Velocity;
@@ -1148,7 +1169,7 @@ private:
     };
     std::array<StolenVoiceTail,16> stolenVoiceTails {};
     unsigned stolenVoiceTailCount = 0;
-    void finishVoiceRecording(Voice& voice, int overlapMicroticks = 0);
+    void finishVoiceRecording(Voice& voice);
     void retireVoice(unsigned index, bool declick);
     void makeVoiceRoom(unsigned index, unsigned incomingCost);
     // Published by audio thread, read by UI. -1 means no active playback.
@@ -1181,7 +1202,7 @@ private:
     // Diagnostic counters: UI pad press -> audio callback -> audible voice allocation.
     std::atomic<unsigned> levelPadEvents {0}, levelAudioGestures {0}, levelVoiceStarts {0}, levelMissingSamples {0};
     std::atomic<int> levelAudioOwner {0};
-    struct LevelHit { double frames = 0; int pitch = 60, velocity = 100, duration = 256; bool direct = false, pattern = false, progression = false; int patternKey = -1, physicalKey = -1; int quantizeOffset = 0, maxGrid = midi_grid::microticks_per_bar; bool followPad = false, firstRepeat = false; };
+    struct LevelHit { double frames = 0; int pitch = 60, velocity = 100, duration = 256; bool direct = false, pattern = false, progression = false; int patternKey = -1, physicalKey = -1; int quantizeOffset = 0, maxGrid = midi_grid::microticks_per_bar; bool followPad = false, firstRepeat = false, pitchedPad = false; };
     uint64_t levelHitMask = 0;
     std::array<LevelHit, 64> levelHits {}; // audio thread, bounded and allocation-free
     struct LevelRecordedHit {
@@ -1452,7 +1473,7 @@ private:
     Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {},
                       const PadLayer* layer = nullptr, bool extraLayer = false, bool firstLayerVoice = true,
                       uint32_t layerStrike = 0, PadNoteOrigin noteOrigin = PadNoteOrigin::Sequence,
-                      unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1);
+                      unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1, int previousPitch = 60);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
     bool saveProject();

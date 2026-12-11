@@ -1608,11 +1608,11 @@ void OpenSamplApp::releaseArrangerPadTimeFx(Voice& voice) noexcept {
     voice.timeFxTailFrames = 0;
 }
 
-void OpenSamplApp::finishVoiceRecording(Voice& voice, int overlapMicroticks) {
+void OpenSamplApp::finishVoiceRecording(Voice& voice) {
     if (voice.synthRecordOnset < 0) return;
     const unsigned write = levelRecordWrite.load(std::memory_order_relaxed);
     if (write - levelRecordRead.load(std::memory_order_acquire) < levelRecordCapacity) {
-        const int duration = std::max(1, overlapMicroticks + int((voice.age - voice.synthRecordAge) *
+        const int duration = std::max(1, int((voice.age - voice.synthRecordAge) *
             (double(std::max(30, bpm.load(std::memory_order_relaxed))) * 1024.0 /
             (60.0 * double(audio_rate)))));
         levelRecorded[write % levelRecordCapacity] = {int(voice.pad), voice.instrument ? voice.synthNote : voice.levelRecordPitch, 0,
@@ -1703,9 +1703,29 @@ int64_t padLightTimeMs(std::chrono::steady_clock::time_point now) {
 }
 } // namespace
 
+int OpenSamplApp::rememberGlidePitch(const GlideLane& lane, int pitch) {
+    uint64_t hash = lane.clip;
+    for (const uint64_t field : {uint64_t(lane.pad), uint64_t(lane.sequence), uint64_t(lane.track),
+                                 uint64_t(lane.origin), uint64_t(lane.midiPort), uint64_t(lane.midiChannel)})
+        hash ^= field + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2);
+    auto& bucket = glidePitches[size_t(hash % glidePitches.size())];
+    auto* oldest = &bucket.front();
+    for (auto& entry : bucket) {
+        if (entry.stamp && entry.lane == lane) {
+            const int previous = entry.pitch;
+            entry.pitch = pitch;
+            entry.stamp = ++glidePitchStamp;
+            return previous;
+        }
+        if (entry.stamp < oldest->stamp) oldest = &entry;
+    }
+    *oldest = {lane, pitch, ++glidePitchStamp};
+    return pitch;
+}
+
 OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, bool fromSequencer, int pitch, int lengthTicks, int durationMicro, int arrangerTrack, int soundSequence, uint64_t arrangerClipId, bool progressionVoice, int instrumentPitch, int linkSourcePad, int notePan, opensampl::ChopSlice chop,
                                          const PadLayer* layer, bool extraLayer, bool firstLayerVoice, uint32_t layerStrike,
-                                         PadNoteOrigin noteOrigin, unsigned layerIndex, size_t midiPort, int midiChannel) {
+                                         PadNoteOrigin noteOrigin, unsigned layerIndex, size_t midiPort, int midiChannel, int previousPitch) {
     if (!velocity) return nullptr;
     const auto soundKit = soundSequence >= 0 && soundSequence < 128
         ? std::atomic_load(&playbackSoundKits[size_t(soundSequence)]) : nullptr;
@@ -1717,6 +1737,14 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         return nullptr;
     // A missing sequence kit must never fall back to the currently selected pad.
     if (soundSequence >= 0 && !sound && !instrument) return nullptr;
+    const int portamentoMs = !instrument && !chop.active() && linkSourcePad < 0 && fromSequencer &&
+        noteOrigin != PadNoteOrigin::Other && !progressionVoice
+        ? (sound ? sound->portamentoMs : slots[pad].portamentoMs.load(std::memory_order_relaxed)) : 0;
+    const auto lastPitch = [&] {
+        if (!portamentoMs) return pitch;
+        return rememberGlidePitch({arrangerClipId, midiPort, stopGeneration.load(std::memory_order_relaxed),
+                                  pad, instrumentSequence, arrangerTrack, midiChannel, noteOrigin}, pitch);
+    };
     if (!instrument && !chop.active() && !layer) {
         const auto layered = sound ? sound->layers : std::atomic_load(&slots[pad].layers);
         if (layered) {
@@ -1730,6 +1758,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                 eligible[count++] = i;
             }
             if (!count) return nullptr;
+            previousPitch = lastPitch();
             unsigned first = 0, last = count;
             if (layered->mode == LayerPlay::Cycle) {
                 auto& next = layerCycle[size_t(std::clamp(instrumentSequence, 0, 127))][pad];
@@ -1752,7 +1781,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                                          arrangerTrack, soundSequence, arrangerClipId, progressionVoice,
                                          instrumentPitch, linkSourcePad, notePan, chop,
                                          &layered->layers[index], index != 0, started == nullptr, strike,
-                                         noteOrigin, index, midiPort, midiChannel);
+                                         noteOrigin, index, midiPort, midiChannel, previousPitch);
                 if (!started) started = voice;
             }
             return started;
@@ -1764,9 +1793,9 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         return nullptr;
     const bool mono = !instrument && (chop.active() || (sound ? sound->mono : slots[pad].mono.load(std::memory_order_relaxed)));
     const bool padHold = !chop.active() && (sound ? sound->gated : slots[pad].gated.load(std::memory_order_relaxed));
-    const int portamentoMs = !instrument && !chop.active() && linkSourcePad < 0 && fromSequencer &&
-        noteOrigin != PadNoteOrigin::Other && !progressionVoice
-        ? (sound ? sound->portamentoMs : slots[pad].portamentoMs.load(std::memory_order_relaxed)) : 0;
+    if (!layer) previousPitch = lastPitch();
+    const unsigned glideFrames = portamentoMs > 0 && previousPitch != pitch
+        ? std::max(1u, audio_rate * unsigned(portamentoMs) / 1000u) : 0u;
     const int gateTicks = lengthTicks > 0 ? lengthTicks : (fromSequencer ? 16 : 0);
     const double noteDuration = fromSequencer && (padHold || instrument || portamentoMs) && gateTicks > 0
         ? double(durationMicro > 0 ? durationMicro : gateTicks * 16) * 60.0
@@ -1798,11 +1827,9 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                     : previous.age + 0.5 < previous.noteEndAge;
             const bool hasSource = (previous.position >= double(previous.begin) &&
                 previous.position < double(previous.end)) || (sound ? sound->loop : slots[pad].loop.load());
-            if (heldNote && hasSource && previous.sample == sample && previous.glideTarget != increment) {
-                // The old note was still held at the new onset. Keep a short
-                // overlap in live recordings so playback makes the same glide.
-                finishVoiceRecording(previous, 2);
-                previous.glideFrames = std::max(1u, audio_rate * unsigned(portamentoMs) / 1000u);
+            if (glideFrames && heldNote && hasSource && previous.sample == sample) {
+                finishVoiceRecording(previous);
+                previous.glideFrames = glideFrames;
                 previous.glideFactor = std::pow(increment / previous.increment, 1.0 / previous.glideFrames);
                 previous.glideTarget = increment;
                 previous.noteEndAge = previous.age + noteDuration * audio_rate;
@@ -1967,7 +1994,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.layerIndex = layerIndex;
     voice.noteOrigin = portamentoMs ? noteOrigin : PadNoteOrigin::Other;
     voice.noteEndAge = noteDuration * audio_rate;
-    voice.glideFrames = 0;
+    voice.glideFrames = glideFrames;
     voice.glideTarget = increment;
     voice.articulation = voice.instrument || voice.chop ? 0 : sound ? sound->articulation : slots[pad].articulation.load(std::memory_order_relaxed);
     voice.articulationHits = 0;
@@ -2021,7 +2048,9 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.reverse = voice.chop ? chop.reverse : extraLayer ? layer->reverse : sound ? sound->reverse : slots[pad].reverse.load(std::memory_order_relaxed);
     voice.sequenced = fromSequencer;
     voice.position = voice.reverse ? double(voice.end - 1) : double(voice.begin);
-    voice.increment = increment;
+    voice.increment = glideFrames ? increment * std::exp2((previousPitch - pitch) / 12.0) : increment;
+    if (glideFrames)
+        voice.glideFactor = std::pow(increment / voice.increment, 1.0 / glideFrames);
     // A pad can sound simultaneously in several Arranger sequences. Cache
     // sequence EQ on the voice; the shared pad cache cannot represent both.
     if (sound) {
@@ -2562,6 +2591,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             hit = {frames, pitch, std::clamp(vel,1,127), duration, firstStrike && mode != 3 && mode != 4 && mode != 5, mode == 6, mode == 5, mode == 6 ? key : -1};
             hit.physicalKey = key;
             hit.followPad = mode == 0 || mode == 1;
+            hit.pitchedPad = mode == 0 || mode == 3;
             hit.quantizeOffset = int(std::lround(frames * 1024.0 / quarterFrames));
             hit.maxGrid = maxGrid;
             hit.firstRepeat = firstRepeat;
@@ -3719,7 +3749,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     // device. Preserve the performance pitch and MIDI gate.
                     sounding = startVoice(unsigned(source), unsigned(hit.velocity), true, hit.pitch,
                                           0, 0, performanceUsbTrack, performanceUsbSequence, 0, false, -1, -1, 0, {},
-                                          nullptr, false, true, 0, hit.followPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
+                                          nullptr, false, true, 0, hit.pitchedPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) forVoiceStrike(*sounding, [&](Voice& member) {
                         member.durationSeconds = hit.duration < 0 ? -1.0 : double(hit.duration) * 60.0 /
                             (double(transportTempo) * 1024.0);
@@ -3728,13 +3758,15 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     sounding = startVoice(unsigned(source),unsigned(hit.velocity),true,hit.pitch,
                                std::max(1,(hit.duration+15)/16),std::max(1,hit.duration),
                                performanceUsbTrack, performanceUsbSequence, 0, hit.progression, -1, -1, 0, {},
-                               nullptr, false, true, 0, hit.followPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
+                               nullptr, false, true, 0, hit.pitchedPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) {
                         if (hit.duration < 0) forVoiceStrike(*sounding, [](Voice& member) { member.durationSeconds = -1.0; });
                         if (sounding->instrument) sounding->synthLevelKey = hit.physicalKey;
                     }
                 }
-                if (sounding && hit.followPad) forVoiceStrike(*sounding, [&](Voice& member) {
+                const bool followsNote = hit.followPad ||
+                    (sounding && sounding->noteOrigin == PadNoteOrigin::Levels);
+                if (sounding && followsNote) forVoiceStrike(*sounding, [&](Voice& member) {
                     member.synthLevelKey = hit.physicalKey;
                 });
                 if (sounding)
@@ -3779,7 +3811,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         levelRecorded[w % levelRecordCapacity] = {source, hit.pitch, hit.velocity,
                             onset, pattern, std::max(256, hit.duration), clipId, false,
                             midiRenderTick.load(std::memory_order_relaxed) + uint64_t(timing.forward), requestedStop};
-                        const bool padHold = sounding && !levelInstrument && hit.followPad &&
+                        const bool padHold = sounding && !levelInstrument && followsNote &&
                             (sounding->soundKit ? (*sounding->soundKit)[size_t(source)].gated :
                                                  slots[size_t(source)].gated.load(std::memory_order_relaxed));
                         if (sounding && (levelInstrument || padHold || sounding->noteOrigin == PadNoteOrigin::Levels) && hit.duration < 0) {
