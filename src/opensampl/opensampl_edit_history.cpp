@@ -617,6 +617,8 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     syncInstrumentInsertEditor();
     const int nextPage = page.load();
     if (currentPage == 2 && nextPage != 2) gridSelecting.store(false);
+    if (wasChopping && (nextPage != 1 || editTab.load() != 1 || sampleEditToolsOpen.load()))
+        chopWheelHeld = false;
     if (wasChopping && nextPage == 1 && (editTab.load() != 1 || sampleEditToolsOpen.load()) && chopSource >= 0 && chopSource < 128) {
         refreshChopTune(unsigned(chopSource), wasManualChop);
         if (wasManualChop && manualChopMode.load()) {

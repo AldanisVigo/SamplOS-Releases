@@ -7,8 +7,11 @@ TOOLS = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_
 
 class SampleEditNavigation(unittest.TestCase):
     def test_chop_opens_chop_tab(self):
-        self.assertIn('else if (is_button(event.input, SurfaceButton::Chop)) {', SOURCE)
-        self.assertIn('openSampleEditTool(1);', SOURCE)
+        handler = SOURCE.split('else if (is_button(event.input, SurfaceButton::Chop)) {', 1)[1]
+        handler = handler.split('else if (is_button(event.input, SurfaceButton::Seq)) {', 1)[0]
+        self.assertIn('int targetTab = 1;', handler)
+        self.assertIn('targetTab = 0;', handler)
+        self.assertIn('openSampleEditTool(targetTab);', handler)
         self.assertIn('editTab.store(tab);', TOOLS)
         self.assertIn('manualChopMode.store(mode == 0);', TOOLS)
         self.assertIn('manualSliceCount.store(0);', TOOLS)

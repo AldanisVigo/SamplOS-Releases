@@ -652,6 +652,7 @@ private:
     // Manual chops are immutable pad assignments, independent of sorted edit markers.
     std::atomic<int> manualSliceCount {0};
     std::atomic<bool> chopFocusRight {false}, chopFollowMarker {true};
+    bool chopWheelHeld = false, chopWheelPanned = false;
     float chopViewStart(unsigned pad, float span) const;
     float chopPlaybackPosition() const;
     std::atomic<float> chopViewportCentre {0.5f}; // normalized horizontal scroll position
@@ -786,6 +787,7 @@ private:
     int chopTuneSource = -1, chopTuneSequence = -1, chopTuneMode = -1;
     int chopTuneCount = 0, chopTuneSelected = 0;
     int chopWorkspaceSequence = -1, chopWorkspaceMode = 0;
+    std::map<std::pair<int, unsigned>, std::weak_ptr<const Sample>> assignedChopSamples;
     std::shared_ptr<const Sample> chopTuneSample;
     std::array<bool, 16> chopTunePadConsumed {};
     void refreshChopTune(unsigned source, bool manual);

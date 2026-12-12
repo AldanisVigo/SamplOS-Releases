@@ -49,6 +49,19 @@
 #include <sys/stat.h>
 
 namespace {
+// Manual Chop can leave a count from its working markers beside an older
+// Regions table. Recover the complete, ordered range represented by that table.
+int savedChopRegionCount(const std::array<float, 17>& positions) {
+    if (!std::isfinite(positions[0]) || std::abs(positions[0]) > .00001f) return 0;
+    for (int i = 1; i < int(positions.size()); ++i) {
+        const float position = positions[size_t(i)];
+        if (!std::isfinite(position) || position <= positions[size_t(i - 1)] || position > 1.00001f)
+            return 0;
+        if (std::abs(position - 1.f) <= .00001f) return i >= 2 ? i : 0;
+    }
+    return 0;
+}
+
 int padLinkChoice(int pad, int target) {
     return target < 0 ? 0 : target + (target < pad ? 1 : 0);
 }
@@ -1446,8 +1459,12 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         slot.fineTune.store(0.f);
         slot.stretch.store(1.0f);
     }
-    for (unsigned i = 0; i < count; ++i)
-        captureSoundKitPad(activePattern.load(std::memory_order_relaxed), firstPad + i);
+    const int sequence = activePattern.load(std::memory_order_relaxed);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned destination = firstPad + i;
+        assignedChopSamples[{sequence, destination}] = std::atomic_load(&slots[destination].sample);
+        captureSoundKitPad(sequence, destination);
+    }
     publishTypedDrumKit();
     return true;
 }
@@ -5488,8 +5505,6 @@ float OpenSamplApp::chopViewStart(unsigned pad, float span) const {
             at = start + (end - start) * slot.chopPositions[size_t(boundary)].load();
         }
         if (at >= 0.f) left = at - span * (right ? .94f : .06f);
-        const float playback = chopPlaybackPosition();
-        if (playback >= 0.f) left = std::clamp(left, playback - span * .94f, playback - span * .06f);
     }
     return std::clamp(left, 0.f, 1.f - span);
 }
@@ -5515,14 +5530,16 @@ void OpenSamplApp::changeParameter(int delta) {
     } else if (pg == 1) {
         if (editTab.load() == 1 && manualChopMode.load()) {
             auto& sl = slots[size_t(std::clamp(manualChopSource.load(), 0, 127))];
+            if (chopWheelHeld) chopWheelPanned = true;
             if (shiftHeld.load()) {
                 // Zoom around the selected slice marker, not the sample midpoint.
                 const int marker = sl.chopMarker.load();
                 if (chopMarkerSelected.load() && marker >= 0 && marker < manualSliceCount.load())
                     chopFollowMarker.store(true);
                 sl.zoom.store(std::clamp(sl.zoom.load() + float(delta) * 0.25f, 1.0f, 16.0f));
-            } else if (sl.zoom.load() > 1.0f) {
-                // With the waveform magnified, wheel rotation pans horizontally.
+            } else if (chopWheelHeld) {
+                if (sl.zoom.load() <= 1.0f) return;
+                // Push and turn to pan. A plain turn always selects a field.
                 const float span = 1.0f / sl.zoom.load();
                 const float centre = chopViewStart(unsigned(std::clamp(manualChopSource.load(), 0, 127)), span) + span * .5f;
                 chopViewportCentre.store(std::clamp(centre + float(delta) * span * .08f,
@@ -6465,6 +6482,7 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
         slot.pitch.store(0);
         slot.fineTune.store(0.f);
         slot.stretch.store(1);
+        assignedChopSamples[{next, unsigned(i)}] = std::atomic_load(&slot.sample);
     }
     captureSoundKit(next);
     sequenceCreated[size_t(next)].store(true);
@@ -9524,7 +9542,6 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     auto& src = slots[size_t(source)];
                     const float boundary = manualSliceStarts[size_t(physical)].load();
                     manualLastBoundary = boundary;
-                    manualSliceEnds[size_t(physical)].store(manualSourceEnd);
                     std::atomic_store(&src.sample, manualSourceSample);
                     src.start.store(boundary);
                     src.end.store(manualSourceEnd);
@@ -10786,6 +10803,16 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     // Encoder push is a held gesture, not just a one-shot button. Its release
     // must be processed before the general pressed-only button filter.
+    if (page.load() == 1 && editTab.load() == 1 && manualChopMode.load() &&
+        is_button(event.input, SurfaceButton::WheelPush)) {
+        if (event.input.pressed) {
+            chopWheelHeld = true;
+            chopWheelPanned = shiftHeld.load();
+        } else if (std::exchange(chopWheelHeld, false) && !chopWheelPanned) {
+            chopMarkerSelected.store(!chopMarkerSelected.load());
+        }
+        return;
+    }
     if (page.load()==2 && is_button(event.input, SurfaceButton::WheelPush)) {
         if (!shiftHeld.load() && (gridTool.load() == gridCutTool ||
                                   (gridTool.load() == gridDrawTool && gridMode.load()))) {
@@ -11200,12 +11227,19 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             sampleEditToolsOpen.store(true);
             return;
         }
-        if (page.load() != 1 || editTab.load() != 3 || tuningChops() ||
-            applySamplePitchEdit(unsigned(selectedPad.load()), 1))
-            openSampleEditTool(1);
+        if (page.load() == 1 && editTab.load() == 1) return;
+        const unsigned pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
+        int targetTab = 1;
+        const auto assigned = assignedChopSamples.find({activePattern.load(), pad});
+        if (assigned != assignedChopSamples.end()) {
+            const auto slice = assigned->second.lock();
+            if (slice && slice == std::atomic_load(&slots[pad].sample)) targetTab = 0;
+            else assignedChopSamples.erase(assigned);
+        }
+        if (page.load() != 1 || editTab.load() != 3 || tuningChops() || applySamplePitchEdit(pad, targetTab))
+            openSampleEditTool(targetTab);
+        return;
     }
-    // Enter Chop with no marker selected so SHIFT+wheel immediately zooms.
-    if (is_button(event.input, SurfaceButton::Chop) && event.input.pressed) chopMarkerSelected.store(false);
     else if (is_button(event.input, SurfaceButton::Seq)) {
         if (event.input.pressed && page.load() == 1) leaveManualChopAudition();
         arrangerMixerOpen.store(false); page.store(shiftHeld.load() ? 7 : 2);
@@ -17122,6 +17156,13 @@ bool OpenSamplApp::saveProject() {
             << slot.pan << ' ' << slot.gated << ' ' << slot.muted << ' ' << slot.pitch
             << ' ' << slot.reverse << ' ' << slot.loop;
         const auto sample = slot.sample;
+        auto regions = slot.chopPositions;
+        int regionCount = savedChopRegionCount(regions);
+        if (!regionCount) {
+            regionCount = std::clamp(slot.chopCount, 2, 16);
+            for (int i = 0; i <= 16; ++i)
+                regions[size_t(i)] = float(std::min(i, regionCount)) / float(regionCount);
+        }
         out << ' ' << std::quoted(sample && !slot.keygroup ? serializeProjectMedia(sample->path.toStdString()) : std::string{})
             // The legacy row accepts at most three seconds. The sequence
             // kit below carries the full envelope for either sample type.
@@ -17129,9 +17170,9 @@ bool OpenSamplApp::saveProject() {
             << ' ' << slot.sustain << ' ' << std::clamp(slot.release, .001f, 3.f)
             << ' ' << slot.eqLow << ' ' << slot.eqMid << ' ' << slot.eqHigh
             << ' ' << slot.modRate << ' ' << slot.modDepth << ' ' << slot.stretch
-            << ' ' << std::max(2, slot.chopCount) << ' ' << slot.zoom << ' ' << slot.fineTune
-            << ' ' << slot.chopMarker;
-        for (int i=0;i<=16;++i) out << ' ' << slot.chopPositions[size_t(i)];
+            << ' ' << regionCount << ' ' << slot.zoom << ' ' << slot.fineTune
+            << ' ' << std::clamp(slot.chopMarker, 0, regionCount - 1);
+        for (float position : regions) out << ' ' << position;
         out << '\n';
     }
     for (int pattern = 0; pattern < 128; ++pattern)
@@ -17575,6 +17616,7 @@ bool OpenSamplApp::resetEmptyProject() {
     samplePitchSource.reset();
     clearChopTune();
     chopWorkspaceSequence = -1;
+    assignedChopSamples.clear();
     playlist = opensampl_playlist::Playlist{};
     insertAutomationClips.clear();
     selectedInsertAutomationClip = 0;
@@ -17687,15 +17729,12 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         if(version >= 10) {
             if(!(in >> row.chopMarker)) return false;
             for(float& pos : row.chopPositions) if(!(in >> pos)) return false;
-            // Zero is the first audition slice in newer Chop screens. Validate
-            // the count before using it as an index in legacy projects.
-            if(row.chopCount<2 || row.chopCount>16 || row.chopMarker<0 || row.chopMarker>=row.chopCount ||
-                !std::isfinite(row.chopPositions[0]) || std::abs(row.chopPositions[0])>0.00001f ||
-                !std::isfinite(row.chopPositions[size_t(row.chopCount)]) ||
-                std::abs(row.chopPositions[size_t(row.chopCount)]-1.0f)>0.00001f) return false;
-            for(int i=1;i<=row.chopCount;++i)
-                if(!std::isfinite(row.chopPositions[size_t(i)]) ||
-                   row.chopPositions[size_t(i)] <= row.chopPositions[size_t(i-1)]) return false;
+            if (row.chopCount < 2 || row.chopCount > 16 || row.chopMarker < 0 ||
+                row.chopMarker >= row.chopCount) return false;
+            const int regionCount = savedChopRegionCount(row.chopPositions);
+            if (!regionCount) return false;
+            row.chopCount = regionCount;
+            row.chopMarker = std::min(row.chopMarker, regionCount - 1);
         }
         if (version >= 9 && (row.chopCount<2 || row.chopCount>16 || !std::isfinite(row.zoom) || row.zoom<1 || row.zoom>16 || !std::isfinite(row.fineTune) || std::abs(row.fineTune)>100)) return false;
         if (version >= 8 && (!std::isfinite(row.attack) || row.attack<.001f || row.attack>3 ||
@@ -18775,6 +18814,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     samplePitchSource.reset();
     clearChopTune();
     chopWorkspaceSequence = -1;
+    assignedChopSamples.clear();
     playlist = std::move(loadedPlaylist); playlistMode.store(page.load() == 7 || (page.load() == 3 && arrangerMixerOpen.load())); arrangerLoopEnabled.store(loadedLoopEnabled); arrangerLoopStartBar.store(loadedLoopStartBar); arrangerLoopBars.store(loadedLoopBars); arrangerLoopEditing.store(false); arrangerFollowPlayhead.store(true); arrangerFollowK2Last = -1;
     for (size_t i = 0; i < playlistTrackTypes.size(); ++i)
         playlistTrackTypes[i].store(loadedTrackTypes[i]);
@@ -20003,7 +20043,7 @@ void OpenSamplApp::service(Hardware& hardware) {
             refreshThresholdPreview(unsigned(chop >= 0 ? chop : std::clamp(selectedPad.load(), 0, 127)));
         if (chop >= 0) {
             EditHistoryScope history(*this);
-            if (manualChopMode.load() && manualSliceCount.load()>0 && manualSourceSample) {
+            if (manualChopMode.load()) {
                 notice.store(assignManualChopsToNewSequence() ? 4 : 2);
             } else if (chopSample(unsigned(chop), thresholdChopMode ? &thresholdBoundaries : nullptr)) {
                 // After assigning, show the destination bank so the slices can be

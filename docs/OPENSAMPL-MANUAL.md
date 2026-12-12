@@ -341,7 +341,7 @@ On the source pad, press CHOP or choose CHOP in Sample Edit. Manual, Regions and
 
 ### Zoom and fine-tune chop markers
 
-Turn K2 to zoom in Manual or Regions. In Threshold, hold SHIFT and turn K2 to zoom. K2 by itself still sets Sensitivity. The waveform zoom level is shown at the bottom. Tap a slice pad to bring its start to the left side of the zoomed waveform. K1 keeps that start on the left as you move it. K3 brings the end to the right and follows it as you edit. Near the ends of the sample, the viewport stops at the file boundary. In Manual Chop, you can also turn the encoder to pan while zoomed.
+Turn K2 to zoom in Manual or Regions. In Threshold, hold SHIFT and turn K2 to zoom. K2 by itself still sets Sensitivity. The waveform zoom level is shown at the bottom. Tap a slice pad to bring its start to the left side of the zoomed waveform. K1 keeps that start on the left as you move it. K3 brings the end to the right and follows it as you edit. Near the ends of the sample, the viewport stops at the file boundary. In Manual Chop, turn the encoder to select Start, End, Slices or Marker at any zoom. Push and turn the encoder to pan, or hold SHIFT and turn it to zoom. The playhead moves independently of the waveform viewport.
 
 With a slice selected, hold SHIFT and turn K1 for its left edge or K3 for its right edge. With Zero Snap off, each knob step moves the editable boundary by one sample frame. In Regions and Threshold, use Trim to move the outside edges. A change to Threshold Sensitivity recalculates the detected markers.
 
@@ -356,7 +356,7 @@ Choose Threshold for drum breaks or other samples with clear attacks. Turn K2 to
 
 ### Audition and assign the slices
 
-From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads.
+From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads. On a newly assigned slice pad, CHOP opens Trim so you can adjust that slice. To split it further, choose Chop from the SHIFT + CHOP tool grid.
 In Regions and Threshold, tap a pad to select and hear its matching slice before assigning it. Pads beyond the last slice stay silent.
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. B3 puts the assigned pads in one mute group so each new hit cuts off the previous chop. The source WAV stays on the card.
