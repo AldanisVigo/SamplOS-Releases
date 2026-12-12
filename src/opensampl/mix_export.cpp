@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include "opensampl/project_preview_capture.h"
 #include <limits>
 #include <lame/lame.h>
 #include <unistd.h>
@@ -60,16 +62,18 @@ struct MixWriter::Files {
     std::unique_ptr<lame_global_flags, decltype(&lame_close)> encoder {nullptr, lame_close};
     std::string stem;
     uint64_t remaining = 0, totalFrames = 0;
-    bool stageHeadroom = false;
+    bool stageHeadroom = false, floatWav = false;
 };
 
 MixWriter::MixWriter() = default;
 MixWriter::~MixWriter() = default;
 
 bool MixWriter::open(const std::filesystem::path& directory, const std::string& name,
-                     unsigned sampleRate, uint64_t frames, bool withMp3, bool stageHeadroom) {
+                     unsigned sampleRate, uint64_t frames, bool withMp3, bool stageHeadroom, bool floatWav) {
     discard();
-    if ((stageHeadroom && withMp3) || !frames || frames > (std::numeric_limits<uint32_t>::max() - 36) / 4) return false;
+    const unsigned bytesPerFrame = floatWav ? 8 : 4;
+    if (((stageHeadroom || floatWav) && withMp3) || (stageHeadroom && floatWav) ||
+        !frames || frames > (std::numeric_limits<uint32_t>::max() - 36) / bytesPerFrame) return false;
     auto next = std::make_unique<Files>();
     for (unsigned suffix = 1; suffix <= 10000; ++suffix) {
         next->stem = suffix == 1 ? name : name + " " + std::to_string(suffix);
@@ -100,20 +104,26 @@ bool MixWriter::open(const std::filesystem::path& directory, const std::string& 
         for (unsigned byte = 0; byte < 4; ++byte)
             header[offset + byte] = static_cast<unsigned char>(value >> (8 * byte));
     };
-    writeU32(4, uint32_t(frames * 4 + 36));
+    if (floatWav) {
+        header[20] = 3;  // IEEE 754 float
+        header[32] = 8;  // 2 channels × 4 bytes
+        header[34] = 32;
+    }
+    writeU32(4, uint32_t(frames * bytesPerFrame + 36));
     writeU32(24, sampleRate);
-    writeU32(28, sampleRate * 4);
-    writeU32(40, uint32_t(frames * 4));
+    writeU32(28, sampleRate * bytesPerFrame);
+    writeU32(40, uint32_t(frames * bytesPerFrame));
     if (!next->wav.write(header.data(), header.size())) return false;
     next->totalFrames = next->remaining = frames;
     next->stageHeadroom = stageHeadroom;
+    next->floatWav = floatWav;
     files = std::move(next);
     return true;
 }
 
 bool MixWriter::write(const int32_t* stereo, size_t frames) {
     if (!files || frames > files->remaining || frames > blockFrames) return false;
-    if (files->stageHeadroom) {
+    if (files->stageHeadroom || files->floatWav) {
         if (!files->wav.write(stereo, frames * 2 * sizeof(int32_t))) return false;
         files->remaining -= frames;
         return true;
@@ -179,4 +189,121 @@ bool MixWriter::finish(double stagedGain) {
 
 void MixWriter::discard() { files.reset(); }
 std::string MixWriter::name() const { return files ? files->stem : std::string{}; }
+
+struct AlignedWriter::Session {
+    struct Lane {
+        Lane(size_t capacity, size_t block) : capture(capacity), samples(block * 2) {}
+        opensampl_preview::Capture capture;
+        std::vector<int32_t> samples;
+        MixWriter writer;
+    };
+    std::filesystem::path stage, destination;
+    std::array<std::unique_ptr<Lane>, reference + 1> lanes;
+    ~Session() {
+        // Close all files before discarding the staging directory.
+        for (auto& lane : lanes) lane.reset();
+        if (!stage.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove_all(stage, ignored);
+        }
+    }
+};
+
+AlignedWriter::AlignedWriter() = default;
+AlignedWriter::~AlignedWriter() = default;
+
+bool AlignedWriter::open(const std::filesystem::path& directory, const std::string& name,
+                         unsigned rate, uint64_t frames, size_t block, const Channels& channels) {
+    discard();
+    const auto count = 1u + std::count(channels.begin(), channels.end(), true);
+    if (!rate || !block || !frames || frames > (std::numeric_limits<uint32_t>::max() - 36) / 8) return false;
+    std::error_code error;
+    const auto space = std::filesystem::space(directory, error);
+    if (error || space.available < (44 + frames * 8) * count) return false;
+
+    auto next = std::make_unique<Session>();
+    for (unsigned suffix = 1; suffix <= 10000; ++suffix) {
+        next->destination = directory / (suffix == 1 ? name : name + " " + std::to_string(suffix));
+        const bool exists = std::filesystem::exists(next->destination, error);
+        if (error) return false;
+        if (!exists) break;
+        if (suffix == 10000) return false;
+    }
+    auto pattern = (directory / ".samplos-tracks-XXXXXX").string();
+    if (!mkdtemp(pattern.data())) return false;
+    next->stage = pattern;
+    for (size_t i = 0; i <= reference; ++i) {
+        if (i < reference && !channels[i]) continue;
+        auto lane = std::make_unique<Session::Lane>(rate, block);
+        const std::string stem = i == reference ? "Stereo Reference" : i >= returnBase ?
+            "Return " + std::to_string(i - returnBase + 1) :
+            "Track " + std::string(i < 9 ? "0" : "") + std::to_string(i + 1);
+        if (!lane->writer.open(next->stage, stem, rate, frames, false, false, true)) return false;
+        next->lanes[i] = std::move(lane);
+    }
+    session = std::move(next);
+    return true;
+}
+
+void AlignedWriter::start() {
+    for (auto& lane : session->lanes)
+        if (lane) lane->capture.start();
+}
+
+void AlignedWriter::clearBlock() noexcept {
+    for (size_t i = 0; i < reference; ++i)
+        if (auto& lane = session->lanes[i])
+            std::fill(lane->samples.begin(), lane->samples.end(), 0);
+}
+
+void AlignedWriter::tap(size_t channel, size_t frame, float left, float right) noexcept {
+    static_assert(sizeof(float) == sizeof(int32_t), "WAV capture requires 32-bit float");
+    if (auto& lane = session->lanes[channel]) {
+        std::memcpy(&lane->samples[2 * frame], &left, sizeof(left));
+        std::memcpy(&lane->samples[2 * frame + 1], &right, sizeof(right));
+    }
+}
+
+bool AlignedWriter::push(const int32_t* master, size_t frames) noexcept {
+    constexpr double unit = 2147483648.;
+    for (size_t i = 0; i < frames; ++i)
+        tap(reference, i, float(master[2 * i] / unit), float(master[2 * i + 1] / unit));
+    bool ok = true;
+    for (auto& lane : session->lanes) {
+        if (!lane) continue;
+        lane->capture.push(lane->samples.data(), frames);
+        ok &= !lane->capture.didOverflow();
+    }
+    return ok;
+}
+
+bool AlignedWriter::drain() {
+    std::array<int32_t, blockFrames * 2> buffer {};
+    for (auto& lane : session->lanes) {
+        if (!lane) continue;
+        if (lane->capture.didOverflow()) return false;
+        for (auto count = lane->capture.pop(buffer.data(), blockFrames); count;
+             count = lane->capture.pop(buffer.data(), blockFrames)) {
+            if (!lane->writer.write(buffer.data(), count)) return false;
+        }
+    }
+    return true;
+}
+
+bool AlignedWriter::finish() {
+    if (!session || !drain()) return false;
+    for (auto& lane : session->lanes)
+        if (lane && !lane->writer.finish()) return false;
+    std::error_code error;
+    if (std::filesystem::exists(session->destination, error) || error) return false;
+    std::filesystem::rename(session->stage, session->destination, error);
+    if (error) return false;
+    session->stage.clear();
+    return true;
+}
+
+void AlignedWriter::discard() { session.reset(); }
+std::string AlignedWriter::name() const {
+    return session ? session->destination.filename().string() : std::string{};
+}
 }

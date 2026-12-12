@@ -75,6 +75,9 @@ public:
 private:
     opensampl_preview::Capture mixExportCapture {};
     opensampl_export::MixWriter mixWriter;
+    opensampl_export::AlignedWriter alignedWriter;
+    std::atomic<bool> alignedExport {false}, exportOptionsOpen {false};
+    bool alignedWriteFailed = false;
     std::atomic<bool> mixExportRequested {false}, mixExportActive {false};
     std::atomic<bool> mixExportPreview {false};
     std::atomic<bool> mixExportStart {false}, mixExportCancel {false};

@@ -2723,6 +2723,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         playing.store(false, std::memory_order_release);
         mixExportFramesLeft.store(0, std::memory_order_release);
     }
+    const bool alignedForBlock = exportForBlock && alignedExport.load(std::memory_order_relaxed) &&
+        mixExportFramesLeft.load(std::memory_order_relaxed) != 0;
+    if (alignedForBlock) alignedWriter.clearBlock();
     // Cut the previous chop audition at the audio-block boundary. Never
     // mutate Voice objects on the surface/MIDI thread.
     const unsigned auditionSerial = manualAuditionSerial.load(std::memory_order_acquire);
@@ -5137,6 +5140,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     stemL += fxL;
                     stemR += fxR;
                 }
+                if (alignedForBlock) alignedWriter.tap(channel, frame, fxL, fxR);
                 if (trackEqAnalyzer == int(channel)) {
                     eqAnalyzerAudio[eqAnalyzerCursor & (eqAnalyzerSize-1)].store(.5f*(fxL+fxR),std::memory_order_relaxed);
                     ++eqAnalyzerCursor;
@@ -5162,6 +5166,16 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     if (trackEqAnalyzer == int(channel))
                         eqAnalyzerAudio[eqAnalyzerCursor++ & (eqAnalyzerSize - 1)].store(.5f * (l + r), std::memory_order_relaxed);
                 });
+                if (alignedForBlock) {
+                    for (size_t i = 0; i < routing::returns; ++i) {
+                        const auto index = routing::subs + i;
+                        const auto& control = routingState.bus[index];
+                        if (control.hasEffects && !control.muted && (!routingState.soloReturn || control.solo)) {
+                            const auto& signal = routed.bus[index];
+                            alignedWriter.tap(opensampl_export::AlignedWriter::returnBase + i, frame, signal.l, signal.r);
+                        }
+                    }
+                }
                 if (usbTracksActive) writeUsbTrackFrame(routed, frame);
                 left += routed.master.l;
                 right += routed.master.r;
@@ -5436,13 +5450,16 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         const uint64_t left = mixExportFramesLeft.load(std::memory_order_relaxed);
         if (left) {
             const size_t count = size_t(std::min<uint64_t>(left, audio_frames));
-            if (bounceTrack >= 0) {
+            bool captured = true;
+            if (alignedForBlock) captured = alignedWriter.push(output.data(), count);
+            else if (bounceTrack >= 0) {
                 const uint64_t lead = bounceLeadFrames.load(std::memory_order_relaxed);
                 const auto skip = size_t(std::min<uint64_t>(lead, count));
                 bounceLeadFrames.store(lead - skip, std::memory_order_relaxed);
                 if (count > skip) mixExportCapture.push(bouncedAudio.data() + 2 * skip, count - skip);
             } else mixExportCapture.push(output.data(), count);
-            const bool finished = left == count || mixExportCapture.didOverflow();
+            const bool finished = left == count || !captured ||
+                (!alignedForBlock && mixExportCapture.didOverflow());
             if (finished) playing.store(false, std::memory_order_release);
             mixExportFramesLeft.store(finished ? 0 : left - count, std::memory_order_release);
         }
@@ -7936,6 +7953,21 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             recoveryAction = RecoveryAction::Discard;
         return;
     }
+    if (exportOptionsOpen.load()) {
+        if (is_button(event.input, SurfaceButton::Shift)) shiftHeld.store(event.input.pressed);
+        if (!event.input.pressed) return;
+        const bool mix = is_button(event.input, SurfaceButton::TopLeft);
+        const bool tracks = is_button(event.input, SurfaceButton::TopMiddle);
+        if (mix || tracks) {
+            alignedExport.store(tracks, std::memory_order_relaxed);
+            mixExportCancel.store(false, std::memory_order_relaxed);
+            mixExportRequested.store(true, std::memory_order_release);
+            exportOptionsOpen.store(false);
+        } else if (is_button(event.input, SurfaceButton::TopRight) || is_button(event.input, SurfaceButton::Stop)) {
+            exportOptionsOpen.store(false);
+        }
+        return;
+    }
     const bool trimStartKnob = is_control(event.input, SurfaceControl::K1);
     const bool trimKnob = trimStartKnob || is_control(event.input, SurfaceControl::K2);
     const int trimValue = int(event.input.value);
@@ -8155,8 +8187,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         !playlistTrackTypeEditing.load() && !arrangerRecordWarning.load() &&
         !noteRepeatActive() && !projectOperationVisible.load() && shiftHeld.load() &&
         event.input.pressed && is_button(event.input, SurfaceButton::TopRight)) {
-        mixExportCancel.store(false, std::memory_order_release);
-        mixExportRequested.store(true, std::memory_order_release);
+        exportOptionsOpen.store(true);
         return;
     }
 
@@ -16261,11 +16292,22 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         text("B1  CANCEL", 25, 176, 270, 18, 11, dim);
         return;
     }
+    if (exportOptionsOpen.load()) {
+        opensampl_popup::card(g, {12.f, 68.f, 296.f, 124.f});
+        text("EXPORT ARRANGEMENT", 23, 78, 274, 20, 15, accent, juce::Justification::centred);
+        text("B1 STEREO MIX", 24, 114, 128, 18, 11, fg, juce::Justification::centred);
+        text("B2 ALIGNED TRACKS", 157, 114, 139, 18, 11, fg, juce::Justification::centred);
+        text("B3 CANCEL", 23, 154, 274, 18, 11, dim, juce::Justification::centred);
+        return;
+    }
     if (mixExportActive.load(std::memory_order_acquire)) {
         opensampl_popup::card(g, {12.f, 72.f, 296.f, 119.f});
         const bool bouncing = mixExportTrack.load() >= 0;
-        text(bouncing ? "BOUNCING TRACK" : "EXPORTING WAV + MP3", 22, 85, 276, 24, 15, accent, juce::Justification::centred);
-        text(bouncing ? "Printing track inserts to WAV" : "Recording the Arranger mix to the SD card", 22, 116, 276, 20, 10, fg,
+        const bool aligned = alignedExport.load();
+        text(bouncing ? "BOUNCING TRACK" : aligned ? "EXPORTING ALIGNED TRACKS" : "EXPORTING WAV + MP3",
+             22, 85, 276, 24, 15, accent, juce::Justification::centred);
+        text(bouncing ? "Printing track inserts to WAV" : aligned ? "Writing tracks, returns and reference mix" :
+             "Recording the Arranger mix to the SD card", 22, 116, 276, 20, 10, fg,
              juce::Justification::centred);
         text("STOP: CANCEL", 22, 151, 276, 19, 11, dim, juce::Justification::centred);
     } else if (projectLoading.load(std::memory_order_acquire)) {
@@ -19605,6 +19647,7 @@ void OpenSamplApp::finishProjectSave(bool saved) {
 }
 
 void OpenSamplApp::serviceMixExport() {
+    const bool aligned = alignedExport.load(std::memory_order_relaxed);
     const int track = mixExportTrack.load(std::memory_order_relaxed);
     const bool bouncing = track >= 0;
     const uint32_t sources = bouncing ? mixBounceTracks.load(std::memory_order_relaxed) : 0;
@@ -19634,6 +19677,7 @@ void OpenSamplApp::serviceMixExport() {
         projectOperationVisible.store(true, std::memory_order_release);
         mixExportTrack.store(-1, std::memory_order_relaxed);
         mixBounceTracks.store(0, std::memory_order_relaxed);
+        alignedExport.store(false, std::memory_order_relaxed);
         mixExportActive.store(false, std::memory_order_release);
     };
     if (mixExportRequested.exchange(false, std::memory_order_acquire)) {
@@ -19642,6 +19686,8 @@ void OpenSamplApp::serviceMixExport() {
             complete(failure("STOP PLAYBACK OR RECORDING"));
             return;
         }
+        alignedWriteFailed = false;
+        opensampl_export::AlignedWriter::Channels alignedChannels {};
         bounceEmptyTrack = -1;
         if (condensing) {
             // One destination can reproduce a common output and sends. Distinct
@@ -19673,6 +19719,7 @@ void OpenSamplApp::serviceMixExport() {
         const int64_t bounceEnd = boundedBounce ? arrangerLoopEndTick() : INT64_MAX;
         int64_t end = 0, start = INT64_MAX;
         for (const auto& clip : playlist.clips()) {
+            if (clip.track < 0 || clip.track >= arrangerTrackCount) continue;
             if (bouncing && (!includesTrack(clip.track) || clip.position >= bounceEnd)) continue;
             const auto type = playlistTrackTypes[size_t(std::clamp(clip.track, 0, arrangerTrackCount - 1))].load();
             if ((clip.kind == opensampl_playlist::Kind::Pattern && !allowsPattern(type)) ||
@@ -19688,6 +19735,11 @@ void OpenSamplApp::serviceMixExport() {
             }
             end = std::max(end, clip.position + clip.length);
             start = std::min(start, clip.position);
+            alignedChannels[size_t(clip.track)] = true;
+        }
+        if (aligned && start == INT64_MAX) {
+            complete(failure("NO ARRANGER TRACKS"));
+            return;
         }
         if (!bouncing) {
             for (const auto& take : flexerTakes) end = std::max(end, take.end);
@@ -19747,8 +19799,10 @@ void OpenSamplApp::serviceMixExport() {
             const auto state = captureArrangerRouting();
             std::array<bool, routing::subs> usedSubs {};
             std::array<bool, routing::returns> usedReturns {};
+            double trackTail = 0.;
             for (size_t trackIndex = 0; trackIndex < state.output.size(); ++trackIndex) {
-                if (!state.sourceEnabled[trackIndex]) continue;
+                if (!state.sourceEnabled[trackIndex] || (aligned && !alignedChannels[trackIndex])) continue;
+                if (aligned) trackTail = std::max(trackTail, effectTail(trackIndex));
                 const int sub = state.output[trackIndex];
                 if (routing::isSubOutput(sub)) usedSubs[size_t(sub - 1)] = true;
                 for (size_t r = 0; r < usedReturns.size(); ++r)
@@ -19760,16 +19814,21 @@ void OpenSamplApp::serviceMixExport() {
                 for (size_t r = 0; r < usedReturns.size(); ++r)
                     usedReturns[r] |= state.sends[routing::tracks + sub][r] > 0.f;
             }
-            for (size_t r = 0; r < usedReturns.size(); ++r) if (usedReturns[r] && !state.bus[routing::subs + r].muted)
-                returnTail = std::max(returnTail, effectTail(routing::legacyFxChannels + routing::subs + r));
-            tailSeconds += std::min(30.0, subTail + returnTail);
+            for (size_t r = 0; r < usedReturns.size(); ++r) {
+                const auto& bus = state.bus[routing::subs + r];
+                if (aligned && bus.hasEffects)
+                    alignedChannels[opensampl_export::AlignedWriter::returnBase + r] = true;
+                if (usedReturns[r] && !bus.muted)
+                    returnTail = std::max(returnTail, effectTail(routing::legacyFxChannels + routing::subs + r));
+            }
+            tailSeconds += std::min(30.0, trackTail + subTail + returnTail);
         }
         const double unboundedFrames = double(end) * framesPerTick + tailSeconds * audio_rate;
         const double arrangementFrames = boundedBounce
             ? std::min(unboundedFrames, double(bounceEnd) * framesPerTick) : unboundedFrames;
         const double arrangementSeconds = arrangementFrames / audio_rate;
         const double seconds = preview ? std::min(30.0, arrangementSeconds) : arrangementSeconds;
-        if (seconds * audio_rate > (UINT32_MAX - 36) / 4) {
+        if (seconds * audio_rate > (UINT32_MAX - 36) / (aligned ? 8 : 4)) {
             complete(failure("ARRANGEMENT IS TOO LONG"));
             return;
         }
@@ -19788,8 +19847,13 @@ void OpenSamplApp::serviceMixExport() {
             juce::String("SamplOS Mix");
         mixExportTotalFrames = uint64_t(std::ceil(seconds * audio_rate));
         const uint64_t lead = bouncing ? uint64_t(std::ceil(double(start) * framesPerTick)) : 0;
-        if (!mixWriter.open(folder.getFullPathName().toStdString(), stem.toStdString(),
-                            audio_rate, mixExportTotalFrames - lead, !bouncing && !preview, condensing)) {
+        const auto path = folder.getFullPathName().toStdString();
+        const bool opened = aligned
+            ? alignedWriter.open(path, stem.toStdString() + " Tracks", audio_rate, mixExportTotalFrames,
+                                 audio_frames, alignedChannels)
+            : mixWriter.open(path, stem.toStdString(), audio_rate, mixExportTotalFrames - lead,
+                             !bouncing && !preview, condensing);
+        if (!opened) {
             complete(failure("CHECK SD CARD SPACE"));
             return;
         }
@@ -19829,13 +19893,15 @@ void OpenSamplApp::serviceMixExport() {
         if (mixExportCancel.load() || (!ready && Clock::now() >= mixExportStartDeadline)) {
             waitingForExportAudio = false;
             mixWriter.discard();
+            alignedWriter.discard();
             complete(mixExportCancel.load() ? juce::String(preview ? "PREVIEW CANCELED" : bouncing ? "BOUNCE CANCELED" : "EXPORT CANCELED") :
                 failure("CANNOT READ ARRANGER AUDIO"));
             return;
         }
         if (!ready) return;
         waitingForExportAudio = false;
-        mixExportCapture.start();
+        if (aligned) alignedWriter.start();
+        else mixExportCapture.start();
         mixExportFramesLeft.store(mixExportTotalFrames);
         mixExportStart.store(true, std::memory_order_release);
         return;
@@ -19845,6 +19911,22 @@ void OpenSamplApp::serviceMixExport() {
     // Read completion before draining. The final device block is published
     // to the capture queue before the callback clears the frame count.
     const bool finished = mixExportFramesLeft.load(std::memory_order_acquire) == 0;
+    if (aligned) {
+        if (!alignedWriteFailed && !alignedWriter.drain()) {
+            alignedWriteFailed = true;
+            mixExportCancel.store(true, std::memory_order_release);
+        }
+        if (!finished) return;
+        juce::String result;
+        if (alignedWriteFailed) result = failure("AUDIO OR SD WRITE ERROR");
+        else if (mixExportCancel.load()) result = "EXPORT CANCELED";
+        else if (alignedWriter.finish()) result = "EXPORTED TRACKS: " + juce::String(alignedWriter.name());
+        else result = failure("COULD NOT SAVE TRACKS");
+        alignedWriter.discard();
+        stopGeneration.fetch_add(1, std::memory_order_release);
+        complete(result);
+        return;
+    }
     for (size_t count = mixExportCapture.pop(stereo.data(), stereo.size() / 2); count;
          count = mixExportCapture.pop(stereo.data(), stereo.size() / 2)) {
         if (!mixWriter.write(stereo.data(), count)) {
@@ -20595,9 +20677,11 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         return result ? result->toStdString() : "OK idle";
     }
     if (action == "os-export") {
+        if (!argument.empty() && argument != "tracks") return "ERR os-export [tracks]";
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
         if (page.load() != 7 || mixExportRequested.load() || mixExportActive.load())
             return "ERR open the Arranger and stop any export";
+        alignedExport.store(argument == "tracks", std::memory_order_relaxed);
         mixExportCancel.store(false, std::memory_order_release);
         mixExportRequested.store(true, std::memory_order_release);
         return "OK export queued";

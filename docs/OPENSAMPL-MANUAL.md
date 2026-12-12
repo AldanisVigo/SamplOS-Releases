@@ -737,7 +737,7 @@ Cue the next open bar and add another sequence or copy a clip using **B3 Copy**.
 ### Edit, listen, and finish a song
 Turn the encoder to a clip and push to select it. Open a MIDI clip's note grid with **SEQ**. Use **K3** and **SHIFT + K3** to adjust a selected clip's edges. Use **K1** and **SHIFT + K1** for audio fades. Press **SHIFT + Pad 12** to return to Arranger after editing notes.
 
-Use **SHIFT + PLAY** to listen from the edit cursor. Set a loop with **SHIFT + LOOP** for repeated edits. Label song sections with **SHIFT + Pad 5**. Open the track mixer with **SHIFT + MUTE** to set levels and add effects. Save from **SHIFT + Pad 16**, then **B3** in Projects. Stop in Arranger and press **SHIFT + B3** to export a stereo mix.
+Use **SHIFT + PLAY** to listen from the edit cursor. Set a loop with **SHIFT + LOOP** for repeated edits. Label song sections with **SHIFT + Pad 5**. Open the track mixer with **SHIFT + MUTE** to set levels and add effects. Save from **SHIFT + Pad 16**, then **B3** in Projects. Stop in Arranger and press **SHIFT + B3**, then **B1 Stereo Mix** to export a stereo mix.
 
 ### Zoom and follow playback
 Move the fader to change how many tracks are visible at once. Hold SHIFT and move the fader to zoom the timeline horizontally. Use a wide view for the song structure and a close view for edits.
@@ -886,7 +886,7 @@ In the Automation Editor, push the encoder to add a point between the selected p
 ### Mute, mix, bounce and export
 MUTE toggles the focused track. Muted tracks and clips appear dimmed. SHIFT + MUTE opens the mixer for volume, pan, solo, inserts, routing and sends. In the mixer, SHIFT + B2 on a track opens the Bounce dialog with options to mute or remove the original track.
 
-From Arranger, stop and press SHIFT + B3 to render a stereo WAV and MP3 to Exported on the SD card. STOP cancels a render. Save the project to keep the editable arrangement.
+From Arranger, stop and press SHIFT + B3, then B1 Stereo Mix to render a stereo WAV and MP3 to Exported on the SD card. STOP cancels a render. Save the project to keep the editable arrangement.
 
 ## Song Mode
 
@@ -1416,9 +1416,15 @@ Stop playback and recording. Open Projects and press **SHIFT + B1 Collect**. Sam
 Collection includes pad samples and layers, Arranger audio and recordings, Flexer scratch audio, and the imported keygroup programs and WAVs used by the project. Install any required plug-ins and their own content on the destination card. Collection leaves the open session and its original project file in place.
 
 ### Export a finished mix
-Stop on Arranger and press SHIFT + B3. SamplOS renders a stereo WAV and a 320 kbps MP3 to Exported at the SD root. The saved project name becomes the base filename. Exports with the same name get numbered.
+Stop on Arranger and press SHIFT + B3, then B1 Stereo Mix. SamplOS renders a stereo WAV and a 320 kbps MP3 to Exported at the SD root. The saved project name becomes the base filename. Exports with the same name get numbered.
 
 STOP cancels export in progress. Play the exported file from the computer to check the mix before publishing.
+
+### Export aligned track WAVs
+
+Stop in Arranger, press **SHIFT + B3**, then choose **B2 Aligned Tracks**. SamplOS writes a numbered folder under **Exported** containing stereo 32-bit float WAVs for tracks with clips, shared effect returns with inserts, and a **Stereo Reference** mix. Drop the files at the same start position in your DAW. They all start at Arranger bar 1, retain any leading silence, and end at the same frame.
+
+Track files include track inserts and automation and follow Arranger mute and solo. They are captured before submix and master processing. Shared returns are separate files, and the Stereo Reference includes submix and master processing. Use the reference for comparison when importing the individual files. Press **STOP** to cancel.
 
 ## Looper
 
