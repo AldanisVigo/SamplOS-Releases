@@ -15,6 +15,7 @@
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
 #include "opensampl/sample_lfo.h"
+#include "opensampl/sample_flatten.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -555,16 +556,7 @@ private:
     void startTuneAnalysis(unsigned pad);
     void trimSelectedSample();
     void normalizeSelectedSample();
-    struct FlattenSettings {
-        float start = 0.f, end = 1.f, fadeIn = 0.f, fadeOut = 0.f, fine = 0.f, rate = 1.f;
-        int pitch = 0;
-        bool reverse = false;
-        bool operator==(const FlattenSettings& other) const {
-            return std::tie(start, end, fadeIn, fadeOut, fine, rate, pitch, reverse) ==
-                std::tie(other.start, other.end, other.fadeIn, other.fadeOut, other.fine, other.rate,
-                         other.pitch, other.reverse);
-        }
-    };
+    using FlattenSettings = opensampl_sample_flatten::Settings;
     int flattenPad = -1, flattenSequence = -1;
     FlattenSettings flattenSettings;
     std::shared_ptr<const Sample> flattenSource;

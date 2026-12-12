@@ -202,12 +202,11 @@ public:
                 modulation = depth * opensampl_sample_lfo::value(sample.modShape, cycles);
             }
             v.lfoBeats += beatsPerFrame;
-            const float attack=std::max(.001f,sample.attack);
-            const float decay=std::max(.001f,sample.decay);
-            const float envelope=seconds<attack?float(seconds/attack):
-                seconds<attack+decay?1.f-(1.f-sample.sustain)*float((seconds-attack)/decay):sample.sustain;
+            const float envelope = opensampl_sample_pad::envelopeLevel(
+                seconds, sample.attack, sample.decay, sample.sustain);
             const double remaining=v.reverse?v.position-double(v.begin):double(v.end)-v.position;
-            const float tail=v.loop?1.f:std::clamp(float(remaining/std::max(v.step,0.0001)/outputRate/std::max(.001f,sample.release)),0.f,1.f);
+            const float tail = opensampl_sample_pad::releaseTail(remaining / std::max(v.step, .0001) / outputRate,
+                sample.release, v.loop);
             const Track* t=a.track(v.track);
             if(t && t->id >= 0 && t->id < 64) {
                 float fade = 1.f;

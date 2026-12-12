@@ -7,8 +7,33 @@
 
 OpenSamplApp::FlattenSettings OpenSamplApp::flattenParameters(unsigned pad) const {
     const auto& slot = slots[pad];
-    return {slot.start.load(), slot.end.load(), slot.fadeIn.load(), slot.fadeOut.load(),
-        slot.fineTune.load(), slot.stretch.load(), slot.pitch.load(), slot.reverse.load()};
+    FlattenSettings settings;
+    settings.start = slot.start.load();
+    settings.end = slot.end.load();
+    settings.fadeIn = slot.fadeIn.load();
+    settings.fadeOut = slot.fadeOut.load();
+    settings.fine = slot.fineTune.load();
+    settings.rate = slot.stretch.load();
+    settings.pitch = slot.pitch.load();
+    settings.reverse = slot.reverse.load();
+    settings.loop = slot.loop.load();
+    settings.gain = slot.gain.load();
+    settings.pan = slot.pan.load();
+    settings.attack = slot.attack.load();
+    settings.decay = slot.decay.load();
+    settings.sustain = slot.sustain.load();
+    settings.release = slot.release.load();
+    settings.modDepth = slot.modDepth.load();
+    if (settings.modDepth > 0.f) {
+        settings.modRate = slot.modRate.load();
+        settings.modShape = slot.modShape.load();
+        settings.modTarget = slot.modTarget.load();
+        settings.modDivision = slot.modDivision.load();
+        if (settings.modDivision) settings.tempo = tempoForSequence(flattenSequence);
+    }
+    settings.eq = {slot.eqLow.load(), slot.eqMid.load(), slot.eqHigh.load()};
+    settings.eq6 = std::atomic_load(&sampleEq6Profiles[pad]);
+    return settings;
 }
 
 void OpenSamplApp::startFlatten() {
@@ -20,6 +45,12 @@ void OpenSamplApp::startFlatten() {
     const auto pad = unsigned(flattenPad);
     const auto source = std::atomic_load(&slots[pad].sample);
     if (!source || !source->frames()) { flattenMessage = "Load a sample first"; return; }
+    const auto layers = std::atomic_load(&slots[pad].layers);
+    if (std::atomic_load(&slots[pad].keygroup) || (layers && std::any_of(layers->layers.begin() + 1,
+            layers->layers.end(), [](const auto& layer) { return bool(layer.sample); }))) {
+        flattenMessage = "Flatten requires a single-sample pad";
+        return;
+    }
     const auto root = sampleStorageRoot();
     if (!root.isDirectory()) { flattenMessage = "SD card unavailable"; return; }
 
@@ -29,39 +60,20 @@ void OpenSamplApp::startFlatten() {
         juce::File::createLegalFileName(juce::File(source->path).getFileNameWithoutExtension()).substring(0, 48) +
         "-" + juce::Uuid().toString() + ".wav");
     constexpr size_t maxFrames = 8 * 1024 * 1024;
-    const size_t begin = size_t(std::floor(std::clamp(params.start, 0.f, 1.f) * (source->frames() - 1)));
-    const size_t end = std::min(source->frames(), std::max(begin + 1,
-        size_t(std::ceil(std::clamp(params.end, 0.f, 1.f) * source->frames()))));
-    const double step = source->rate / double(audio_rate) *
-        std::exp2((params.pitch + double(params.fine) / 100.0) / 12.0) * params.rate;
-    if (!std::isfinite(step) || step <= 0.0) { flattenMessage = "Invalid playback rate"; return; }
-    const double frameCount = params.reverse ? std::floor(double(end - begin - 1) / step) + 1 :
-        std::ceil(double(end - begin) / step);
-    if (frameCount > maxFrames) { flattenMessage = "Result is too long"; return; }
-    const unsigned channels = source->source.channels == 1 ? 1 : 2;
+    const bool panned = params.pan != 0.f ||
+        (params.modDepth > 0.f && params.modTarget == opensampl_sample_lfo::Pan);
+    const unsigned channels = source->source.channels == 1 && !panned ? 1 : 2;
     flattenSource = source;
     flattenSettings = params;
     flattenMessage = "Rendering to SD";
     try {
         flattenTask = std::async(std::launch::async, [=]() -> std::shared_ptr<const Sample> {
-            if (!target.getParentDirectory().createDirectory() ||
-                target.getParentDirectory().getBytesFreeOnVolume() < juce::int64(44 + frameCount * sizeof(float) * channels)) return {};
             auto sample = std::make_shared<Sample>();
             sample->rate = audio_rate;
-            sample->stereo.resize(size_t(frameCount) * 2);
-            const double range = double(end - begin - 1);
-            for (size_t i = 0; i < sample->frames(); ++i) {
-                const double position = std::clamp(params.reverse ? double(end - 1) - i * step :
-                    double(begin) + i * step, double(begin), double(end - 1));
-                const size_t index = size_t(position), next = std::min(index + 1, end - 1);
-                const float fraction = float(position - index);
-                const double elapsed = params.reverse ? double(end - 1) - position : position - begin;
-                const float fade = opensampl_sample_pad::fadeGain(elapsed, range, params.fadeIn, params.fadeOut);
-                for (size_t ch = 0; ch < 2; ++ch) {
-                    const float x = source->stereo[index * 2 + ch], y = source->stereo[next * 2 + ch];
-                    sample->stereo[i * 2 + ch] = (x + (y - x) * fraction) * fade;
-                }
-            }
+            sample->stereo = opensampl_sample_flatten::render(source->stereo, source->rate, audio_rate, params, maxFrames);
+            if (!sample->frames() || !target.getParentDirectory().createDirectory() ||
+                target.getParentDirectory().getBytesFreeOnVolume() < juce::int64(44 + sample->frames() * sizeof(float) * channels))
+                return {};
             juce::TemporaryFile temp(target);
             opensampl_stream::WavDescriptor written;
             if (!writeFloatWav(temp.getFile(), sample->stereo.data(), sample->frames(), audio_rate, channels) ||
@@ -106,6 +118,23 @@ void OpenSamplApp::serviceFlatten() {
     slot.reverse.store(false);
     slot.fadeIn.store(0.f);
     slot.fadeOut.store(0.f);
+    slot.gain.store(1.f);
+    slot.pan.store(0.f);
+    slot.attack.store(0.f);
+    slot.decay.store(.12f);
+    slot.sustain.store(1.f);
+    slot.release.store(0.f);
+    slot.eqLow.store(0.f);
+    slot.eqMid.store(0.f);
+    slot.eqHigh.store(0.f);
+    std::atomic_store(&sampleEq6Profiles[pad], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
+    slot.modRate.store(2.f);
+    slot.modDepth.store(0.f);
+    slot.modShape.store(0);
+    slot.modTarget.store(0);
+    slot.modDivision.store(0);
+    slot.modFree.store(false);
+    slot.stretchValues = defaultStretchValues;
     if (flattenSettings.reverse) {
         const int count = std::clamp(slot.chopCount.load(), 2, 16);
         std::array<float, 17> markers {};
@@ -144,9 +173,9 @@ void OpenSamplApp::drawFlatten(juce::Graphics& g) {
         g.drawFittedText(value, 23, y, 274, 34, juce::Justification::centred, 2);
     };
     text("Flatten Pad", 42, 20.f, opensampl_popup::ink);
-    text("Bake trim, tuning, varispeed, reverse and fades into a new WAV.",
+    text("Bake sample edits, envelope, EQ and LFO into a new WAV.",
          80, 13.f, opensampl_popup::ink);
-    text(flattenMessage.isEmpty() ? juce::String("The original WAV stays on the card.") : flattenMessage,
+    text(flattenMessage.isEmpty() ? juce::String("Baked controls reset after rendering.") : flattenMessage,
          131, 12.f, opensampl_popup::muted);
     if (!flattenTask.valid())
         text("B1 FLATTEN                      B3 CANCEL", 177, 12.f, opensampl_popup::accent);

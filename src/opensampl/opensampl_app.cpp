@@ -3042,17 +3042,17 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     // on every output frame. Reciprocals avoid per-voice divisions.
     struct VoicePadControl {
         float attack, decay, sustain, release, gain, pan, stretch;
-        float invAttack, invDecay, invRelease, fadeIn, fadeOut;
+        float fadeIn, fadeOut;
         bool loop, gated;
     };
     std::array<VoicePadControl, 128> voicePadControls{};
     for (unsigned pad = 0; pad < 128; ++pad) {
         const auto& slot = slots[pad];
         auto& c = voicePadControls[pad];
-        c.attack = std::max(0.001f, slot.attack.load(std::memory_order_relaxed));
+        c.attack = slot.attack.load(std::memory_order_relaxed);
         c.decay = std::max(0.001f, slot.decay.load(std::memory_order_relaxed));
         c.sustain = slot.sustain.load(std::memory_order_relaxed);
-        c.release = std::max(0.001f, slot.release.load(std::memory_order_relaxed));
+        c.release = slot.release.load(std::memory_order_relaxed);
         c.gain = slot.gain.load(std::memory_order_relaxed);
         c.pan = slot.pan.load(std::memory_order_relaxed);
         c.stretch = slot.stretch.load(std::memory_order_relaxed);
@@ -3060,9 +3060,6 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         c.gated = slot.gated.load(std::memory_order_relaxed);
         c.fadeIn = slot.fadeIn.load(std::memory_order_relaxed);
         c.fadeOut = slot.fadeOut.load(std::memory_order_relaxed);
-        c.invAttack = 1.0f / c.attack;
-        c.invDecay = 1.0f / c.decay;
-        c.invRelease = 1.0f / c.release;
     }
 
     // Filter coefficients depend only on the fixed device sample rate.
@@ -4463,15 +4460,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     voice.sampleLoopBegin : std::min(index + 1, voice.end - 1);
                 const float fraction = float(voice.position - double(index));
                 const auto& data = voice.sample->stereo;
-                const float a = sound ? std::max(.001f,sound->attack) : control.attack;
-                const float d = sound ? std::max(.001f,sound->decay) : control.decay;
-                const float sus = sound ? sound->sustain : control.sustain;
-                const float env = voice.nativeKeygroup ? keygroupAmplitude : ageSeconds < a ? float(ageSeconds) / a :
-                    ageSeconds < a + d ? 1.0f - (1.0f - sus) * float(ageSeconds-a) / d : sus;
+                const float env = voice.nativeKeygroup ? keygroupAmplitude : opensampl_sample_pad::envelopeLevel(
+                    ageSeconds, sound ? sound->attack : control.attack, sound ? sound->decay : control.decay,
+                    sound ? sound->sustain : control.sustain);
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
                 const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
-                const float release = sound ? std::max(.001f,sound->release) : control.release;
-                const float tail = (zoneLoop || (!voice.chop && (sound ? sound->loop : control.loop))) ? 1.0f : std::clamp(float(remainingSeconds / release), 0.0f, 1.0f);
+                const float release = sound ? sound->release : control.release;
+                const float tail = opensampl_sample_pad::releaseTail(remainingSeconds, release,
+                    zoneLoop || (!voice.chop && (sound ? sound->loop : control.loop)));
                 const float fadeIn = sound ? sound->fadeIn : control.fadeIn;
                 const float fadeOut = sound ? sound->fadeOut : control.fadeOut;
                 float fade = 1.f;
@@ -17212,13 +17208,13 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     if (collect) {
         if (playing.load() || editTakeActive() || captureState.load() != 0 || sdDiskPaused.load()) return false;
         const auto directory = sdRoot().getChildFile("OpenSampl/Projects");
-        if (!sdRoot().isDirectory() || !browserWithin(directory, sdRoot()) || !directory.createDirectory())
-            return false;
+        if (!sdRoot().isDirectory() || directory.isSymbolicLink() ||
+            directory.getParentDirectory().isSymbolicLink() || !directory.createDirectory()) return false;
         const auto name = projectCurrentFile.existsAsFile() ? projectCurrentFile.getFileNameWithoutExtension()
                                                            : projectNameDraft.trim().replaceCharacters("/\\", "__");
         const auto stem = name.isEmpty() ? juce::String("Project") : name;
         bundle = directory.getNonexistentChildFile(stem + " Collected", "", false);
-        stage.path = directory.getChildFile(".collect-" + juce::Uuid().toString());
+        stage.path = directory.getParentDirectory().getChildFile(".collect-" + juce::Uuid().toString());
         if (!stage.path.createDirectory()) return false;
         target = stage.path.getChildFile(stem + ".osampl");
     } else if (recovery) {

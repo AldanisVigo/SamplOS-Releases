@@ -5,6 +5,15 @@
 
 namespace opensampl_sample_pad {
 inline constexpr std::array<int, 6> repeatsPerBeat {{1, 2, 3, 4, 6, 8}};
+inline float envelopeLevel(double seconds, float attack, float decay, float sustain) noexcept {
+    decay = std::max(.001f, decay);
+    if (seconds < attack) return float(seconds / attack);
+    if (seconds < attack + decay) return 1.f - (1.f - sustain) * float((seconds - attack) / decay);
+    return sustain;
+}
+inline float releaseTail(double remainingSeconds, float release, bool loop) noexcept {
+    return loop || release <= 0.f ? 1.f : std::clamp(float(remainingSeconds / release), 0.f, 1.f);
+}
 inline float fadeGain(double elapsed, double length, float in, float out) noexcept {
     if (length <= 0.) return 1.f;
     const float start = in > 0.f ? std::clamp(float(elapsed / (length * in)), 0.f, 1.f) : 1.f;

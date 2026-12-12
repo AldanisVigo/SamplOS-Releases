@@ -180,7 +180,9 @@ Tap Pad 7 in the tool grid. Turn the encoder or move the fader to choose 4–16 
 
 ### Flatten Pad
 
-Stop transport, select the pad, and press SHIFT + CHOP to open Sample Edit. Tap Pad 2, then press B1 to flatten or B3 to cancel. Flatten writes a new WAV to the SD card and keeps the same pad and sequence notes. It bakes the current trim, pitch and fine tune, varispeed, reverse and fades. Any edits already written into the source, such as Normalize or a completed time stretch, carry through as audio.
+Stop transport, select the pad, and press SHIFT + CHOP to open Sample Edit. Tap Pad 2, then press B1 to flatten or B3 to cancel. Flatten writes a new WAV to the SD card and keeps the same pad and sequence notes. It bakes trim, pitch and fine tune, varispeed, reverse, fades, gain, pan, the envelope, EQ and the active LFO. The baked controls reset to neutral after a successful render, so you can set a new LFO target and flatten again. Pan movement produces a stereo WAV, including when the source was mono.
+
+Flatten prints one pass of a single-sample pad. Free-running LFOs start from the same phase on each render. Synced LFOs use the sequence tempo at render time. Loop and trigger behavior, pad links, and mixer inserts remain live. For BPM, key or length stretch, render the Stretch tool adjustment first. That audio carries through to Flatten along with edits such as Normalize.
 
 Pad gain, envelope, EQ, modulation, play mode, inserts and routing remain adjustable. Other pads using the source still play the original. Press SHIFT + Minus to restore the previous sample and settings, or SHIFT + Plus to redo the flatten. Save the project to keep the new sample assignment.
 
