@@ -1,12 +1,18 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.20.chopfix**.
+The latest MPC build is **v0.1.0-beta.157-instruments.20.chopsave**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.20.chopsave
+
+- Manual Chop saves the complete marker set for each sequence and source pad, including moved markers and slices never used in recorded notes.
+- Cleared marker sets stay cleared after you save and reopen. Older projects can restore the slices their recorded notes use, and those notes keep their original playback ranges.
+- Assigned slice pads still open Trim after reopening a saved project. Projects saved with the new workspace format require this version or later.
 
 ## Changes in v0.1.0-beta.157-instruments.20.chopfix
 
