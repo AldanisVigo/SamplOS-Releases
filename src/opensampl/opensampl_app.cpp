@@ -14390,19 +14390,32 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     g.setColour(selected ? juce::Colours::white : juce::Colour(0xffffa26f));
                     if (x >= 13 && x <= 306) g.drawVerticalLine(x, 112, 188);
                 }
-            } else if(tab==1 && !thresholdChopMode) {
-                const int count=manualChopMode.load() ? manualSliceCount.load() : slot.chopCount.load();
-                if (manualChopMode.load() && count > 0 && chopFocusRight.load() &&
-                    slot.chopMarker.load() == count - 1) {
-                    const int x = marker(manualSliceEnds[size_t(count - 1)].load());
+            } else if (tab == 1 && manualChopMode.load()) {
+                const int count = manualSliceCount.load();
+                const int selected = chopMarkerSelected.load() ? slot.chopMarker.load() : -1;
+                const bool right = chopFocusRight.load();
+                const auto drawEdge = [&](float position, bool focused) {
+                    const int x = marker(position);
+                    g.setColour(focused ? juce::Colours::white : juce::Colour(0xfff4c0c0));
                     if (x >= 13 && x <= 306) g.drawVerticalLine(x, 115, 185);
+                };
+                for (int i = 0; i < count; ++i) {
+                    const float start = manualSliceStarts[size_t(i)].load();
+                    const float end = manualSliceEnds[size_t(i)].load();
+                    const bool sharedStart = i > 0 && start == manualSliceEnds[size_t(i - 1)].load();
+                    drawEdge(start, (!right && selected == i) || (right && sharedStart && selected == i - 1));
+                    if (i + 1 == count || end != manualSliceStarts[size_t(i + 1)].load())
+                        drawEdge(end, right && selected == i);
                 }
-                g.setColour(juce::Colour(0xfff4c0c0));
-                for(int i=0;i<count;++i) {
-                    const float at = manualChopMode.load() ? manualSliceStarts[size_t(i)].load() :
-                        slot.start.load()+(slot.end.load()-slot.start.load())*slot.chopPositions[size_t(i)];
-                    const int x=marker(at);
-                    if(x>=13 && x<=306) { if(i==slot.chopMarker.load() + (chopFocusRight.load() ? 1 : 0)) g.setColour(juce::Colour(0xffffffff)); else g.setColour(juce::Colour(0xfff4c0c0)); g.drawVerticalLine(x,115,185); }
+            } else if (tab == 1) {
+                const int count = slot.chopCount.load();
+                for (int i = 0; i < count; ++i) {
+                    const float at = slot.start.load() + (slot.end.load() - slot.start.load()) *
+                        slot.chopPositions[size_t(i)].load();
+                    const int x = marker(at);
+                    g.setColour(i == slot.chopMarker.load() + (chopFocusRight.load() ? 1 : 0)
+                        ? juce::Colours::white : juce::Colour(0xfff4c0c0));
+                    if (x >= 13 && x <= 306) g.drawVerticalLine(x, 115, 185);
                 }
             }
             // Follow the audio engine's actual pad playback position in Sample Edit.

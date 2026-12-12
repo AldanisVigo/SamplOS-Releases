@@ -483,6 +483,7 @@ private:
     std::array<bool, 16> sampleEditToolsConsumed {};
     bool sampleEditToolsSurface(const SurfaceEvent&);
     void openSampleEditTool(int tab);
+    void restoreRecordedChopMarkers(int sequence, int source);
     void drawSampleEditTools(juce::Graphics&);
     void applySampleOfflineEdit(bool reduceBits);
     int sampleBitDepth = 12, sampleChannelMode = 0;

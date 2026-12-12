@@ -667,6 +667,31 @@ void OpenSamplApp::cutArrangerAtCursor() {
 }
 
 
+void OpenSamplApp::restoreRecordedChopMarkers(int sequence, int source) {
+    const auto snapshot = std::atomic_load(&midiPlayback);
+    if (!snapshot || !manualSourceSample) return;
+
+    // A recording stores complete slice ranges in the MIDI notes. Recover
+    // those ranges rather than filling gaps between slices that were played.
+    std::map<float, float> ranges;
+    for (const auto& note : snapshot->notes)
+        if (note.pattern == sequence && note.lane == source && note.chop.active())
+            ranges.insert_or_assign(note.chop.start, note.chop.end);
+
+    int count = 0;
+    for (const auto& [start, end] : ranges) {
+        if (size_t(count) == manualSliceStarts.size()) break;
+        manualSliceStarts[size_t(count)].store(start);
+        manualSliceEnds[size_t(count)].store(end);
+        manualSourceStart = std::min(manualSourceStart, start);
+        manualSourceEnd = std::max(manualSourceEnd, end);
+        ++count;
+    }
+    if (count == 0) return;
+    manualLastBoundary = manualSliceStarts[size_t(count - 1)].load();
+    manualSliceCount.store(count);
+}
+
 void OpenSamplApp::openSampleEditTool(int tab) {
     if (tab == 1) {
         const int source = std::clamp(selectedPad.load(), 0, 127);
@@ -690,7 +715,8 @@ void OpenSamplApp::openSampleEditTool(int tab) {
             manualSourceStart = sl.start.load(); manualSourceEnd = sl.end.load();
             manualLastBoundary = manualSourceStart;
             manualSliceCount.store(0); manualChopRunning.store(false);
-            sl.chopCount.store(0); sl.chopMarker.store(0);
+            sl.chopMarker.store(0);
+            restoreRecordedChopMarkers(chopWorkspaceSequence, source);
         }
         thresholdChopMode = mode == 2;
         manualChopMode.store(mode == 0); manualChopClearConfirm.store(false);

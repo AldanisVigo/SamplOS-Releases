@@ -59,11 +59,13 @@ void OpenSamplApp::snapThresholdMarkers() {
 
 void OpenSamplApp::setManualChopEdge(int marker, bool startEdge, float position, int count) {
     if (startEdge) {
-        manualSliceStarts[size_t(marker)].store(position);
-        if (marker > 0) manualSliceEnds[size_t(marker - 1)].store(position);
+        const float previous = manualSliceStarts[size_t(marker)].exchange(position);
+        if (marker > 0 && manualSliceEnds[size_t(marker - 1)].load() == previous)
+            manualSliceEnds[size_t(marker - 1)].store(position);
     } else {
-        manualSliceEnds[size_t(marker)].store(position);
-        if (marker + 1 < count) manualSliceStarts[size_t(marker + 1)].store(position);
+        const float previous = manualSliceEnds[size_t(marker)].exchange(position);
+        if (marker + 1 < count && manualSliceStarts[size_t(marker + 1)].load() == previous)
+            manualSliceStarts[size_t(marker + 1)].store(position);
     }
     manualLastBoundary = manualSliceStarts[size_t(count - 1)].load();
     chopViewportCentre.store(position);
