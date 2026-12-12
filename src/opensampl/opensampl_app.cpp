@@ -12403,6 +12403,11 @@ void OpenSamplApp::drawInputSourcePicker(juce::Graphics& g) {
 }
 
 void OpenSamplApp::draw(juce::Graphics& g) {
+    drawContent(g);
+    drawUsbMouse(g);
+}
+
+void OpenSamplApp::drawContent(juce::Graphics& g) {
     const juce::ScopedValueSetter<bool> textMode(opensampl_display::largeText, largeDisplayText.load());
     if (recoveryPrompt.load()) {
         opensampl_popup::screen(g);
@@ -18048,6 +18053,7 @@ void OpenSamplApp::resetInputInserts(bool useDefaults) {
 }
 
 bool OpenSamplApp::resetEmptyProject() {
+    mouseDrag.reset();
     sectionEditorOpen = false;
     closeArrangerMultiCopy();
     externalKnobFx.restorePerformanceState({});
@@ -19422,6 +19428,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         arrangerSolo[i].store(loadedMixer[i].solo!=0);
     }
     playlistTrackTypeEditing.store(false);
+    mouseDrag.reset();
     sectionEditorOpen = false;
     closeArrangerMultiCopy();
     playlistSelected.store(0); playlistMoving.store(false); playlistFineOffset.store(0); playlistCursorBar.store(0); playlistTrack.store(0);
@@ -20257,6 +20264,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         EditHistoryScope history(*this);
         serviceHeldPadErase();
     }
+    serviceUsbMouse();
     serviceProjectRecovery();
     sampleMainStatus(hardware.platform);
     prepareInstrumentMixers();
@@ -20864,6 +20872,11 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         mixExportCancel.store(false, std::memory_order_release);
         mixExportRequested.store(true, std::memory_order_release);
         return "OK export queued";
+    }
+    if (action == "os-mouse-status") {
+        std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+        return usbMouseConnected ? "OK connected " + std::to_string(mouseX) + " " + std::to_string(mouseY)
+                                 : "OK disconnected";
     }
     if (action == "os-status") return "OK bpm=" + std::to_string(bpm.load()) + " bank=" + std::string(1, char('A' + activeBank.load())) + " pattern=" + std::to_string(activePattern.load()+1) + " files=" + std::to_string(files->size()) + " capture=" + std::to_string(captureState.load() == 1) + " song=" + std::to_string(songMode.load());
     if (action == "os-rescan") { scanBrowser(); return "OK files=" + std::to_string(std::atomic_load(&browserFiles)->size()); }

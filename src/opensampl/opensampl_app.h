@@ -2,6 +2,7 @@
 #include "opensampl/controller_transport.h"
 #include "drivers/card_share.h"
 #include "drivers/usb_audio.h"
+#include "drivers/usb_mouse.h"
 #include "dsp/recorder.h"
 #include "opensampl/arranger_input_fx.h"
 #include "opensampl/shared_fx_dynamics.h"
@@ -1021,7 +1022,30 @@ private:
     void releaseRemoteControls();
     void remoteButton(unsigned, bool, uint64_t = 0);
     void remotePad(unsigned, uint8_t, uint64_t = 0);
-    void remotePointerPress(int, int, uint64_t);
+    void remotePointerPress(int, int, uint64_t, bool localMouse = false);
+    void drawContent(juce::Graphics&);
+    void serviceUsbMouse();
+    void drawUsbMouse(juce::Graphics&);
+    void applyUsbMouseEvents(const UsbMouse::Poll&);
+    bool canMouseEditArranger() const;
+    bool beginArrangerMouse(int x, int timelineY, int firstBar, int barWidth,
+                            int firstTrack, int rows, int rowHeight);
+    void updateArrangerMouse();
+    void endArrangerMouse(bool commit);
+    UsbMouse usbMouse;
+    struct MouseDrag {
+        enum class Action { Move, TrimLeft, TrimRight };
+        opensampl_playlist::Clip original;
+        std::optional<opensampl_playlist::Clip> preview;
+        int x = 0, y = 0, firstBar = 0, barWidth = 0, firstTrack = 0, rows = 0, rowHeight = 0;
+        Action action = Action::Move;
+        bool moved = false;
+    };
+    std::optional<MouseDrag> mouseDrag;
+    bool usbMouseConnected = false, usbMouseDown = false, mouseUsesRemote = false;
+    int mouseX = 160, mouseY = 120, mouseDeltaX = 0, mouseDeltaY = 0, mouseWheel = 0;
+    std::array<bool, 64> mouseButtonEdges {};
+    size_t mouseButtonEdgeCount = 0;
     void remotePointerRelease();
     void remotePointerMove(int x, int y, uint64_t timestamp);
     void remoteControl(SurfaceControl, uint8_t value, uint64_t timestamp);

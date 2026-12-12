@@ -85,12 +85,31 @@ void OpenSamplApp::remotePointerMove(int x, int y, uint64_t timestamp) {
     remoteControl(SurfaceControl::Fader, uint8_t(value), timestamp);
 }
 
-void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp) {
+void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool localMouse) {
     if (x < 0 || x >= 320 || y < 0 || y >= 240) return;
     std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
     remotePointerRelease();
     if (shutdownInProgress || projectLoading.load() || projectSaveBusy() ||
         mixExportActive.load() || mixExportRequested.load()) return;
+    if (localMouse && y >= navigationTop && y < navigationBottom &&
+        displayLayout.load(std::memory_order_acquire) != DisplayLayout::Overlay && !recoveryPrompt.load()) {
+        const int tab = (navigationTabs * (x + 1) - 1) / 320;
+        if (tab == 2 || tab == 6) {
+            if (tab == 2 && page.load() == 7) return;
+            const bool shifted = shiftHeld.exchange(true);
+            const unsigned shortcut = tab == 2 ? 11 : 7;
+            remotePad(shortcut, 127, timestamp);
+            remotePad(shortcut, 0, timestamp);
+            shiftHeld.store(shifted);
+        } else {
+            constexpr SurfaceButton buttons[] = {SurfaceButton::Sample, SurfaceButton::Seq,
+                SurfaceButton::Count, SurfaceButton::Mute, SurfaceButton::PadFx,
+                SurfaceButton::SampleSelect, SurfaceButton::Count};
+            remoteButton(unsigned(buttons[tab]), true, timestamp);
+            remoteButton(unsigned(buttons[tab]), false, timestamp);
+        }
+        return;
+    }
     if (page.load() == 7 && displayLayout.load(std::memory_order_acquire) == DisplayLayout::Page &&
         y >= navigationTop && y < navigationBottom &&
         (navigationTabs * (x + 1) - 1) / 320 == 5) {
@@ -419,6 +438,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp) {
             return;
         }
         const int height = (133 - (flexerLane ? 22 : 0) - (takes->empty() ? 0 : 20)) / rows;
+        if (localMouse && beginArrangerMouse(x, timelineY, firstBar, barWidth, firstTrack, rows, height)) return;
         if (timelineY >= 106) {
             const int row = (timelineY - 106) / height;
             if (row >= rows) return;
