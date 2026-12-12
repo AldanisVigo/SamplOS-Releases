@@ -11234,7 +11234,6 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (assigned != assignedChopSamples.end()) {
             const auto slice = assigned->second.lock();
             if (slice && slice == std::atomic_load(&slots[pad].sample)) targetTab = 0;
-            else assignedChopSamples.erase(assigned);
         }
         if (page.load() != 1 || editTab.load() != 3 || tuningChops() || applySamplePitchEdit(pad, targetTab))
             openSampleEditTool(targetTab);
@@ -17059,10 +17058,21 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.mono; });
     });
     const auto midiSnapshot = std::atomic_load(&midiPlayback);
-    const bool savesKeygroups = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const auto isAssignedChop = [&](int sequence, unsigned pad, const auto& sample) {
+        const auto found = assignedChopSamples.find({sequence, pad});
+        return sample && !sample->path.isEmpty() && found != assignedChopSamples.end() &&
+            found->second.lock() == sample;
+    };
+    const bool savesAssignedChops = std::any_of(assignedChopSamples.begin(), assignedChopSamples.end(),
+        [&](const auto& entry) {
+            const auto [sequence, pad] = entry.first;
+            const auto& kit = sequenceKits[size_t(sequence)];
+            return kit && !(*kit)[pad].keygroup && isAssignedChop(sequence, pad, (*kit)[pad].sample);
+        });
+    const bool savesKeygroups = savesAssignedChops || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return bool(pad.keygroup); });
     });
-    const bool savesKeygroupEnvelopeEdits = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const bool savesKeygroupEnvelopeEdits = savesAssignedChops || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
             return pad.keygroup && pad.keygroupEnvelopeEdits;
         });
@@ -17123,7 +17133,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesKeygroupEnvelopeEdits) out << "OPENSAMPL 63\n";
+    if (savesAssignedChops) out << "OPENSAMPL 64\n";
+    else if (savesKeygroupEnvelopeEdits) out << "OPENSAMPL 63\n";
     else if (savesKeygroups) out << "OPENSAMPL 62\n";
     else if (savesPortamento) out << "OPENSAMPL 61\n";
     else if (savesLayers) out << "OPENSAMPL 60\n";
@@ -17308,6 +17319,8 @@ bool OpenSamplApp::saveProject() {
             if (savesKeygroups) out << ' ' << std::quoted(pad.keygroup ?
                 serializeProjectMedia(pad.keygroup->program.getFullPathName().toStdString()) : std::string{});
             if (savesKeygroupEnvelopeEdits) out << ' ' << (pad.keygroup ? pad.keygroupEnvelopeEdits : 0u);
+            if (savesAssignedChops)
+                out << ' ' << int(!pad.keygroup && isAssignedChop(int(seq), unsigned(&pad - kit->data()), pad.sample));
             out << '\n';
         }
     }
@@ -17695,7 +17708,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 63 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 64 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -17987,6 +18000,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         }
     }
     std::array<std::unique_ptr<SoundKit>,128> loadedKits {};
+    decltype(assignedChopSamples) loadedAssignedChops;
     std::map<juce::File, std::shared_ptr<const KeygroupProgram>> loadedKeygroups;
     if (version >= 28) {
         std::string marker;
@@ -18089,6 +18103,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 if (!std::isfinite(pad.start) || !std::isfinite(pad.end) ||
                     pad.start<0 || pad.end>1 || pad.start>=pad.end ||
                     pad.chopCount<0 || pad.chopCount>16) return false;
+                int assignedChop = 0;
+                if (version >= 64 && (!(in >> assignedChop) || (assignedChop != 0 && assignedChop != 1) ||
+                    (assignedChop && (path.empty() || pad.keygroup)))) return false;
                 if (!path.empty()) {
                     const auto file = resolveProjectMedia(path);
                     bool permitted=false;
@@ -18099,6 +18116,11 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                     if (!permitted || !file.existsAsFile()) return false;
                     pad.sample=decodeProjectPadWav(file);
                     if (!pad.sample) return false;
+                }
+                if (assignedChop) {
+                    const int sequence = int(&kit - loadedKits.data());
+                    const unsigned index = unsigned(&pad - kit->data());
+                    loadedAssignedChops.emplace(std::make_pair(sequence, index), pad.sample);
                 }
             }
         }
@@ -18814,7 +18836,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     samplePitchSource.reset();
     clearChopTune();
     chopWorkspaceSequence = -1;
-    assignedChopSamples.clear();
+    assignedChopSamples = std::move(loadedAssignedChops);
     playlist = std::move(loadedPlaylist); playlistMode.store(page.load() == 7 || (page.load() == 3 && arrangerMixerOpen.load())); arrangerLoopEnabled.store(loadedLoopEnabled); arrangerLoopStartBar.store(loadedLoopStartBar); arrangerLoopBars.store(loadedLoopBars); arrangerLoopEditing.store(false); arrangerFollowPlayhead.store(true); arrangerFollowK2Last = -1;
     for (size_t i = 0; i < playlistTrackTypes.size(); ++i)
         playlistTrackTypes[i].store(loadedTrackTypes[i]);

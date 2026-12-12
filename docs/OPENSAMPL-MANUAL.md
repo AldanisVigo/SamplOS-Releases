@@ -356,7 +356,7 @@ Choose Threshold for drum breaks or other samples with clear attacks. Turn K2 to
 
 ### Audition and assign the slices
 
-From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads. On a newly assigned slice pad, CHOP opens Trim so you can adjust that slice. To split it further, choose Chop from the SHIFT + CHOP tool grid.
+From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads. On an assigned slice pad, CHOP opens Trim so you can adjust that slice. Save the project to keep this behavior when you reopen it. To split it further, choose Chop from the SHIFT + CHOP tool grid.
 In Regions and Threshold, tap a pad to select and hear its matching slice before assigning it. Pads beyond the last slice stay silent.
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. B3 puts the assigned pads in one mute group so each new hit cuts off the previous chop. The source WAV stays on the card.
