@@ -4,7 +4,7 @@ SamplOS is a standalone sampling, sequencing, and arranging environment for the 
 
 [Latest GitHub release](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest) · [SamplOS installer](https://mpcpluginlab.com/samplos) · [Plugin SDK ZIP](sdk/samplos-plugin-sdk-1.0%2Be80fbf2e.zip)
 
-Current installer **v0.1.0-beta.157-instruments.20.manual**.
+Current installer **v0.1.0-beta.157-instruments.20.chopsave**.
 
 [Recording setup](#recording-and-input-setup) · [Expansions and Keygroups](#mpc-expansions-and-keygroups) · [Arranger](#arranger) · [Mixer](#mixers-and-routing) · [Insert FX](#inserts-and-effects)
 
@@ -44,6 +44,22 @@ Press SAMPLE to return to Main. Tap pads to choose and audition sounds. PAD BANK
 Q controls whether recording is quantized. TC shows whether a time-correction division is set. Full Level plays live pads at full velocity. CPU and MEM report device usage.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.20.chopsave
+
+- Manual Chop saves the complete marker set for each sequence and source pad, including moved markers and slices never used in recorded notes.
+- Cleared marker sets stay cleared after you save and reopen. Older projects can restore the slices their recorded notes use, and those notes keep their original playback ranges.
+- Assigned slice pads still open Trim after reopening a saved project. Projects saved with the new workspace format require this version or later.
+
+### v0.1.0-beta.157-instruments.20.chopfix
+
+- In zoomed Manual Chop, turn the encoder to select a field and push and turn to pan. Zoom stays anchored while the playhead moves.
+- Pressing CHOP in the Chop editor preserves its workspace. On a newly assigned slice, CHOP opens Trim so the slice stays intact.
+- Saves keep region counts and marker tables consistent, and existing projects with this mismatch can reopen using their valid regions.
+
+### v0.1.0-beta.157-instruments.20.sampleboot
+
+- SamplOS uses the SD card it boots from, regardless of volume name. Install it directly or launch it from SampleBoot on a shared card. Projects saved under the old card label still resolve their SD samples.
 
 ### v0.1.0-beta.157-instruments.20.manual
 
@@ -358,9 +374,9 @@ On the source pad, press CHOP or choose CHOP in Sample Edit. Manual, Regions and
 
 ### Zoom and fine-tune chop markers
 
-Turn K2 to zoom in Manual or Regions. In Threshold, hold SHIFT and turn K2 to zoom. K2 by itself still sets Sensitivity. The waveform zoom level is shown at the bottom. Tap a slice pad to bring its start to the left side of the zoomed waveform. K1 keeps that start on the left as you move it. K3 brings the end to the right and follows it as you edit. Near the ends of the sample, the viewport stops at the file boundary. In Manual Chop, you can also turn the encoder to pan while zoomed.
+Turn K2 to zoom in Manual or Regions. In Threshold, hold SHIFT and turn K2 to zoom. K2 by itself still sets Sensitivity. The waveform zoom level is shown at the bottom. Tap a slice pad to bring its start to the left side of the zoomed waveform. K1 keeps that start on the left as you move it. K3 brings the end to the right and follows it as you edit. Near the ends of the sample, the viewport stops at the file boundary. In Manual Chop, turn the encoder to select Start, End, Slices or Marker at any zoom. Push and turn the encoder to pan, or hold SHIFT and turn it to zoom. The playhead moves independently of the waveform viewport.
 
-With a slice selected, hold SHIFT and turn K1 for its left edge or K3 for its right edge. Each knob step moves the editable boundary by one sample frame. In Regions and Threshold, use Trim to move the outside edges. A change to Threshold Sensitivity recalculates the detected markers.
+With a slice selected, hold SHIFT and turn K1 for its left edge or K3 for its right edge. With Zero Snap off, each knob step moves the editable boundary by one sample frame. In Regions and Threshold, use Trim to move the outside edges. A change to Threshold Sensitivity recalculates the detected markers.
 
 ### Regions — Make equal slices
 Set Start and End around the part you want to slice. In Regions, select Slices and move the fader or hold SHIFT and turn the encoder to choose 2–16 slices. Changing the count lays out evenly spaced boundaries across that region. Choose 16 to split a loop into 16 equal parts.
@@ -370,7 +386,7 @@ Choose Threshold for drum breaks or other samples with clear attacks. Turn K2 to
 
 ### Audition and assign the slices
 
-From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads.
+From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads. On an assigned slice pad, CHOP opens Trim so you can adjust that slice. Save the project to keep this behavior when you reopen it. To split it further, choose Chop from the SHIFT + CHOP tool grid.
 In Regions and Threshold, tap a pad to select and hear its matching slice before assigning it. Pads beyond the last slice stay silent.
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. B3 puts the assigned pads in one mute group so each new hit cuts off the previous chop. The source WAV stays on the card.
@@ -378,6 +394,8 @@ Before assigning, open Tune and tap the corresponding pad to audition or tune a 
 To record without converting, stay in Chop, press REC and PLAY, then play the slice pads. The sequence records each hit on the source pad’s grid lane, with its slice boundaries, tuning and reverse setting. REC uses the sequence’s count-in and record quantize settings. In Manual mode, place your markers before arming REC. To convert slices to separate pads, use B3 as usual.
 
 ### Manual chopping
+Save the project to keep all Manual Chop markers for each sequence and source pad, including slices you never played into a recording. After reopening, select the sequence and source pad, then press CHOP. Older projects that saved only recorded notes can recover the slices used in those notes. The Arranger keeps playing the original recorded slices.
+
 Press CHOP with the source pad selected. Start with Pad 1. Tap the next empty pad at each boundary while the sample plays. Tap an assigned pad to audition its slice. Use the wheel and fader controls for marker and viewport edits.
 
 SHIFT + minus or plus steps through marker edits. SHIFT + B1 opens the clear confirmation. B3 assigns the result.
