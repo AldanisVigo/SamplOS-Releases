@@ -4118,27 +4118,26 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                    absolute, ratchetVelocity);
                 }
 
-                if (!exportForBlock && !looperOwnsClick && metronomeEnabled.load(std::memory_order_relaxed)) {
-                    const int beatTicks = 4 * opensampl_playlist::ticksPerBeat / meter.unit;
-                    const int64_t musicalTick = playlistModeForBlock || songClips
-                        ? midiAbsoluteTick.load(std::memory_order_relaxed) : tick;
-                    if (musicalTick % beatTicks == 0) {
-                        clickSamplesLeft = std::max(1, int(audio_rate / 45));
-                        clickPhase = 0.0;
-                        clickAccent = musicalTick % (beatTicks * meter.beats) == 0;
-                    }
-                }
+                const bool clickEnabled = !exportForBlock && !looperOwnsClick &&
+                    metronomeEnabled.load(std::memory_order_relaxed);
+                const auto absolute = midiAbsoluteTick.load(std::memory_order_relaxed);
+                auto clickMeter = meter;
+                int64_t clickTick = playlistModeForBlock ? absolute : tick;
+                int clickTrack = int(playlistTrackTypes.size());
                 if (!playlistModeForBlock) {
                     int pattern = transportPattern;
                     int sourceTick = tick;
                     if (songClips) {
-                        const auto absolute = midiAbsoluteTick.load(std::memory_order_relaxed);
                         const auto after = std::upper_bound(songClips->begin(), songClips->end(), absolute,
                             [](int64_t position, const auto& clip) { return position < clip.position; });
                         if (after != songClips->begin()) {
                             const auto& clip = *std::prev(after);
                             pattern = opensampl_playlist::sequenceIndex(clip.source);
                             sourceTick = int(opensampl_playlist::sourceTick(clip, absolute - clip.position));
+                            if (clickEnabled && sourceTick >= 0 && pattern >= 0) {
+                                clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
+                                clickTick = sourceTick;
+                            }
                         }
                     }
                     if (sourceTick >= 0) {
@@ -4155,7 +4154,6 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 // Playlist timeline is independent of the pattern loop. Each
                 // clip can start at any bar and references an existing pattern.
                 if (playlistModeForBlock) {
-                    const int64_t absolute = midiAbsoluteTick.load(std::memory_order_relaxed);
                     playback->visitPatterns(absolute, [&](const auto& clip, int pattern) {
                         // The legacy sampler is the sole owner of pattern playback.
                         // Audio and automation tracks must never trigger drum voices;
@@ -4169,6 +4167,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         if (source < 0) return;
                         const int64_t patternLength = int64_t(sequenceLengthTicks(pattern));
                         const int64_t patternTick = source % patternLength;
+                        // A single click follows the uppermost audible pattern
+                        // track when clips overlap, including trims and loops.
+                        if (clickEnabled && clip.track < clickTrack) {
+                            clickTrack = clip.track;
+                            clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
+                            clickTick = patternTick;
+                        }
                         if (triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)) return;
                         if (const int step = stepAtTick(int(patternTick) % sequenceBarTicks(pattern)); step >= 0) {
                             for (unsigned pad = 0; pad < 128; ++pad) {
@@ -4177,6 +4182,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                             }
                         }
                     });
+                }
+                if (clickEnabled) {
+                    const int beatTicks = 4 * opensampl_playlist::ticksPerBeat / clickMeter.unit;
+                    if (clickTick % beatTicks == 0) {
+                        clickSamplesLeft = std::max(1, int(audio_rate / 45));
+                        clickPhase = 0.0;
+                        clickAccent = clickTick % (beatTicks * clickMeter.beats) == 0;
+                    }
                 }
                 midiPhase += framesPerMidiTick;
                 const int nextTick = (tick + 1) % transportLength;
