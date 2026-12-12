@@ -1459,6 +1459,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         slot.pitch.store(0);
         slot.fineTune.store(0.f);
         slot.stretch.store(1.0f);
+        resetPadLfo(slot);
     }
     const int sequence = activePattern.load(std::memory_order_relaxed);
     for (unsigned i = 0; i < count; ++i) {
@@ -1792,6 +1793,25 @@ int OpenSamplApp::rememberGlidePitch(const GlideLane& lane, int pitch) {
     }
     *oldest = {lane, pitch, ++glidePitchStamp};
     return pitch;
+}
+
+opensampl_sample_lfo::Settings OpenSamplApp::readPadLfo(const Slot& slot) {
+    using std::memory_order_relaxed;
+    const auto depth = slot.modDepth.load(memory_order_relaxed);
+    if (depth <= 0.f) return {};
+    return {slot.modRate.load(memory_order_relaxed), depth,
+        slot.modShape.load(memory_order_relaxed), slot.modTarget.load(memory_order_relaxed),
+        slot.modDivision.load(memory_order_relaxed), slot.modFree.load(memory_order_relaxed)};
+}
+
+void OpenSamplApp::resetPadLfo(Slot& slot) {
+    const opensampl_sample_lfo::Settings defaults;
+    slot.modRate.store(defaults.rate);
+    slot.modDepth.store(defaults.depth);
+    slot.modShape.store(defaults.shape);
+    slot.modTarget.store(defaults.target);
+    slot.modDivision.store(defaults.division);
+    slot.modFree.store(defaults.free);
 }
 
 OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, bool fromSequencer, int pitch, int lengthTicks, int durationMicro, int arrangerTrack, int soundSequence, uint64_t arrangerClipId, bool progressionVoice, int instrumentPitch, int linkSourcePad, int notePan, opensampl::ChopSlice chop,
@@ -2255,6 +2275,16 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     voice.age = 0;
     voice.lfoBeats = 0.;
     voice.lfoFilter = {};
+    voice.lfoSequence = instrumentSequence;
+    voice.lfo = {};
+    voice.lfoOrigin = {};
+    if (!voice.chop && !voice.instrument) {
+        voice.lfo = sound ? opensampl_sample_lfo::Settings{sound->modRate, sound->modDepth,
+            sound->modShape, sound->modTarget, sound->modDivision, sound->modFree} : readPadLfo(slots[pad]);
+        auto& clock = padLfoClocks[size_t(instrumentSequence)][pad];
+        clock.start(sampleLfoFrame, sampleLfoBeats);
+        voice.lfoOrigin = clock;
+    }
 
     voice.gain = float(!fromSequencer && fullLevelEnabled.load(std::memory_order_relaxed) ? 127u : velocity) / 127.0f;
     if (layer) {
@@ -2424,6 +2454,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     // Flush those inaudible values on the render thread to avoid CPU spikes.
     const dsp::ScopedFlushToZero noDenormals;
     usbTracksActive = false;
+    if (clearPadLfoClocks.exchange(false, std::memory_order_acquire)) {
+        for (auto& kit : padLfoClocks) kit.fill({});
+    }
     if (studioMode.load(std::memory_order_acquire)) {
         output.fill(0);
         return;
@@ -2954,6 +2987,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool recordWetForBlock = arrangerRecordWet.load(std::memory_order_relaxed);
     const bool processInputFx = monitorForBlock || (capturing && recordWetForBlock);
     if (mixFxStopped && !capturing && !monitorForBlock && !processLooper) {
+        const int lfoTempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+        sampleLfoFrame += audio_frames;
+        sampleLfoBeats += double(audio_frames) * lfoTempo / (60. * audio_rate);
         sampleEqAnalyzerCursor = 0;
         sampleEqAnalyzerWrite.store(0, std::memory_order_release);
         padLimiterReduction.store(0.f, std::memory_order_relaxed);
@@ -4332,20 +4368,19 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             const auto& slot = slots[pad];
             const double ageSeconds = voice.age / double(audio_rate);
             const float basePan = (useSavedMixer ? sound->pan : control.pan) + voice.notePan;
-            const float depth = (voice.chop || voice.instrument) ? 0.f :
-                sound ? sound->modDepth : slot.modDepth.load(std::memory_order_relaxed);
-            int modTarget = opensampl_sample_lfo::Pitch;
+            // A live voice can follow edits to its own kit. Once another
+            // sequence is selected, keep the sounding pad's captured settings.
+            const bool liveLfo = !voice.chop && !voice.instrument && !sound &&
+                voice.lfoSequence == playingPadKit;
+            const auto lfo = liveLfo ? readPadLfo(slot) : voice.lfo;
+            const float depth = lfo.depth;
+            const int modTarget = lfo.target;
             float modulation = 0.f;
             if (depth > 0.f) {
-                modTarget = sound ? sound->modTarget : slot.modTarget.load(std::memory_order_relaxed);
-                const int shape = sound ? sound->modShape : slot.modShape.load(std::memory_order_relaxed);
-                const double rate = sound ? sound->modRate : slot.modRate.load(std::memory_order_relaxed);
-                const int division = sound ? sound->modDivision : slot.modDivision.load(std::memory_order_relaxed);
-                const bool free = sound ? sound->modFree : slot.modFree.load(std::memory_order_relaxed);
-                const double cycles = opensampl_sample_lfo::cycles(float(rate), division,
-                    free ? double(instrumentMixerFrame - 1) / audio_rate : ageSeconds,
-                    free ? sampleLfoBeats : voice.lfoBeats);
-                modulation = depth * opensampl_sample_lfo::value(shape, cycles);
+                const double cycles = opensampl_sample_lfo::cycles(lfo.rate, lfo.division,
+                    lfo.free ? double(sampleLfoFrame - voice.lfoOrigin.frame) / audio_rate : ageSeconds,
+                    lfo.free ? sampleLfoBeats - voice.lfoOrigin.beats : voice.lfoBeats);
+                modulation = depth * opensampl_sample_lfo::value(lfo.shape, cycles);
             }
             const float pan = std::clamp(basePan +
                 (modTarget == opensampl_sample_lfo::Pan ? modulation / 12.f : 0.f), -1.f, 1.f);
@@ -4859,6 +4894,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (voice.nativeKeygroup) speed *= voice.keygroupBend;
             voice.position += voice.reverse ? -speed : speed;
         }
+        ++sampleLfoFrame;
         sampleLfoBeats += lfoBeatsPerFrame;
         // Fade a stolen instrument's last dry sample through its own chain.
         // Sending it straight to the track would bypass gain staging and FX.
@@ -9195,13 +9231,22 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         static int lastSampleEditFader = -1;
         static int lastSampleEditTab = -1;
         static int lastSampleEditControl = -1;
+        static int lastSampleEditPad = -1;
+        static int lastSampleEditSequence = -1;
+        static bool lastLfoTiming = false;
+        const int editSequence = activePattern.load();
+        const bool lfoTiming = tab == 6 && sampleLfoTiming;
         const int faderValue = std::clamp(int(event.input.value), 0, 127);
-        const bool sameParameter = tab == lastSampleEditTab && c == lastSampleEditControl;
+        const bool sameParameter = tab == lastSampleEditTab && c == lastSampleEditControl &&
+            pad == lastSampleEditPad && editSequence == lastSampleEditSequence && lfoTiming == lastLfoTiming;
         const int faderDelta = sameParameter && lastSampleEditFader >= 0
             ? faderValue - lastSampleEditFader : 0;
         lastSampleEditFader = faderValue;
         lastSampleEditTab = tab;
         lastSampleEditControl = c;
+        lastSampleEditPad = pad;
+        lastSampleEditSequence = editSequence;
+        lastLfoTiming = lfoTiming;
         const float t = float(faderValue) / 127.0f;
         const bool fineFader = shiftHeld.load();
         // Every Sample Edit parameter uses relative movement while SHIFT is
@@ -9629,36 +9674,12 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 // Re-selecting the last captured pad resumes live chopping.
                 // Earlier pads remain audition-only; they cannot insert slices.
                 const bool resumeCapture = !recording.load() && physical == assigned - 1 && assigned < 16;
-                if (resumeCapture) {
-                    std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
-                    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
-                    chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
-                    const int source = std::clamp(manualChopSource.load(), 0, 127);
-                    auto& src = slots[size_t(source)];
-                    const float boundary = manualSliceStarts[size_t(physical)].load();
-                    manualLastBoundary = boundary;
-                    std::atomic_store(&src.sample, manualSourceSample);
-                    src.start.store(boundary);
-                    src.end.store(manualSourceEnd);
-                    src.loop.store(false);
-                    src.gated.store(false);
-                    padVelocity[size_t(source)].store(unsigned(event.midi.value));
-                    held[size_t(source)].store(true, std::memory_order_release);
-                    triggerPitch[size_t(source)].store(60);
-                    const unsigned oldTrigger = trigger[size_t(source)].load();
-                    trigger[size_t(source)].store(((((oldTrigger >> 8) + 1u) << 8) | unsigned(event.midi.value)),
-                                                 std::memory_order_release);
-                    manualChopRunning.store(true);
-                    manualAuditionPad.store(source, std::memory_order_relaxed);
-                    manualAuditionSerial.fetch_add(1, std::memory_order_release);
-                }
+                if (resumeCapture) manualLastBoundary = manualSliceStarts[size_t(physical)].load();
                 slots[size_t(std::clamp(manualChopSource.load(), 0, 127))].chopMarker.store(physical);
                 chopFocusRight.store(false);
                 chopFollowMarker.store(true);
                 chopMarkerSelected.store(true);
-                // Assigned pads audition only; no boundary insertion or kit mutation.
-                if (resumeCapture) return;
-                manualChopRunning.store(false);
+                manualChopRunning.store(resumeCapture);
                 manualAuditionPad.store(-1, std::memory_order_relaxed);
                 manualAuditionSerial.fetch_add(1, std::memory_order_release);
                 const auto& kit = sequenceKits[size_t(activePattern.load())];
@@ -9672,8 +9693,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 const auto first = opensampl_sample_analysis::chopFrame(manualSliceStarts[size_t(physical)].load(), frames);
                 const auto last = opensampl_sample_analysis::chopFrame(manualSliceEnds[size_t(physical)].load(), frames);
                 if (!auditionRecordedChop(source, manualSourceSample, first, last, pitch + fine / 100.0, reverse,
-                                          event.midi.value))
-                    requestChopPreview(manualSourceSample, first, last, pitch + fine / 100.0, reverse);
+                                          event.midi.value)) {
+                    const float gain = resumeCapture && !fullLevelEnabled.load() ? event.midi.value / 127.f : 1.f;
+                    requestChopPreview(manualSourceSample, first, last, pitch + fine / 100.0, reverse, false, gain);
+                }
             } else if (!recording.load() && physical == assigned && manualSourceSample) {
                 const int source = manualChopSource.load();
                 if (!manualChopRunning.load() && assigned == 0 && physical == 0 && source >= 0 && source < 128) {
@@ -9701,7 +9724,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     trigger[size_t(source)].store((((previous >> 8) + 1u) << 8 | unsigned(event.midi.value)),
                                                   std::memory_order_release);
                 } else if (manualChopRunning.load() && assigned > 0 && assigned < 16 && source >= 0 && source < 128) {
-                    float position = padPlayhead[size_t(source)].load(std::memory_order_acquire);
+                    float position = chopPlaybackPosition();
                     const float minLength = std::max(0.0001f, 1.0f / float(std::max<size_t>(1, manualSourceSample->frames())));
                     const float low = manualLastBoundary + minLength;
                     const float high = manualSourceEnd - minLength;
@@ -14243,9 +14266,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 }
             }
             // Position is updated by the audio thread each rendered block.
-            const int playbackPad = manualChopMode.load()
-                ? std::clamp(manualAuditionPad.load(std::memory_order_relaxed), 0, 127) : pad;
-            const float playback = padPlayhead[size_t(playbackPad)].load(std::memory_order_relaxed);
+            const float playback = manualChopMode.load() ? chopPlaybackPosition()
+                : padPlayhead[size_t(pad)].load(std::memory_order_relaxed);
             if (playback >= 0.0f) {
                 const int px = markerX(playback);
                 g.setColour(juce::Colours::white);
@@ -18003,6 +18025,7 @@ bool OpenSamplApp::resetEmptyProject() {
     for (auto& solo : arrangerSolo) solo.store(false);
     publishPlaylist();
     clearEditHistory();
+    clearPadLfoClocks.store(true, std::memory_order_release);
     // A fresh project needs an authoritative empty kit for its first sequence.
     // Assigning a sample later republishes this snapshot for MIDI playback.
     captureSoundKit(0);
@@ -19249,6 +19272,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     playlistSelected.store(0); playlistMoving.store(false); playlistFineOffset.store(0); playlistCursorBar.store(0); playlistTrack.store(0);
     publishPlaylist();
     clearEditHistory();
+    clearPadLfoClocks.store(true, std::memory_order_release);
     drumIconPickerOpen = false;
     markProjectClean();
     progress(100, "Project ready");

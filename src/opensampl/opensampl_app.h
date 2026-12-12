@@ -789,6 +789,8 @@ private:
         std::array<int, 4> stretchValues = defaultStretchValues;
 
     };
+    static opensampl_sample_lfo::Settings readPadLfo(const Slot&);
+    static void resetPadLfo(Slot&);
     std::array<Slot, 128> slots;
     std::array<std::shared_ptr<const opensampl_input_fx::PadEq6>, 128> sampleEq6Profiles;
     // Per-sequence sound kits. Immutable PCM is shared; editable pad state is copied.
@@ -914,7 +916,10 @@ private:
     std::array<InstrumentMixerBus, 32> instrumentMixerBuses {};
     unsigned instrumentMixerBlock = 0;
     uint64_t instrumentMixerFrame = 0;
+    uint64_t sampleLfoFrame = 0;
     double sampleLfoBeats = 0.;
+    std::array<std::array<opensampl_sample_lfo::PadClock, 128>, 128> padLfoClocks {};
+    std::atomic<bool> clearPadLfoClocks {false};
     void drawInstrument(juce::Graphics&);
     void drawXLand(juce::Graphics&, const InstrumentAssignment*, int);
     int instrumentBrowserCount() const;
@@ -1106,6 +1111,9 @@ private:
     void moveMixerInsert(int direction);
     struct Voice {
         double lfoBeats = 0.;
+        int lfoSequence = -1;
+        opensampl_sample_lfo::Settings lfo;
+        opensampl_sample_lfo::PadClock lfoOrigin;
         opensampl_sample_lfo::LowPass lfoFilter;
         float notePan = 0.f;
         std::shared_ptr<const Sample> sample;

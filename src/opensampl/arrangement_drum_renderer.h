@@ -98,9 +98,15 @@ public:
     }
     using SourceKitMap = std::map<std::tuple<int,int,int>,std::shared_ptr<const DrumSample>>; // (sequence, track, source pad)
     void setSourceKitSnapshot(std::shared_ptr<const SourceKitMap> snapshot) { publishedSourceKits=std::move(snapshot); }
-    void reset() { for(auto& v:voices)v.active=false; lfoFrame=0; lfoBeats=0.; clearPadBusTails(); }
+    void reset() {
+        for (auto& v : voices) v.active = false;
+        for (auto& bank : padLfoClocks) bank.fill({});
+        lfoFrame = 0;
+        lfoBeats = 0.;
+        clearPadBusTails();
+    }
     void trigger(const Event& e, double bpm = 120.) {
-        if(e.kind!=EventKind::NoteOn)return;
+        if (e.kind != EventKind::NoteOn || e.trackId < 0 || e.trackId >= int(trackCount)) return;
         const auto& registry=publishedKits ? *publishedKits : kits;
         std::shared_ptr<const DrumSample> selected;
         if (publishedSourceKits && e.source) {
@@ -155,6 +161,15 @@ public:
         dst->reverse = reverse;
         dst->loop = !chop && sample.loop;
         dst->chop = chop;
+        if (!chop && sample.modDepth > 0.f && sample.modFree) {
+            const size_t bank = sample.sourcePattern >= 0 && sample.sourcePattern < int(sourceCount - 1)
+                ? size_t(sample.sourcePattern) : sourceCount - 1 + size_t(e.trackId);
+            const size_t pad = sample.sourcePad >= 0 && sample.sourcePad < int(padCount)
+                ? size_t(sample.sourcePad) : size_t(std::clamp(e.pitch, 0, 127));
+            auto& clock = padLfoClocks[bank][pad];
+            clock.start(lfoFrame, lfoBeats);
+            dst->lfoOrigin = clock;
+        }
         dst->notePan = std::clamp(e.pan, -100, 100) * .01f;
         if (sample.eq6) dst->eq6 = sample.eq6->filters(float(outputRate));
         if (!chop && sample.articulation) {
@@ -197,8 +212,8 @@ public:
             float modulation = 0.f;
             if (depth > 0.f) {
                 const double cycles = opensampl_sample_lfo::cycles(sample.modRate, sample.modDivision,
-                    sample.modFree ? double(lfoFrame) / outputRate : seconds,
-                    sample.modFree ? lfoBeats : v.lfoBeats);
+                    sample.modFree ? double(lfoFrame - v.lfoOrigin.frame) / outputRate : seconds,
+                    sample.modFree ? lfoBeats - v.lfoOrigin.beats : v.lfoBeats);
                 modulation = depth * opensampl_sample_lfo::value(sample.modShape, cycles);
             }
             v.lfoBeats += beatsPerFrame;
@@ -307,7 +322,8 @@ public:
         for (const auto& bus:buses) { l+=bus[0]; r+=bus[1]; }
     }
 private:
-    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; bool reverse=false, loop=false, chop=false; double lfoBeats=0.; opensampl_sample_lfo::LowPass lfoFilter {}; };
+    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; bool reverse=false, loop=false, chop=false; double lfoBeats=0.; opensampl_sample_lfo::LowPass lfoFilter {}; opensampl_sample_lfo::PadClock lfoOrigin {}; };
+    std::array<std::array<opensampl_sample_lfo::PadClock, padCount>, trackCount + sourceCount - 1> padLfoClocks {};
     uint64_t lfoFrame=0;
     double lfoBeats=0.;
     int outputRate=48000;

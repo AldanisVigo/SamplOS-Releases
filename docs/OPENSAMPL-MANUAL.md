@@ -293,7 +293,7 @@ In Sample Edit, use **B1/B2** to reach **LFO**. Turn the encoder to select **Rat
 
 Choose **Sine**, **Triangle**, or **Square**, and target **Pitch**, **Level**, **Pan**, or **Cutoff**. Cutoff sweeps a low-pass filter. Pitch depth is in semitones. The other targets use percentages. Set Depth to zero to turn the LFO off.
 
-Press **B3 Timing** to choose between **Hz** and **Sync**, and between **Retrigger** and **Free**. Retrigger starts a new LFO cycle for each note. Free lets notes share a continuously advancing phase. With Sync selected, press **B3 LFO** and choose a rhythmic division under Rate. Save the project to retain the pad settings.
+Press **B3 Timing** to choose between **Hz** and **Sync**, and between **Retrigger** and **Free**. Retrigger starts a new LFO cycle for each note. Free starts a clock on the first strike of each pad and keeps it running between strikes on that pad. With Sync selected, press **B3 LFO** and choose a rhythmic division under Rate. Save the project to retain the pad settings.
 
 ### STRETCH — Match tempo and pitch separately
 Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the sample. 100% is its current length. Hold SHIFT and turn the encoder for 1% adjustments. Press B3 Render to save the new audio to the pad. Lengthening lowers its pitch and shortening raises it. Chop and Tune use the rendered audio.

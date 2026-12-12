@@ -128,12 +128,7 @@ void OpenSamplApp::serviceFlatten() {
     slot.eqMid.store(0.f);
     slot.eqHigh.store(0.f);
     std::atomic_store(&sampleEq6Profiles[pad], std::shared_ptr<const opensampl_input_fx::PadEq6>{});
-    slot.modRate.store(2.f);
-    slot.modDepth.store(0.f);
-    slot.modShape.store(0);
-    slot.modTarget.store(0);
-    slot.modDivision.store(0);
-    slot.modFree.store(false);
+    resetPadLfo(slot);
     slot.stretchValues = defaultStretchValues;
     if (flattenSettings.reverse) {
         const int count = std::clamp(slot.chopCount.load(), 2, 16);

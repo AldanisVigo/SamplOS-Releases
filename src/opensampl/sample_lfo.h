@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
 
 namespace opensampl_sample_lfo {
 enum Shape { Sine, Triangle, Square };
@@ -10,6 +11,23 @@ inline constexpr double beatsPerCycle[] = {1./8, 1./4, 1./3, 1./2, 2./3, 1., 2.,
 inline constexpr const char* divisions[] = {"1/32", "1/16", "1/8T", "1/8", "1/4T", "1/4", "1/2", "4 BEATS", "8 BEATS", "16 BEATS"};
 inline constexpr int divisionCount = int(sizeof(beatsPerCycle) / sizeof(beatsPerCycle[0]));
 inline constexpr int defaultDivision = 6; // zero uses Hz; 6 is one quarter note
+
+struct Settings {
+    float rate=2.f, depth=0.f;
+    int shape=Sine, target=Pitch, division=0;
+    bool free=false;
+};
+
+struct PadClock {
+    // The common clock supplies time only. Each pad starts from its own
+    // first strike, and subsequent voices of that pad share its origin.
+    uint64_t frame=0;
+    double beats=0.;
+    bool started=false;
+    void start(uint64_t now, double beatPosition) noexcept {
+        if (!started) { frame = now; beats = beatPosition; started = true; }
+    }
+};
 
 inline double cycles(float rate, int division, double seconds, double beats) {
     return division ? beats / beatsPerCycle[division - 1] : rate * seconds;
