@@ -35,7 +35,7 @@ class OpenSamplSourceIntegration(unittest.TestCase):
         self.assertIn('browserDirectory.findChildFiles', CPP)
         self.assertIn('juce::File root("/media/OpenSamplOS")', CPP)
         self.assertIn('juce::File fatRoot("/media/OPENSAMPLOS")', CPP)
-        self.assertIn('sdRoot().getChildFile("OpenSampl/Recordings")', CPP)
+        self.assertIn('sdRoot().getChildFile("SamplOS/Recordings")', CPP)
 
 if __name__ == '__main__': unittest.main()
 

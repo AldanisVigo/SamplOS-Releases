@@ -1,5 +1,10 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.22
+
+- **Clearer setup.** Separate steps cover fresh cards, updates, firmware 1.4.0.8, and SampleBoot. Cards the MPC already reads can keep their current format and volume name.
+- **SamplOS data folder.** New installs use `SamplOS` for projects, recordings, sample edits, and optional audio packs. On launch, existing data moves to the new folder name only when it is available. Existing project references still resolve. If both folders already exist, both are preserved.
+
 ## v0.1.0-beta.157-instruments.21
 
 - **Arranger Multi Copy.** Press SHIFT + PAD BANK to select several audio and pattern clips. B3 copies the group with its track placement and spacing intact. Occupied destinations cancel the copy, and one undo removes the whole group.

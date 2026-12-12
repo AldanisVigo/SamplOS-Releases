@@ -47,7 +47,7 @@ def device():
 
 def autorun_script(version, app=APP):
     product = "SamplOS" if app == "opensampl" else "sample-base demos"
-    log = '"$D/OpenSamplOS-boot.log"' if app == "opensampl" else SETUP_LOG
+    log = '"$D/SamplOS-boot.log"' if app == "opensampl" else SETUP_LOG
     return ("#!/bin/sh\n"
             f"# {product} {version} for the MPC Sample: starts from\n"
             "# autorun/sample-base once the stock app is up. Delete this autorun folder to uninstall.\n"

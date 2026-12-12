@@ -22,7 +22,7 @@ PAYLOAD = (
 def install(archive_path, card):
     if card.name.casefold() != "opensamplos" or not card.is_mount():
         raise ValueError("Select the mounted OpenSamplOS SD card.")
-    destination = card / "OpenSampl" / "StemRuntime"
+    destination = card / "SamplOS" / "StemRuntime"
     if destination.exists():
         raise ValueError(f"A stem pack is already present at {destination}.")
     with zipfile.ZipFile(archive_path) as archive:
@@ -54,7 +54,7 @@ def install(archive_path, card):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path, help="your original SampQOL-Stems-Grid64 ZIP")
-    parser.add_argument("card", type=Path, help="mounted OpenSamplOS card, such as /Volumes/OPENSAMPLOS")
+    parser.add_argument("card", type=Path, help="mounted SamplOS microSD card")
     args = parser.parse_args()
     try:
         print(f"Stem pack ready at {install(args.archive, args.card.resolve())}")

@@ -203,7 +203,7 @@ void OpenSamplApp::serviceRollingCapture() {
         if (destinations[i]) originalPads[i] = std::atomic_load(&slots[i].sample);
     lock.unlock();
 
-    const auto directory = sampleStorageRoot().getChildFile("OpenSampl/Recordings");
+    const auto directory = sampleStorageRoot().getChildFile("SamplOS/Recordings");
     bool saved = directory.createDirectory().wasOk();
     std::shared_ptr<const Sample> sample;
     if (saved) {

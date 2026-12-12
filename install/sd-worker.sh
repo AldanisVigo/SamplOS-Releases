@@ -7,8 +7,8 @@
 set -eu
 DIR=$(CDPATH= cd -- "${1:?SD sample-base folder required}" && pwd -P)
 if [ "$(cat "$DIR/app" 2>/dev/null)" = opensampl ]; then
-    exec >> "$DIR/../OpenSamplOS-boot.log" 2>&1
-    echo 'Checking OpenSamplOS release and firmware'
+    exec >> "$DIR/../SamplOS-boot.log" 2>&1
+    echo 'Checking SamplOS release and firmware'
 fi
 STOCK_HASH=$(sha256sum '/usr/bin/MPC Sample' | cut -d ' ' -f 1)
 case "$STOCK_HASH" in

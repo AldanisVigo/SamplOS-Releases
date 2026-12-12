@@ -83,9 +83,22 @@ juce::File standaloneSdRoot() {
     });
     if (card != mounts.end()) return juce::File(card->path);
 
+    const juce::File branded("/media/SamplOS");
+    if (branded.isDirectory()) return branded;
     const juce::File root("/media/OpenSamplOS");
     const juce::File fatRoot("/media/OPENSAMPLOS");
     return !root.isDirectory() && fatRoot.isDirectory() ? fatRoot : root;
+}
+
+juce::File prepareStorageRoot(juce::File root) {
+    const auto legacy = root.getChildFile("OpenSampl");
+    const auto current = root.getChildFile("SamplOS");
+    if (root.isDirectory() && !root.isSymbolicLink() && legacy.isDirectory() &&
+        !legacy.isSymbolicLink() && !current.exists() && !current.isSymbolicLink()) {
+        // Rename on the same card without copying or deleting any content.
+        std::rename(legacy.getFullPathName().toRawUTF8(), current.getFullPathName().toRawUTF8());
+    }
+    return root;
 }
 
 // Parameters are normalized for lock-free transfer to the audio thread.
@@ -438,8 +451,8 @@ void OpenSamplApp::projectOpenTrace(const juce::String& message) {
     }
 }
 OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
-    : storageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root)),
-      projectDirectory(sdRoot().getChildFile("OpenSampl/Projects")) {
+    : storageRoot(prepareStorageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root))),
+      projectDirectory(sdRoot().getChildFile("SamplOS/Projects")) {
     externalKnobFx.scan(sdRoot(), audio_rate, audio_frames);
     const auto textPreference = displayTextPreference();
     if (textPreference.existsAsFile() && textPreference.getSize() <= 16)
@@ -1325,7 +1338,7 @@ bool OpenSamplApp::installKeygroup(unsigned pad, int sequence, std::shared_ptr<c
 
 void OpenSamplApp::loadSamples(std::atomic<int>* startupProgress) {
     if (startupProgress) startupProgress->store(36, std::memory_order_relaxed);
-    const juce::File directory = sdRoot().getChildFile("OpenSampl/Samples");
+    const juce::File directory = sdRoot().getChildFile("SamplOS/Samples");
     for (unsigned pad = 0; pad < 128; ++pad) {
         const auto file = directory.getChildFile(juce::String::formatted("pad%02u.wav", pad + 1));
         if (file.existsAsFile()) assignFile(pad, file);
@@ -1547,7 +1560,7 @@ bool OpenSamplApp::startArrangerVocalTake() {
 
 bool OpenSamplApp::startStream() {
     finishStream();
-    const juce::File dir = sdRoot().getChildFile("OpenSampl/Recordings");
+    const juce::File dir = sdRoot().getChildFile("SamplOS/Recordings");
     if (!dir.createDirectory()) return false;
     streamPath = dir.getNonexistentChildFile("Recording", ".wav", true).getFullPathName().toStdString();
     streamWrite.store(0); streamRead.store(0); streamWritten.store(0);
@@ -1634,7 +1647,7 @@ void OpenSamplApp::saveRecording() {
         return;
     }
     if (!frames || frames > size_t(audio_rate) * 30) { notice.store(2); return; }
-    const juce::File directory = sdRoot().getChildFile("OpenSampl/Recordings");
+    const juce::File directory = sdRoot().getChildFile("SamplOS/Recordings");
     if (!directory.createDirectory()) { arrangerCapture.store(false); notice.store(2); return; }
     const auto file = directory.getNonexistentChildFile("Recording", ".wav", true);
     std::ofstream out(file.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
@@ -7457,7 +7470,7 @@ std::array<std::atomic<bool>*, 4> OpenSamplApp::settingsValues() {
 
 juce::File OpenSamplApp::displayTextPreference() const {
     const auto root = sdRoot();
-    const auto folder = root.getChildFile("OpenSampl");
+    const auto folder = root.getChildFile("SamplOS");
     const auto file = folder.getChildFile("Display Text.txt");
     if (!root.isDirectory() || root.isSymbolicLink() || folder.isSymbolicLink() || file.isSymbolicLink()) return {};
     return file;
@@ -17317,7 +17330,7 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
 }
 
 juce::File OpenSamplApp::recoveryProjectFile() const {
-    const auto folder = sdRoot().getChildFile("OpenSampl/Recovery");
+    const auto folder = sdRoot().getChildFile("SamplOS/Recovery");
     if (folder.isSymbolicLink() || folder.getParentDirectory().isSymbolicLink()) return {};
     const auto file = folder.getChildFile("session.osampl");
     return file.isSymbolicLink() ? juce::File() : file;
@@ -17390,7 +17403,7 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     } stage;
     if (collect) {
         if (playing.load() || editTakeActive() || captureState.load() != 0 || sdDiskPaused.load()) return false;
-        const auto directory = sdRoot().getChildFile("OpenSampl/Projects");
+        const auto directory = sdRoot().getChildFile("SamplOS/Projects");
         if (!sdRoot().isDirectory() || directory.isSymbolicLink() ||
             directory.getParentDirectory().isSymbolicLink() || !directory.createDirectory()) return false;
         const auto name = projectCurrentFile.existsAsFile() ? projectCurrentFile.getFileNameWithoutExtension()
@@ -17407,7 +17420,7 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     } else {
         // Consume the confirmed overwrite even if storage is unavailable.
         const bool overwrite = projectOverwriteRequested.exchange(false);
-        const juce::File directory = sdRoot().getChildFile("OpenSampl/Projects");
+        const juce::File directory = sdRoot().getChildFile("SamplOS/Projects");
         if (!directory.createDirectory()) return false;
         juce::String stem = projectNameDraft.trim().replaceCharacters("/\\", "__");
         if (stem.isEmpty()) stem = "NEW PROJECT";
@@ -18179,9 +18192,13 @@ juce::File OpenSamplApp::resolveProjectMedia(const std::string& path, const juce
             if (entry.isSymbolicLink()) return {};
         return file;
     }
-    for (const juce::String prefix : {"/media/OPENSAMPLOS/", "/media/OpenSamplOS/"}) {
+    for (const juce::String& prefix : {juce::String("/media/SamplOS/"), juce::String("/media/OPENSAMPLOS/"),
+                                       juce::String("/media/OpenSamplOS/"), storageRoot.getFullPathName() + "/"}) {
         if (!stored.startsWith(prefix)) continue;
-        const auto file = storageRoot.getChildFile(stored.substring(prefix.length()));
+        const auto relative = stored.substring(prefix.length());
+        auto file = storageRoot.getChildFile(relative);
+        if (!file.exists() && relative.startsWith("OpenSampl/"))
+            file = storageRoot.getChildFile("SamplOS/" + relative.substring(10));
         if (!file.isAChildOf(storageRoot)) return {};
         for (auto entry = file; entry != storageRoot; entry = entry.getParentDirectory())
             if (entry.isSymbolicLink()) return {};
@@ -18193,9 +18210,9 @@ juce::File OpenSamplApp::resolveProjectMedia(const std::string& path, const juce
 std::string OpenSamplApp::serializeProjectMedia(const std::string& path) const {
     if (!juce::File::isAbsolutePath(path)) return path;
     const juce::File file(path);
-    // Keep the legacy on-disk prefix so projects remain portable to older installs.
+    // Store card-relative media under a stable mount prefix.
     if (file.isAChildOf(storageRoot))
-        return ("/media/OPENSAMPLOS/" + file.getRelativePathFrom(storageRoot)).toStdString();
+        return ("/media/SamplOS/" + file.getRelativePathFrom(storageRoot)).toStdString();
     return path;
 }
 
@@ -19980,7 +19997,7 @@ void OpenSamplApp::serviceMixExport() {
         struct stat card {}, parent {};
         const auto root = sdRoot();
         const auto folder = preview ? projectCurrentFile.getParentDirectory() :
-            bouncing ? root.getChildFile("OpenSampl").getChildFile("Recordings") : root.getChildFile("Exported");
+            bouncing ? root.getChildFile("SamplOS").getChildFile("Recordings") : root.getChildFile("Exported");
         if (stat(root.getFullPathName().toRawUTF8(), &card) || stat("/media", &parent) ||
             card.st_dev == parent.st_dev || folder.isSymbolicLink() || !folder.createDirectory()) {
             complete(failure("CHECK THE SD CARD"));

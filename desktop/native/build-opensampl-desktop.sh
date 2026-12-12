@@ -4,7 +4,7 @@ delivery="$(cd "$(dirname "$0")" && pwd)"
 source_root="${1:-$(cd "$delivery/../.." && pwd)}"
 modules="${2:-$source_root/build/deps/JUCE}/modules"
 objects="$source_root/build/desktop/obj"
-bundle="$source_root/build/desktop/OpenSampl Desktop.app"
+bundle="$source_root/build/desktop/SamplOS Studio.app"
 mkdir -p "$objects"
 flags=(-I"$modules" -I"$source_root/src" -DJUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
        -DJUCE_STANDALONE_APPLICATION=1 -DJUCE_USE_CURL=0 -DJUCE_USE_WEBP=0
@@ -36,14 +36,14 @@ xcrun clang++ -std=c++17 "${flags[@]}" "$delivery/opensampl-desktop.cpp" "${file
     -framework QuartzCore -framework CoreGraphics -framework CoreText \
     -framework CoreAudio -framework CoreMIDI -framework AudioToolbox -framework Accelerate \
     -framework ImageIO -framework UniformTypeIdentifiers -weak_framework Metal \
-    -weak_framework MetalKit -o "$bundle/Contents/MacOS/OpenSampl Desktop"
+    -weak_framework MetalKit -o "$bundle/Contents/MacOS/SamplOS Studio"
 cat > "$bundle/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>OpenSampl Desktop</string>
+<key>CFBundleExecutable</key><string>SamplOS Studio</string>
 <key>CFBundleIdentifier</key><string>org.opensampl.desktop.prototype</string>
-<key>CFBundleName</key><string>OpenSampl Desktop</string>
+<key>CFBundleName</key><string>SamplOS Studio</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>NSHighResolutionCapable</key><true/>

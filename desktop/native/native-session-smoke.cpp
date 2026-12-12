@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
             send(SurfaceButton::Stop);
         };
         Session session;
-        const auto saved = storage.getChildFile("OpenSampl/Projects/Studio round-trip.osampl");
+        const auto saved = storage.getChildFile("SamplOS/Projects/Studio round-trip.osampl");
         if (saved.exists()) throw std::runtime_error("Use a fresh disposable SD copy");
         {
             auto app = std::make_unique<OpenSamplApp>(nullptr, storage);
@@ -82,7 +82,7 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("Native save failed");
         }
         const auto body = saved.loadFileAsString();
-        if (!body.contains("/media/OPENSAMPLOS/") || body.contains(storage.getFullPathName()))
+        if (!body.contains("/media/SamplOS/") || body.contains(storage.getFullPathName()))
             throw std::runtime_error("Native save did not preserve portable SD paths");
         auto reopened = std::make_unique<OpenSamplApp>(nullptr, storage);
         reopened->attach(session);

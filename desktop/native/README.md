@@ -1,9 +1,9 @@
-# OpenSampl Studio native desktop preview
+# SamplOS Studio native desktop preview
 
 Build on an Apple silicon Mac with Xcode Command Line Tools. From the repository
 root, fetch the pinned JUCE dependency with `python3 tools/dependencies.py`,
 then run `./desktop/native/build-opensampl-desktop.sh`. The app is written to
-`build/desktop/OpenSampl Desktop.app`. The Electron sources in `desktop/`
+`build/desktop/SamplOS Studio.app`. The Electron sources in `desktop/`
 are a separate implementation.
 
 The native desktop preview plays supported .osampl arrangements. The current
@@ -23,7 +23,7 @@ and full bidirectional edit protocol have not been integrated or validated.
 Build the ARM64 app first with `./hardware-build-check.sh` to prepare the
 pinned dependencies and `sample-base-builder` Docker image. Then run the
 native-session smoke test against a **disposable copy** of an SD root
-containing `OpenSampl/Projects/thanksgiving.osampl` and its referenced audio.
+containing `SamplOS/Projects/thanksgiving.osampl` and its referenced audio.
 
 ```bash
 card_copy=$(mktemp -d /tmp/opensampl-native-session.XXXXXXXX)

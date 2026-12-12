@@ -123,7 +123,7 @@ void OpenSamplApp::trimSelectedSample() {
     if (begin == 0 && finish == frames) { notice.store(6); return; }
 
     const auto root = sampleStorageRoot();
-    const auto directory = root.getChildFile("OpenSampl/Trimmed");
+    const auto directory = root.getChildFile("SamplOS/Trimmed");
     if (!root.isDirectory() || !directory.createDirectory()) { notice.store(2); return; }
     const auto target = directory.getNonexistentChildFile(
         juce::File::createLegalFileName(juce::File(source->path).getFileNameWithoutExtension()).substring(0, 100) +
@@ -170,7 +170,7 @@ void OpenSamplApp::normalizeSelectedSample() {
     if (std::abs(peak - targetPeak) <= 1e-6f) { notice.store(sampleAtTargetNotice); return; }
 
     const auto root = sampleStorageRoot();
-    const auto directory = root.getChildFile("OpenSampl/Normalized");
+    const auto directory = root.getChildFile("SamplOS/Normalized");
     if (!root.isDirectory() || !directory.createDirectory()) { notice.store(2); return; }
     const auto target = directory.getNonexistentChildFile(
         juce::File::createLegalFileName(juce::File(source->path).getFileNameWithoutExtension()).substring(0, 100) +
@@ -197,7 +197,7 @@ void OpenSamplApp::applySampleOfflineEdit(bool reduceBits) {
     const auto source = std::atomic_load(&slot.sample);
     sampleToolEdited = false;
     if (!source || !source->frames() || recording.load()) { notice.store(2); return; }
-    const auto directory = sampleStorageRoot().getChildFile("OpenSampl/Edited");
+    const auto directory = sampleStorageRoot().getChildFile("SamplOS/Edited");
     if (!sampleStorageRoot().isDirectory() || !directory.createDirectory()) { notice.store(2); return; }
     const char* suffix = reduceBits ? "-bits" : sampleChannelMode == 0 ? "-mono" :
                          sampleChannelMode == 1 ? "-left" : "-right";
@@ -265,7 +265,7 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
         sampleStretchMessage = "LOAD A SAMPLE FIRST";
         return false;
     }
-    const auto folder = sampleStorageRoot().getChildFile("OpenSampl/Stretched");
+    const auto folder = sampleStorageRoot().getChildFile("SamplOS/Stretched");
     const auto values = slot.stretchValues;
     const auto begin = size_t(slot.start.load() * source->frames());
     const auto end = std::min(source->frames(), size_t(slot.end.load() * source->frames()));

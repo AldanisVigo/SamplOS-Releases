@@ -9,7 +9,7 @@ import shutil
 from zipfile import ZipFile
 
 
-DESTINATION = PurePosixPath("OpenSampl/Instruments/XLand")
+DESTINATION = PurePosixPath("SamplOS/Instruments/XLand")
 MAP_HEADER = "XPAND3-INSTRUMENT-1"
 
 

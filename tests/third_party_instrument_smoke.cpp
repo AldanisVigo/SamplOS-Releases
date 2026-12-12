@@ -28,7 +28,7 @@ int main(int argc, char** argv) {
     MidiPorts ports;
     Hardware hardware{mixer, platform, services, clock, card, power, jacks, usbOutput, ports};
     const juce::File root(argv[1]);
-    const auto projects = root.getChildFile("OpenSampl/Projects");
+    const auto projects = root.getChildFile("SamplOS/Projects");
     require(projects.createDirectory().wasOk(), "Test project folder");
     projects.getChildFile("Third Party Instrument Smoke.osampl").deleteFile();
     projects.getChildFile("Third Party Instrument Smoke.wav").deleteFile();

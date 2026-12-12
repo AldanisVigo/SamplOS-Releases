@@ -105,7 +105,7 @@ public:
         bankButton.setButtonText("Next pad bank");
         addAndMakeVisible(status);
         status.setColour(juce::Label::textColourId, muted);
-        status.setText("Open a project from its SD card or copied OpenSampl folder.",
+        status.setText("Open a project from its SD card or copied SamplOS folder.",
                        juce::dontSendNotification);
         if (deviceError.isNotEmpty()) status.setText(deviceError, juce::dontSendNotification);
         refreshMpc();
@@ -129,7 +129,9 @@ public:
             auto next = inspect(file.getFullPathName().toStdString());
             const auto projects = file.getParentDirectory();
             const auto root = projects.getParentDirectory().getParentDirectory();
-            const Roots roots{{"/media/OPENSAMPLOS/", fs::canonical(root.getFullPathName().toStdString())}};
+            const auto cardRoot = fs::canonical(root.getFullPathName().toStdString());
+            const Roots roots{{"/media/SamplOS/", cardRoot}, {"/media/OPENSAMPLOS/", cardRoot},
+                              {"/media/OpenSamplOS/", cardRoot}};
             int missing = 0;
             for (const auto& source : next.audio)
                 if (!resolves(source, roots)) ++missing;
@@ -528,7 +530,7 @@ private:
             choose(studio::sdProjects());
         } else if (item == 4) {
             juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,
-                "About SamplOS Studio", "OpenSampl Desktop\nShared SamplOS arrangement engine");
+                "About SamplOS Studio", "SamplOS Studio\nShared SamplOS arrangement engine");
         }
     }
 
@@ -560,9 +562,8 @@ private:
         const auto loadAsset = [&](const std::string& source) {
             auto path = imported;
             if (path.empty()) {
-                if (!resolves(source, roots)) throw std::runtime_error("Missing media: " + source);
-                const auto& [prefix, root] = *roots.begin();
-                path = root / source.substr(prefix.size());
+                path = resolveMedia(source, roots);
+                if (path.empty()) throw std::runtime_error("Missing media: " + source);
             }
             studio::AudioAsset asset;
             if (!studio::loadWavAsset(path.string(), asset, 48000u * 60u * 5u))
@@ -1911,7 +1912,7 @@ private:
     }
 
     void choose(const juce::File& initial = {}) {
-        chooser = std::make_unique<juce::FileChooser>("Open OpenSampl Project", initial, "*.osampl");
+        chooser = std::make_unique<juce::FileChooser>("Open SamplOS Project", initial, "*.osampl");
         chooser->launchAsync(juce::FileBrowserComponent::openMode |
                              juce::FileBrowserComponent::canSelectFiles,
             [this](const juce::FileChooser& selected) {
@@ -1999,7 +2000,7 @@ private:
 class Window : public juce::DocumentWindow {
 public:
     explicit Window(const juce::String& commandLine)
-        : DocumentWindow("OpenSampl Desktop", surface, allButtons) {
+        : DocumentWindow("SamplOS Studio", surface, allButtons) {
         auto studio = std::make_unique<Studio>();
         const auto path = commandLine.trim().unquoted();
         if (juce::File::isAbsolutePath(path)) studio->load(juce::File(path));
@@ -2018,7 +2019,7 @@ public:
 
 class DesktopApplication : public juce::JUCEApplication {
 public:
-    const juce::String getApplicationName() override { return "OpenSampl Desktop"; }
+    const juce::String getApplicationName() override { return "SamplOS Studio"; }
     const juce::String getApplicationVersion() override { return "0.1.0"; }
     void initialise(const juce::String& commandLine) override {
         if (commandLine == "--smoke-mpc") {

@@ -11,7 +11,7 @@ export function packet(operation, token, ...args) {
   if (!Number.isInteger(token) || token <= 0 || token >= 16384 ||
       argumentCounts[operation] !== args.length ||
       args.some(arg => !Number.isInteger(arg) || arg < 0 || arg > 127))
-    throw new RangeError('Invalid OpenSampl Remote MIDI message');
+    throw new RangeError('Invalid SamplOS Remote MIDI message');
   return [...prefix, operation, token & 127, token >> 7, ...args, 0xf7];
 }
 

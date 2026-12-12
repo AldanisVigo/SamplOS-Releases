@@ -39,7 +39,7 @@ void OpenSamplApp::scanMixerPresets() {
         mixerPresets.push_back({factoryChains[i].name, {}, int(i)});
 
     const auto root = sampleStorageRoot();
-    const auto folder = root.getChildFile("OpenSampl/Mixer Presets");
+    const auto folder = root.getChildFile("SamplOS/Mixer Presets");
     if (!root.isSymbolicLink() && !folder.getParentDirectory().isSymbolicLink() && !folder.isSymbolicLink()) {
         auto files = folder.findChildFiles(juce::File::findFiles, false, "*.osmix");
         files.sort();
@@ -51,7 +51,7 @@ void OpenSamplApp::scanMixerPresets() {
 
 bool OpenSamplApp::saveMixerPreset() {
     const auto root = sampleStorageRoot();
-    const auto folder = root.getChildFile("OpenSampl/Mixer Presets");
+    const auto folder = root.getChildFile("SamplOS/Mixer Presets");
     if (!root.isDirectory() || root.isSymbolicLink() || folder.getParentDirectory().isSymbolicLink() ||
         folder.isSymbolicLink() || !folder.createDirectory()) return false;
     const auto name = juce::File::createLegalFileName(juce::String::fromUTF8(mixerPresetName.text.c_str())).trim();

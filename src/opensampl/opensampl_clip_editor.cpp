@@ -349,7 +349,7 @@ bool OpenSamplApp::clipEditorSurface(const SurfaceEvent& event) {
             });
         } else {
             const auto directory = sampleStorageRoot().getChildFile(
-                editor.pad >= 0 ? "OpenSampl/Pad Edits" : "OpenSampl/Clip Edits");
+                editor.pad >= 0 ? "SamplOS/Pad Edits" : "SamplOS/Clip Edits");
             const auto target = directory.getChildFile(juce::Uuid().toString() + ".wav");
             editor.status = "Writing edited WAV";
             clipEditJob = std::async(std::launch::async, [this, wav, target, start = editor.start, end = editor.end,

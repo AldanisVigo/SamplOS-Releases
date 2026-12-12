@@ -167,7 +167,7 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::renderChopPitch(
     result->rate = source.rate;
     result->stereo = std::move(audio);
     if (save) {
-        const auto folder = sampleStorageRoot().getChildFile("OpenSampl/Stretched");
+        const auto folder = sampleStorageRoot().getChildFile("SamplOS/Stretched");
         if (!folder.createDirectory()) return {};
         const auto file = folder.getNonexistentChildFile(
             juce::File(source.path).getFileNameWithoutExtension().substring(0, 90) + "-chop-pitch", ".wav", false);

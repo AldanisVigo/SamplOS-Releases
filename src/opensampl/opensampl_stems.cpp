@@ -90,10 +90,10 @@ void OpenSamplApp::startStemSeparation(bool smartKit) {
     stemJobPads = stemDestinations;
     const int mask = smartKit ? smartKitStemMask() : stemMask;
     const auto card = sampleStorageRoot();
-    const auto runtime = card.getChildFile("OpenSampl/StemRuntime");
+    const auto runtime = card.getChildFile("SamplOS/StemRuntime");
     if (!runtime.getChildFile("stem-worker").existsAsFile() ||
         !runtime.getChildFile("lib/libonnxruntime.so.1").existsAsFile()) {
-        stemStatus = "Stem pack missing from OpenSampl/StemRuntime";
+        stemStatus = "Stem pack missing from SamplOS/StemRuntime";
         return;
     }
     for (size_t i = 0; i < stemNames.size(); ++i) {
@@ -137,7 +137,7 @@ void OpenSamplApp::startStemSeparation(bool smartKit) {
             const auto input = work.getChildFile("input.wav");
             if (!writeFloatWav(input, source->stereo.data() + begin * 2, end - begin, uint32_t(source->rate)))
                 return fail("Could not write the trimmed sample");
-            const auto output = card.getChildFile("OpenSampl/Stems");
+            const auto output = card.getChildFile("SamplOS/Stems");
             if (!output.createDirectory()) return fail("Could not open the SD Stems folder");
             const auto staging = output.getChildFile("." + work.getFileName());
             Cleanup partial {staging};
@@ -253,12 +253,12 @@ void OpenSamplApp::serviceStemSeparation() {
     }
     if (result.message.isNotEmpty()) { stemStatus = result.message; return; }
     if (activePattern.load() != stemSequence) {
-        stemStatus = "Saved to OpenSampl/Stems. Sequence changed";
+        stemStatus = "Saved to SamplOS/Stems. Sequence changed";
         return;
     }
     for (size_t i = 0; i < result.samples.size(); ++i) {
         if (result.samples[i] && std::atomic_load(&slots[size_t(stemJobPads[i])].sample) != stemDestinationsBeforeJob[i]) {
-            stemStatus = "Saved to OpenSampl/Stems. Destination pads changed";
+            stemStatus = "Saved to SamplOS/Stems. Destination pads changed";
             return;
         }
     }

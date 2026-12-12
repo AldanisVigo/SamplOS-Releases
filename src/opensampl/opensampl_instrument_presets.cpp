@@ -15,7 +15,7 @@ constexpr const char* extension = ".osinst";
 
 juce::File OpenSamplApp::instrumentPresetFolder() const {
     const auto root = sampleStorageRoot();
-    const auto parent = root.getChildFile("OpenSampl");
+    const auto parent = root.getChildFile("SamplOS");
     const auto folder = parent.getChildFile("Instrument Presets");
     if (!root.isDirectory() || root.isSymbolicLink() || parent.isSymbolicLink() || folder.isSymbolicLink())
         return {};

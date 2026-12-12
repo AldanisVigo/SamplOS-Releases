@@ -383,7 +383,7 @@ void OpenSamplApp::startSmartKitSave() {
     if (smartKitTarget < 0) { smartKitStatus = "No free sequence"; return; }
     const auto root = sampleStorageRoot();
     if (!root.isDirectory()) { smartKitStatus = "SD card unavailable"; return; }
-    const auto folder = root.getChildFile("OpenSampl/SmartKits");
+    const auto folder = root.getChildFile("SamplOS/SmartKits");
     const auto name = (juce::String(modeNames[size_t(smartKitMode)]) + " Kit ") + juce::Uuid().toString();
     smartKitStage = SmartKitStage::Saving;
     smartKitStatus = "Saving kit to SD";

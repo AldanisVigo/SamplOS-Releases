@@ -32,7 +32,7 @@ inline bool mpcUsbAttached() {
 }
 
 inline juce::File sdProjects() {
-    return juce::File("/Volumes/OPENSAMPLOS/OpenSampl/Projects");
+    return juce::File("/Volumes/OPENSAMPLOS/SamplOS/Projects");
 }
 
 inline std::optional<TransportCommandType> midiTransport(const juce::MidiMessage& message) {

@@ -166,14 +166,14 @@ void OpenSamplApp::openGeneration() {
 
 void OpenSamplApp::startGeneration() {
     const auto card = sampleStorageRoot();
-    const auto runtime = card.getChildFile("OpenSampl/AI");
+    const auto runtime = card.getChildFile("SamplOS/AI");
     const auto models = runtime.getChildFile("Models");
     const auto executable = generatorExecutable(runtime);
     if (!executable.existsAsFile() ||
         !std::all_of(modelFiles.begin(), modelFiles.end(), [&](const char* name) {
             return models.getChildFile(name).existsAsFile();
         })) {
-        generateMessage = "Copy the AI pack to OpenSampl/AI on the SD card.";
+        generateMessage = "Copy the AI pack to SamplOS/AI on the SD card.";
         generateStage = GenerateStage::Error;
         return;
     }

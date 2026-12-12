@@ -56,7 +56,7 @@ void OpenSamplApp::startFlatten() {
 
     const auto params = flattenParameters(pad);
     if (params == FlattenSettings{}) { flattenMessage = "Pad is already flat"; return; }
-    const auto target = root.getChildFile("OpenSampl/Flattened").getChildFile(
+    const auto target = root.getChildFile("SamplOS/Flattened").getChildFile(
         juce::File::createLegalFileName(juce::File(source->path).getFileNameWithoutExtension()).substring(0, 48) +
         "-" + juce::Uuid().toString() + ".wav");
     constexpr size_t maxFrames = 8 * 1024 * 1024;

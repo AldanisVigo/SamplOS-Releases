@@ -24,17 +24,17 @@ AI_FILES = (
 )
 FEATURES = """Offline tools included
 ----------------------
-OpenSampl/StemRuntime contains the stem separator. Open Sample Edit > Stems
+SamplOS/StemRuntime contains the stem separator. Open Sample Edit > Stems
 to choose stems and destination pads. Separation runs on the MPC and saves
-WAVs under OpenSampl/Stems.
+WAVs under SamplOS/Stems.
 
-OpenSampl/AI contains the offline one-shot generator. On the main screen, stop
+SamplOS/AI contains the offline one-shot generator. On the main screen, stop
 the transport, select a pad and press SHIFT + KNOB FX to enter a prompt.
 Generated WAVs are saved in Generated Samples at the card root.
 
 POWERED BY STABILITY AI
 The Stable Audio Open Small weights are under the Stability AI Community
-License. See OpenSampl/AI/LICENSE.md and OpenSampl/AI/NOTICE for the terms
+License. See SamplOS/AI/LICENSE.md and SamplOS/AI/NOTICE for the terms
 and model conversion details.
 
 """
@@ -65,10 +65,10 @@ def package(boot, stem, ai, ai_update, output):
                         copy_entry(boot_zip, archive, name)
                 archive.writestr("README.txt", readme)
                 for name in STEM_FILES:
-                    archive.write(stem / name, "OpenSampl/StemRuntime/" + name)
+                    archive.write(stem / name, "SamplOS/StemRuntime/" + name)
                 for name in AI_FILES:
                     origin = update_zip if name == "sat-generate-a55" else ai_zip
-                    copy_entry(origin, archive, "OpenSampl/AI/" + name)
+                    copy_entry(origin, archive, "SamplOS/AI/" + name)
             with ZipFile(staged) as archive:
                 corrupt = archive.testzip()
                 if corrupt is not None:

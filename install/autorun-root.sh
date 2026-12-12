@@ -4,5 +4,5 @@
 set -eu
 CARD=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 DIR="$CARD/autorun/sample-base"
-exec > "$CARD/OpenSamplOS-boot.log" 2>&1
+exec > "$CARD/SamplOS-boot.log" 2>&1
 /bin/sh "$DIR/sd-boot.sh" "$DIR"

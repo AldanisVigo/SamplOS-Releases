@@ -114,18 +114,28 @@ Project inspect(const fs::path& projectPath) {
 
 using Roots = std::map<std::string, fs::path, std::greater<>>;
 
-bool resolves(const std::string& source, const Roots& roots) {
+fs::path resolveMedia(const std::string& source, const Roots& roots) {
     for (const auto& [prefix, root] : roots) {
         if (source.compare(0, prefix.size(), prefix) != 0) continue;
         const fs::path suffix(source.substr(prefix.size()));
-        if (suffix.empty() || suffix.is_absolute()) return false;
+        if (suffix.empty() || suffix.is_absolute()) return {};
         std::error_code error;
-        const auto file = fs::canonical(root / suffix, error);
-        if (error || !fs::is_regular_file(file, error) || error) return false;
+        auto file = fs::canonical(root / suffix, error);
+        if (error == std::errc::no_such_file_or_directory && *suffix.begin() == "OpenSampl") {
+            auto entry = suffix.begin();
+            fs::path migrated = root / "SamplOS";
+            for (++entry; entry != suffix.end(); ++entry) migrated /= *entry;
+            file = fs::canonical(migrated, error);
+        }
+        if (error || !fs::is_regular_file(file, error) || error) return {};
         const auto relative = file.lexically_relative(root);
-        return !relative.empty() && *relative.begin() != "..";
+        return !relative.empty() && *relative.begin() != ".." ? file : fs::path{};
     }
-    return false;
+    return {};
+}
+
+bool resolves(const std::string& source, const Roots& roots) {
+    return !resolveMedia(source, roots).empty();
 }
 }
 
@@ -137,7 +147,9 @@ int main(int argc, char** argv) {
     }
 
     try {
-        Roots roots{{"/media/OPENSAMPLOS/", fs::canonical(argv[2])}};
+        const auto cardRoot = fs::canonical(argv[2]);
+        Roots roots{{"/media/SamplOS/", cardRoot}, {"/media/OPENSAMPLOS/", cardRoot},
+                          {"/media/OpenSamplOS/", cardRoot}};
         if (argc == 4) roots.emplace("/content/Samples/", fs::canonical(argv[3]));
         if (argc > 4) throw std::runtime_error("Too many arguments");
 
@@ -146,7 +158,7 @@ int main(int argc, char** argv) {
         const auto audioClips = std::count_if(clips.begin(), clips.end(), [](const auto& clip) {
             return clip.kind == Kind::Audio;
         });
-        std::cout << "OpenSampl v" << project.version << ", " << project.tempo << " BPM\n"
+        std::cout << "SamplOS v" << project.version << ", " << project.tempo << " BPM\n"
                   << clips.size() - audioClips << " pattern clips, " << audioClips << " audio clips\n";
         if (project.loopEnabled)
             std::cout << "Loop: bar " << project.loopStart + 1 << ", " << project.loopEnd - project.loopStart << " bars\n";

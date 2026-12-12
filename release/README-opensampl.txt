@@ -16,12 +16,19 @@ microSD card. You can keep its existing volume name.
    does not start, check the card root and autorun folder for the boot log.
    Hardware compatibility on 1.4.0.8 is still being tested.
 
+Updating an existing card
+-------------------------
+Back up the card. Replace the startup files for your firmware and leave
+your project data and expansions in place. On first launch SamplOS renames
+a legacy data folder to SamplOS if that name is available. If both folders
+exist, keep both. Open projects from their original location in the browser.
+
 Using SampleBoot
 ----------------
 With SampleBoot installed, copy the ZIP's autorun folder and separate
 autorun.sh into a folder such as autorun/mods/SamplOS/ on the card.
 Leave SampleBoot's startup files at the card root. Select SamplOS in the
-SampleBoot menu. Keep OpenSampl and Expansions at the card root so projects,
+SampleBoot menu. Keep SamplOS and Expansions at the card root so projects,
 recordings, and expansion samples remain there when changing OS or version.
 
 SamplOS loads from the card into RAM. The launcher keeps its service
@@ -42,10 +49,10 @@ smoothing. Press Esc to leave fullscreen. Keep only one viewer open.
 Optional sample separation
 --------------------------
 With the card attached to your computer, run the included helper:
-  python3 tools/install_stem_pack.py "/path/to/SampQOL-Stems-Grid64.zip" "/Volumes/OPENSAMPLOS"
+  python3 tools/install_stem_pack.py "/path/to/SampQOL-Stems-Grid64.zip" "/Volumes/YOUR_CARD"
 Use the path of the original SampQOL ZIP you already have and your card. This copies the standalone worker, model files and
-its library to OpenSampl/StemRuntime. Sample Edit > Stems uses those files
-locally and saves WAVs under OpenSampl/Stems.
+its library to SamplOS/StemRuntime. Sample Edit > Stems uses those files
+locally and saves WAVs under SamplOS/Stems.
 
 To return to the stock app from SamplOS, press SHIFT+Pad8 for Settings,
 then B3 (Stock). Confirm with B3 after saving any work.

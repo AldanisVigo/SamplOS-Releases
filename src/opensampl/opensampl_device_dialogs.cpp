@@ -67,7 +67,7 @@ bool OpenSamplApp::serviceDeviceDialogs(Hardware& hardware) {
         }
         browserDirectory = juce::File();
         browserRoot = juce::File();
-        projectDirectory = sampleStorageRoot().getChildFile("OpenSampl/Projects");
+        projectDirectory = sampleStorageRoot().getChildFile("SamplOS/Projects");
         scanBrowser();
         scanProjects();
         deviceMessage = status.message.empty() ? "Card is back on the MPC." :

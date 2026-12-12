@@ -43,7 +43,7 @@ std::shared_ptr<const opensampl_xland::Program> OpenSamplApp::loadXLandProgram(i
     xlandResidentPrograms.erase(std::remove_if(xlandResidentPrograms.begin(), xlandResidentPrograms.end(),
         [](const auto& program) { return program.use_count() == 1; }), xlandResidentPrograms.end());
     if (existing) return existing;
-    const auto root = sampleStorageRoot().getChildFile("OpenSampl/Instruments/XLand");
+    const auto root = sampleStorageRoot().getChildFile("SamplOS/Instruments/XLand");
     const auto catalog = root.getChildFile("library.json");
     if (!catalog.existsAsFile()) { notice("XLAND LIBRARY MISSING FROM SD"); return {}; }
     if (catalog.getSize() <= 0 || catalog.getSize() > 6 * 1024 * 1024) return {};
