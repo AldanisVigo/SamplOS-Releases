@@ -3,6 +3,7 @@
 
 #include "opensampl/samplos_plugin_api.h"
 #include <juce_graphics/juce_graphics.h>
+#include <cmath>
 
 namespace opensampl_knob_fx {
 
@@ -14,7 +15,7 @@ public:
     }
 
     const SamplOSGraphicsV1 table {
-        sizeof(SamplOSGraphicsV1), this, rectangle, ellipse, line, text, clip, restoreClip
+        sizeof(SamplOSGraphicsV1), this, rectangle, ellipse, line, text, clip, restoreClip, bitmap
     };
 
 private:
@@ -56,6 +57,29 @@ private:
         if (self.clipDepth == 0) return;
         self.g.restoreState();
         --self.clipDepth;
+    }
+
+    static void bitmap(void* context, float x, float y, float w, float h,
+                       const uint32_t* pixels, uint32_t width, uint32_t height) {
+        if (!pixels || width == 0 || height == 0 || width > 640 || height > 480 ||
+            !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(w) || !std::isfinite(h) ||
+            w <= 0.f || h <= 0.f) return;
+        juce::Image image(juce::Image::ARGB, int(width), int(height), false);
+        {
+            const juce::Image::BitmapData data(image, juce::Image::BitmapData::writeOnly);
+            for (uint32_t row = 0; row < height; ++row) {
+                auto* target = reinterpret_cast<juce::PixelARGB*>(data.getLinePointer(int(row)));
+                for (uint32_t col = 0; col < width; ++col) {
+                    const auto pixel = pixels[row * width + col];
+                    target[col].setARGB(uint8_t(pixel >> 24), uint8_t(pixel >> 16),
+                                        uint8_t(pixel >> 8), uint8_t(pixel));
+                    target[col].premultiply();
+                }
+            }
+        }
+        auto& g = static_cast<PluginEditorGraphics*>(context)->g;
+        g.setOpacity(1.f);
+        g.drawImage(image, juce::Rectangle<float>(x, y, w, h));
     }
 
     juce::Graphics& g;

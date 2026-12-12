@@ -24,6 +24,10 @@ typedef struct SamplOSGraphicsV1 {
     void (*text)(void*, const char*, int32_t x, int32_t y, int32_t w, int32_t h, float height, uint32_t color);
     void (*clip)(void*, int32_t x, int32_t y, int32_t w, int32_t h);
     void (*restore_clip)(void*);
+    // Optional tail. Check size before use. Pixels are row-major 0xAARRGGBB
+    // with straight alpha. Data needs to remain valid only for this call.
+    void (*bitmap)(void*, float x, float y, float w, float h,
+                   const uint32_t* pixels, uint32_t width, uint32_t height);
 } SamplOSGraphicsV1;
 
 typedef struct SamplOSEditorFrameV1 {
