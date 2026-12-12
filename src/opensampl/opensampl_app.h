@@ -670,6 +670,14 @@ private:
         int count = 0;
         std::array<float, 16> starts{}, ends{};
     };
+    struct SavedManualChops {
+        std::weak_ptr<const Sample> sample;
+        ManualChopSnapshot markers;
+        float sourceStart = 0.f, sourceEnd = 1.f;
+    };
+    std::map<std::pair<int, unsigned>, SavedManualChops> savedManualChops;
+    void rememberManualChops(bool keepEmpty = false);
+    bool restoreSavedManualChops(int sequence, unsigned pad);
     std::vector<ManualChopSnapshot> manualChopUndo, manualChopRedo;
     ManualChopSnapshot captureManualChopSnapshot() const;
     void restoreManualChopSnapshot(const ManualChopSnapshot& snapshot);

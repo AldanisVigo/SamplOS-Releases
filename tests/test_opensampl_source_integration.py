@@ -18,7 +18,7 @@ class OpenSamplSourceIntegration(unittest.TestCase):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
         self.assertIn('slot.pitch.load()', CPP)
         self.assertIn('slot.pitch.store(row.pitch)', CPP)
-        self.assertIn('version < 7 || version > 64', CPP)
+        self.assertIn('version < 7 || version > 65', CPP)
         self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
 
     def test_browser_rescan_and_recording_visibility(self):

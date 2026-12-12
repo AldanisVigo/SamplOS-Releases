@@ -364,7 +364,7 @@ Before assigning, open Tune and tap the corresponding pad to audition or tune a 
 To record without converting, stay in Chop, press REC and PLAY, then play the slice pads. The sequence records each hit on the source pad’s grid lane, with its slice boundaries, tuning and reverse setting. REC uses the sequence’s count-in and record quantize settings. In Manual mode, place your markers before arming REC. To convert slices to separate pads, use B3 as usual.
 
 ### Manual chopping
-When you reopen a saved project, choose the drum sequence and source pad before pressing CHOP. SamplOS uses the ranges stored in recorded chop notes to restore the markers for that sequence and pad. Only slices used in recorded notes can be recovered from these projects. The Arranger keeps playing the original recorded slices.
+Save the project to keep all Manual Chop markers for each sequence and source pad, including slices you never played into a recording. After reopening, select the sequence and source pad, then press CHOP. Older projects that saved only recorded notes can recover the slices used in those notes. The Arranger keeps playing the original recorded slices.
 
 Press CHOP with the source pad selected. Start with Pad 1. Tap the next empty pad at each boundary while the sample plays. Tap an assigned pad to audition its slice. Use the wheel and fader controls for marker and viewport edits.
 

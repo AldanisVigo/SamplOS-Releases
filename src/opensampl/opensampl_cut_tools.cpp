@@ -667,6 +667,33 @@ void OpenSamplApp::cutArrangerAtCursor() {
 }
 
 
+void OpenSamplApp::rememberManualChops(bool keepEmpty) {
+    const int pad = manualChopSource.load();
+    if (chopWorkspaceSequence < 0 || pad < 0 || !manualSourceSample) return;
+    const auto key = std::make_pair(chopWorkspaceSequence, unsigned(pad));
+    const auto previous = savedManualChops.find(key);
+    const bool previouslySaved = previous != savedManualChops.end() &&
+        previous->second.sample.lock() == manualSourceSample;
+    if (manualSliceCount.load() || keepEmpty || previouslySaved)
+        savedManualChops[key] = {manualSourceSample, captureManualChopSnapshot(), manualSourceStart, manualSourceEnd};
+}
+
+bool OpenSamplApp::restoreSavedManualChops(int sequence, unsigned pad) {
+    const auto found = savedManualChops.find({sequence, pad});
+    if (!manualSourceSample || found == savedManualChops.end() ||
+        found->second.sample.lock() != manualSourceSample) return false;
+    const auto& saved = found->second;
+    manualSourceStart = saved.sourceStart;
+    manualSourceEnd = saved.sourceEnd;
+    for (int i = 0; i < saved.markers.count; ++i) {
+        manualSliceStarts[size_t(i)].store(saved.markers.starts[size_t(i)]);
+        manualSliceEnds[size_t(i)].store(saved.markers.ends[size_t(i)]);
+    }
+    manualLastBoundary = saved.markers.count ? saved.markers.starts[size_t(saved.markers.count - 1)] : manualSourceStart;
+    manualSliceCount.store(saved.markers.count);
+    return true;
+}
+
 void OpenSamplApp::restoreRecordedChopMarkers(int sequence, int source) {
     const auto snapshot = std::atomic_load(&midiPlayback);
     if (!snapshot || !manualSourceSample) return;
@@ -706,6 +733,7 @@ void OpenSamplApp::openSampleEditTool(int tab) {
         const bool sameSource = chopWorkspaceSequence == activePattern.load() &&
             manualChopSource.load() == source && manualSourceSample == sample;
         const int mode = sameSource ? chopWorkspaceMode : 0;
+        if (!sameSource && chopWorkspaceMode == 0) rememberManualChops();
         chopWorkspaceSequence = activePattern.load();
         chopWorkspaceMode = mode;
         manualChopSource.store(source);
@@ -716,7 +744,8 @@ void OpenSamplApp::openSampleEditTool(int tab) {
             manualLastBoundary = manualSourceStart;
             manualSliceCount.store(0); manualChopRunning.store(false);
             sl.chopMarker.store(0);
-            restoreRecordedChopMarkers(chopWorkspaceSequence, source);
+            if (!restoreSavedManualChops(chopWorkspaceSequence, unsigned(source)))
+                restoreRecordedChopMarkers(chopWorkspaceSequence, source);
         }
         thresholdChopMode = mode == 2;
         manualChopMode.store(mode == 0); manualChopClearConfirm.store(false);
