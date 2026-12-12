@@ -751,7 +751,7 @@ bool OpenSamplApp::sampleEditToolsSurface(const SurfaceEvent& event) {
         if (down) {
             const auto index = size_t(event.pad);
             sampleEditToolsConsumed[index] = true;
-            const int tab = sampleEditToolTabs[index];
+            const int tab = sampleEditTools(shiftHeld.load())[index];
             if (tab == 13) {
                 flattenPad = std::clamp(selectedPad.load(), 0, 127);
                 flattenSequence = activePattern.load();
@@ -797,15 +797,19 @@ void OpenSamplApp::drawSampleEditTools(juce::Graphics& g) {
     const auto centre = juce::Justification::centred;
     screen(g);
     card(g, {5.f, 6.f, 310.f, 228.f});
-    text("Sample Edit", 13, 13, 294, 24, 21.f, ink, left);
+    const bool shifted = shiftHeld.load();
+    const auto& tools = sampleEditTools(shifted);
+    text("Sample Edit", 13, 13, 195, 24, 21.f, ink, left);
+    if (shifted)
+        text("SHIFT BANK", 209, 16, 95, 15, 10.f, accent, juce::Justification::centredRight);
     const int samplePad = std::clamp(selectedPad.load(), 0, 127);
     const auto sample = std::atomic_load(&slots[size_t(samplePad)].sample);
     const auto padName = juce::String::charToString(juce::juce_wchar('A' + samplePad / 16)) +
         juce::String(samplePad % 16 + 1);
     text(padName + "  /  " + (sample ? sample->name : juce::String("No sample loaded")),
          14, 39, 290, 15, 10.f, muted, left);
-    for (unsigned pad = 0; pad < sampleEditToolTabs.size(); ++pad) {
-        const int tab = sampleEditToolTabs[pad];
+    for (unsigned pad = 0; pad < tools.size(); ++pad) {
+        const int tab = tools[pad];
         const int x = sampleToolsX + int(pad % 4) * sampleToolsDX;
         const int y = sampleToolsY + int(3 - pad / 4) * sampleToolsDY;
         const juce::Rectangle<float> rect {float(x), float(y), float(sampleToolsW), float(sampleToolsH)};
@@ -815,12 +819,15 @@ void OpenSamplApp::drawSampleEditTools(juce::Graphics& g) {
         }
         g.setColour(tab >= 0 ? border : border.withAlpha(.45f));
         g.drawRoundedRectangle(rect, 4.f, 1.f);
-        text(juce::String(pad + 1), x + 4, y + 1, 23, 11, 8.f, tab >= 0 ? accent : muted, left);
-        if (tab >= 0)
-            text(names[size_t(tab)], x + 3, y + 10, sampleToolsW - 6, 18, 11.f, ink, centre);
+        if (tab >= 0) {
+            text(juce::String(pad + 1), x + 4, y + 1, 23, 11, 8.f, accent, left);
+            text(shifted && tab == 6 ? "LFO" : names[size_t(tab)], x + 3, y + 10,
+                 sampleToolsW - 6, 18, 11.f, ink, centre);
+        }
     }
     text("B1 BACK", 13, 213, 88, 15, 9.f, muted, left);
-    text("TAP A LIT PAD", 103, 213, 201, 15, 10.f, accent, juce::Justification::centredRight);
+    text(shifted ? "RELEASE SHIFT FOR MAIN TOOLS" : "HOLD SHIFT FOR MORE TOOLS",
+         96, 213, 208, 15, 10.f, accent, juce::Justification::centredRight);
 }
 
 bool OpenSamplApp::padMuteTargetsSurface(const SurfaceEvent& event) {

@@ -482,6 +482,12 @@ private:
     static constexpr std::array<int, 16> sampleEditToolTabs {{
         12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3
     }};
+    static constexpr std::array<int, 16> shiftedSampleEditToolTabs {{
+        6, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
+    }};
+    const std::array<int, 16>& sampleEditTools(bool shifted) const {
+        return shifted ? shiftedSampleEditToolTabs : sampleEditToolTabs;
+    }
     static constexpr int sampleToolsX = 12, sampleToolsY = 60;
     static constexpr int sampleToolsDX = 75, sampleToolsDY = 37;
     static constexpr int sampleToolsW = 70, sampleToolsH = 32;

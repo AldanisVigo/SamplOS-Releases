@@ -12098,8 +12098,9 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
         return;
     }
     if (sampleEditToolsOpen.load()) {
-        for (unsigned pad = 0; pad < sampleEditToolTabs.size(); ++pad)
-            lights.pad(pad, sampleEditToolTabs[pad] >= 0 ? Rgb {100, 20, 18} : Rgb {});
+        const auto& tools = sampleEditTools(shiftHeld.load());
+        for (unsigned pad = 0; pad < tools.size(); ++pad)
+            lights.pad(pad, tools[pad] >= 0 ? Rgb {100, 20, 18} : Rgb {});
         return;
     }
     if (rollingLights(lights)) return;
