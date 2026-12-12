@@ -748,8 +748,11 @@ private:
     std::array<bool, 16> padLayerConsumed {};
     bool padLayersSurface(const SurfaceEvent&);
     void drawPadLayers(juce::Graphics&);
-    void writePadLayers(std::ostream&, const PadLayers*) const;
-    bool readPadLayers(std::istream&, std::shared_ptr<const PadLayers>&);
+    using ProjectMediaWriter = std::function<std::string(const std::string&)>;
+    void writePadLayers(std::ostream&, const PadLayers*, const ProjectMediaWriter&) const;
+    bool readPadLayers(std::istream&, std::shared_ptr<const PadLayers>&, const juce::File& projectDirectory);
+    bool writeCollectedKeygroup(const KeygroupProgram&, const juce::File& target,
+                                const std::function<juce::File(const juce::File&)>& copySample) const;
     std::array<std::array<uint8_t, 128>, 128> layerCycle {}; // audio thread
     uint32_t layerRandom = 0xd0c4fadeu; // audio thread
     uint32_t layerStrikeCounter = 0; // audio thread
@@ -1463,7 +1466,7 @@ private:
     std::array<juce::File, 3> browserStorageRoots() const;
     bool isWritableProjectFile(const juce::File& file) const;
     void projectOpenTrace(const juce::String& message);
-    juce::File resolveProjectMedia(const std::string& path) const;
+    juce::File resolveProjectMedia(const std::string& path, const juce::File& projectDirectory) const;
     std::string serializeProjectMedia(const std::string& path) const;
     juce::File projectDirectory;
     juce::File projectCurrentFile;
@@ -1534,7 +1537,9 @@ private:
                       unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1, int previousPitch = 60);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
-    bool saveProject(bool recovery = false);
+    bool saveProject(bool recovery = false, bool collect = false);
+    std::atomic<bool> projectCollectRequested {false};
+    juce::File collectedProjectFolder;
     juce::File recoveryProjectFile() const;
     bool clearProjectRecovery();
     void serviceProjectRecovery();

@@ -91,6 +91,43 @@ const opensampl_keygroup::Envelope& OpenSamplApp::KeygroupProgram::defaultEnvelo
     return first ? first->envelope : fallback;
 }
 
+bool OpenSamplApp::writeCollectedKeygroup(
+    const KeygroupProgram& keygroup, const juce::File& target,
+    const std::function<juce::File(const juce::File&)>& copySample) const {
+    auto xml = readXml(keygroup.program, programLimit);
+    auto* program = xml && xml->hasTagName("MPCVObject") ? xml->getChildByName("Program") : nullptr;
+    auto* instruments = program && program->getStringAttribute("type").equalsIgnoreCase("Keygroup")
+        ? program->getChildByName("Instruments") : nullptr;
+    if (!instruments) return false;
+    size_t zone = 0;
+    for (auto* instrument : instruments->getChildWithTagNameIterator("Instrument")) {
+        auto* layers = instrument->getChildByName("Layers");
+        if (!layers || flag(*instrument, "Mute")) continue;
+        size_t index = 0;
+        for (auto* layer : layers->getChildWithTagNameIterator("Layer")) {
+            if (!flag(*layer, "Active", true) ||
+                (value(*layer, "SampleName").isEmpty() && value(*layer, "SampleFile").isEmpty())) continue;
+            if (zone >= keygroup.zones.size() || index >= keygroup.zones[zone].samples.layers.size())
+                return false;
+            const auto& sample = keygroup.zones[zone].samples.layers[index++].sample;
+            if (!sample) return false;
+            const auto copy = copySample(juce::File(sample->path));
+            if (copy == juce::File()) return false;
+            const auto replaceText = [&](const char* name, const juce::String& text) {
+                if (auto* item = layer->getChildByName(name)) layer->removeChildElement(item, true);
+                layer->createNewChildElement(name)->addTextElement(text);
+            };
+            replaceText("SampleFile", copy.getRelativePathFrom(target.getParentDirectory()));
+            replaceText("SampleName", copy.getFileNameWithoutExtension());
+        }
+        if (index) {
+            const auto& sourceLayers = keygroup.zones[zone++].samples.layers;
+            if (index < sourceLayers.size() && sourceLayers[index].sample) return false;
+        }
+    }
+    return zone == keygroup.zones.size() && target.getParentDirectory().createDirectory() && xml->writeTo(target);
+}
+
 bool OpenSamplApp::isKeygroupProgram(const juce::File& file) {
     return file.hasFileExtension("xpm") && hasProgramType(file, "Keygroup");
 }

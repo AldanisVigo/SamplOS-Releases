@@ -1407,6 +1407,12 @@ Project files keep the arrangement, samples and markers, instrument settings, mi
 ### Name entry
 ![Project names use the phone-style pad keyboard with the controls shown beside the letters.](manual-images/name-project.png)
 
+### Collect All and Save
+
+Stop playback and recording. Open Projects and press **SHIFT + B1 Collect**. SamplOS creates a new **Collected** folder under Projects with an editable project and its media. Copy the whole folder to the other card, then open the .osampl file inside it.
+
+Collection includes pad samples and layers, Arranger audio and recordings, Flexer scratch audio, and the imported keygroup programs and WAVs used by the project. Install any required plug-ins and their own content on the destination card. Collection leaves the open session and its original project file in place.
+
 ### Export a finished mix
 Stop on Arranger and press SHIFT + B3. SamplOS renders a stereo WAV and a 320 kbps MP3 to Exported at the SD root. The saved project name becomes the base filename. Exports with the same name get numbered.
 

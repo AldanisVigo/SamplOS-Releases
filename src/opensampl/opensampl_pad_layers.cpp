@@ -4,18 +4,20 @@
 #include "opensampl/popup_style.h"
 #include <iomanip>
 
-void OpenSamplApp::writePadLayers(std::ostream& out, const PadLayers* layers) const {
+void OpenSamplApp::writePadLayers(std::ostream& out, const PadLayers* layers,
+                                const ProjectMediaWriter& mediaPath) const {
     out << ' ' << (layers ? int(layers->mode) : -1);
     if (!layers) return;
     for (const auto& layer : layers->layers) {
-        out << ' ' << std::quoted(layer.sample ? serializeProjectMedia(layer.sample->path.toStdString()) : std::string{})
+        out << ' ' << std::quoted(layer.sample ? mediaPath(layer.sample->path.toStdString()) : std::string{})
             << ' ' << layer.start << ' ' << layer.end << ' ' << layer.gain << ' ' << layer.pan
             << ' ' << layer.tune << ' ' << layer.low << ' ' << layer.high
             << ' ' << int(layer.muted) << ' ' << int(layer.reverse);
     }
 }
 
-bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLayers>& result) {
+bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLayers>& result,
+                               const juce::File& projectDirectory) {
     int mode = -1;
     if (!(in >> mode) || mode < -1 || mode > int(LayerPlay::Random)) return false;
     if (mode == -1) return true;
@@ -38,7 +40,7 @@ bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLaye
         layer.reverse = reverse != 0;
         if (path.empty()) continue;
         if (i == 0) return false;
-        const auto file = resolveProjectMedia(path);
+        const auto file = resolveProjectMedia(path, projectDirectory);
         if (file.isSymbolicLink() || !file.isAChildOf(sdRoot())) return false;
         for (auto parent = file.getParentDirectory(); parent != sdRoot(); parent = parent.getParentDirectory())
             if (parent.isSymbolicLink()) return false;

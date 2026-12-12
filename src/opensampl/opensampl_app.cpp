@@ -11873,6 +11873,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             projectAfterSave = ProjectReplacement::None;
             return;
         }
+        if (shiftHeld.load()) {
+            projectCollectRequested.store(true);
+            return;
+        }
         requestFilePreview();
         page.store(projectReturnPage);
     }
@@ -13896,7 +13900,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     } else if (pg == 4) {
         controls[0] = projectPreviewEnabled.load() ? "K1 PREV ON" : "K1 PREV OFF";
         controls[2] = "K3 PREV VOL"; controls[3] = "B1 BACK"; controls[4] = "B2 OPEN"; controls[5] = "B3 SAVE";
-        shifted[4] = "NEW"; shifted[5] = "SAVE AS";
+        shifted[3] = "COLLECT"; shifted[4] = "NEW"; shifted[5] = "SAVE AS";
         if (projectNaming.load()) { shifted[4] = "CLEAR NAME"; shifted[5] = "NAME PRESETS"; }
     } else if (pg == 5) {
         controls[0] = browserAutoPreview.load() ? "K1 PREV ON" : "K1 PREV OFF";
@@ -17199,9 +17203,25 @@ void OpenSamplApp::serviceProjectRecovery() {
     if (saveProject(true)) recoverySnapshotState = state;
 }
 
-bool OpenSamplApp::saveProject(bool recovery) {
-    juce::File target;
-    if (recovery) {
+bool OpenSamplApp::saveProject(bool recovery, bool collect) {
+    juce::File target, bundle;
+    struct StagingDirectory {
+        juce::File path;
+        ~StagingDirectory() { if (path != juce::File()) path.deleteRecursively(); }
+    } stage;
+    if (collect) {
+        if (playing.load() || editTakeActive() || captureState.load() != 0 || sdDiskPaused.load()) return false;
+        const auto directory = sdRoot().getChildFile("OpenSampl/Projects");
+        if (!sdRoot().isDirectory() || !browserWithin(directory, sdRoot()) || !directory.createDirectory())
+            return false;
+        const auto name = projectCurrentFile.existsAsFile() ? projectCurrentFile.getFileNameWithoutExtension()
+                                                           : projectNameDraft.trim().replaceCharacters("/\\", "__");
+        const auto stem = name.isEmpty() ? juce::String("Project") : name;
+        bundle = directory.getNonexistentChildFile(stem + " Collected", "", false);
+        stage.path = directory.getChildFile(".collect-" + juce::Uuid().toString());
+        if (!stage.path.createDirectory()) return false;
+        target = stage.path.getChildFile(stem + ".osampl");
+    } else if (recovery) {
         target = recoveryProjectFile();
         if (target == juce::File() || !sdRoot().isDirectory() || !target.getParentDirectory().createDirectory())
             return false;
@@ -17237,6 +17257,50 @@ bool OpenSamplApp::saveProject(bool recovery) {
     std::ofstream out(temp.getFullPathName().toStdString(), std::ios::trunc);
     if (!out) return false;
     out << std::setprecision(std::numeric_limits<float>::max_digits10);
+    const auto projectParent = target.getParentDirectory();
+    const auto mediaFolder = projectParent.getChildFile("Media");
+    const bool portable = collect || (!recovery && mediaFolder.isDirectory() && !mediaFolder.isSymbolicLink());
+    bool mediaFailed = false;
+    std::map<juce::File, juce::File> collectedSamples, collectedKeygroups;
+    const auto copySample = [&](const juce::File& source) -> juce::File {
+        if (const auto found = collectedSamples.find(source); found != collectedSamples.end()) return found->second;
+        if (!source.existsAsFile()) return {};
+        auto destination = mediaFolder.getChildFile("Samples");
+        if (!destination.createDirectory()) return {};
+        destination = destination.getChildFile(juce::String(int(collectedSamples.size() + 1)) + "-" + source.getFileName());
+        if (!source.copyFileTo(destination) || source.getSize() != destination.getSize()) return {};
+        collectedSamples.emplace(source, destination);
+        return destination;
+    };
+    const auto relativeMedia = [&](const juce::File& file) {
+        return "@PROJECT/" + file.getRelativePathFrom(projectParent).toStdString();
+    };
+    const ProjectMediaWriter mediaPath = [&](const std::string& path) {
+        if (path.empty()) return path;
+        const auto source = resolveProjectMedia(path, projectCurrentFile.getParentDirectory());
+        if (collect) {
+            const auto copy = copySample(source);
+            if (copy != juce::File()) return relativeMedia(copy);
+            mediaFailed = true;
+            return path;
+        }
+        if (portable && source.isAChildOf(mediaFolder)) return relativeMedia(source);
+        return serializeProjectMedia(path);
+    };
+    const auto keygroupPath = [&](const KeygroupProgram& keygroup) {
+        if (!collect) return mediaPath(keygroup.program.getFullPathName().toStdString());
+        if (const auto found = collectedKeygroups.find(keygroup.program); found != collectedKeygroups.end())
+            return relativeMedia(found->second);
+        const auto folder = mediaFolder.getChildFile("Keygroups").getChildFile(
+            juce::String(int(collectedKeygroups.size() + 1)));
+        const auto copy = folder.getChildFile(keygroup.program.getFileName());
+        if (!writeCollectedKeygroup(keygroup, copy, copySample)) {
+            mediaFailed = true;
+            return std::string();
+        }
+        collectedKeygroups.emplace(keygroup.program, copy);
+        return relativeMedia(copy);
+    };
     const auto containsTape = [](const auto& effects) {
         return std::any_of(effects.begin(), effects.end(),
             [](const auto& effect) { return effect.load() == opensampl_fx::arrangerTapeEffect; });
@@ -17270,7 +17334,7 @@ bool OpenSamplApp::saveProject(bool recovery) {
             return nullptr;
         return &found->second;
     };
-    const bool savesLfoTiming = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const bool savesLfoTiming = portable || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
             return pad.modDivision || pad.modFree || pad.modTarget == opensampl_sample_lfo::Cutoff;
         });
@@ -17350,7 +17414,8 @@ bool OpenSamplApp::saveProject(bool recovery) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesLfoTiming) out << "OPENSAMPL 67\n";
+    if (portable) out << "OPENSAMPL 68\n";
+    else if (savesLfoTiming) out << "OPENSAMPL 67\n";
     else if (savesSampleLfo) out << "OPENSAMPL 66\n";
     else if (savesManualChops) out << "OPENSAMPL 65\n";
     else if (savesAssignedChops) out << "OPENSAMPL 64\n";
@@ -17394,7 +17459,7 @@ bool OpenSamplApp::saveProject(bool recovery) {
             for (int i = 0; i <= 16; ++i)
                 regions[size_t(i)] = float(std::min(i, regionCount)) / float(regionCount);
         }
-        out << ' ' << std::quoted(sample && !slot.keygroup ? serializeProjectMedia(sample->path.toStdString()) : std::string{})
+        out << ' ' << std::quoted(sample && !slot.keygroup ? mediaPath(sample->path.toStdString()) : std::string{})
             // The legacy row accepts at most three seconds. The sequence
             // kit below carries the full envelope for either sample type.
             << ' ' << std::clamp(slot.attack, .001f, 3.f) << ' ' << std::clamp(slot.decay, .001f, 3.f)
@@ -17431,7 +17496,7 @@ bool OpenSamplApp::saveProject(bool recovery) {
     for (const auto& clip : playlist.clips()) {
         if (clip.kind != opensampl_playlist::Kind::Audio) continue;
         auto persisted = clip;
-        persisted.source = serializeProjectMedia(clip.source);
+        persisted.source = mediaPath(clip.source);
         if (!persistedPlaylist.update(clip.id, persisted)) return false;
     }
     if (!persistedPlaylist.save(out)) return false;
@@ -17511,7 +17576,7 @@ bool OpenSamplApp::saveProject(bool recovery) {
         out << int(kit != nullptr) << '\n';
         if (!kit) continue;
         for (const auto& pad : *kit) {
-            out << std::quoted(pad.sample && !pad.keygroup ? serializeProjectMedia(pad.sample->path.toStdString()) : std::string{})
+            out << std::quoted(pad.sample && !pad.keygroup ? mediaPath(pad.sample->path.toStdString()) : std::string{})
                 << ' ' << pad.start << ' ' << pad.end << ' ' << pad.gain << ' ' << pad.pan
                 << ' ' << pad.attack << ' ' << pad.decay << ' ' << pad.sustain << ' ' << pad.release
                 << ' ' << pad.eqLow << ' ' << pad.eqMid << ' ' << pad.eqHigh
@@ -17534,10 +17599,10 @@ bool OpenSamplApp::saveProject(bool recovery) {
                     << pad.muteTargets[1] << ' ' << pad.articulation << ' ' << pad.articulationRate << ' ' << pad.articulationHits;
             if (savesGridV54 || savesPadMono) out << ' ' << int(pad.mono);
             if (savesPadColours) out << ' ' << pad.padColour;
-            if (savesLayers) writePadLayers(out, pad.layers.get());
+            if (savesLayers) writePadLayers(out, pad.layers.get(), mediaPath);
             if (savesPortamento) out << ' ' << pad.portamentoMs;
             if (savesKeygroups) out << ' ' << std::quoted(pad.keygroup ?
-                serializeProjectMedia(pad.keygroup->program.getFullPathName().toStdString()) : std::string{});
+                keygroupPath(*pad.keygroup) : std::string{});
             if (savesKeygroupEnvelopeEdits) out << ' ' << (pad.keygroup ? pad.keygroupEnvelopeEdits : 0u);
             if (savesAssignedChops || savesManualChops)
                 out << ' ' << int(!pad.keygroup && isAssignedChop(int(seq), unsigned(&pad - kit->data()), pad.sample));
@@ -17676,7 +17741,7 @@ bool OpenSamplApp::saveProject(bool recovery) {
     const auto scratch = flexerSampleMode.load() ? std::atomic_load(&flexerScratchSample) : nullptr;
     out << "FLEXER_SETTINGS_V1 " << int(flexerQuantize.load()) << ' '
         << (scratch ? flexerScratchSourcePad : -1) << ' ' << flexerWet.load() << ' '
-        << std::quoted(scratch ? serializeProjectMedia(scratch->path.toStdString()) : std::string{}) << '\n';
+        << std::quoted(scratch ? mediaPath(scratch->path.toStdString()) : std::string{}) << '\n';
     const float flexerMix = arrangerFlexerMix.load();
     if (flexerMix != 1.f) out << "FLEXER_MIX_V1 " << flexerMix << '\n';
     // Sparse extension. Existing effect IDs and unrelated project rows stay intact.
@@ -17709,6 +17774,13 @@ bool OpenSamplApp::saveProject(bool recovery) {
         })) kfx::write(out, settings, *takes);
     }
     out.close();
+    if (collect) {
+        if (mediaFailed || !out.good() || !temp.replaceFileIn(target) || bundle.exists() ||
+            std::rename(projectParent.getFullPathName().toRawUTF8(), bundle.getFullPathName().toRawUTF8()) != 0)
+            return false;
+        collectedProjectFolder = bundle;
+        return true;
+    }
     if (recovery) {
         return out.good() && opensampl_project_recovery::replaceSnapshot(
             temp.getFullPathName().toRawUTF8(), target.getFullPathName().toRawUTF8(),
@@ -17915,8 +17987,17 @@ bool OpenSamplApp::loadProject() {
     return true;
 }
 
-juce::File OpenSamplApp::resolveProjectMedia(const std::string& path) const {
+juce::File OpenSamplApp::resolveProjectMedia(const std::string& path, const juce::File& projectDirectory) const {
     const auto stored = juce::String::fromUTF8(path.c_str());
+    if (stored.startsWith("@PROJECT/")) {
+        if (projectDirectory == juce::File()) return {};
+        const auto media = projectDirectory.getChildFile("Media");
+        const auto file = projectDirectory.getChildFile(stored.substring(9));
+        if (!file.isAChildOf(media)) return {};
+        for (auto entry = file; entry != projectDirectory; entry = entry.getParentDirectory())
+            if (entry.isSymbolicLink()) return {};
+        return file;
+    }
     for (const juce::String prefix : {"/media/OPENSAMPLOS/", "/media/OpenSamplOS/"}) {
         if (!stored.startsWith(prefix)) continue;
         const auto file = storageRoot.getChildFile(stored.substring(prefix.length()));
@@ -17938,6 +18019,7 @@ std::string OpenSamplApp::serializeProjectMedia(const std::string& path) const {
 }
 
 bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
+    const auto projectMediaDirectory = projectFile.getParentDirectory();
     auto progress = [this](int percent, const juce::String& stage) {
         std::atomic_store(&projectLoadStage, std::make_shared<const juce::String>(stage));
         projectLoadPercent.store(percent, std::memory_order_release);
@@ -17950,7 +18032,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 67 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 68 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -18073,7 +18155,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     } else if (!in.eof()) return false;
     for (const auto& clip : loadedPlaylist.clips()) {
         if (clip.kind != opensampl_playlist::Kind::Audio) continue;
-        const auto media = resolveProjectMedia(clip.source);
+        const auto media = resolveProjectMedia(clip.source, projectMediaDirectory);
         if (media == juce::File()) return false;
         auto resolved = clip;
         resolved.source = media.getFullPathName().toStdString();
@@ -18299,14 +18381,14 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 }
                 if (version >= 59 && (!(in >> pad.padColour) ||
                     pad.padColour < 0 || size_t(pad.padColour) >= padColours.size())) return false;
-                if (version >= 60 && !readPadLayers(in, pad.layers)) return false;
+                if (version >= 60 && !readPadLayers(in, pad.layers, projectMediaDirectory)) return false;
                 if (version >= 61 && (!(in >> pad.portamentoMs) ||
                     pad.portamentoMs < 0 || pad.portamentoMs > maxPortamentoMs)) return false;
                 if (version >= 62) {
                     std::string path;
                     if (!(in >> std::quoted(path))) return false;
                     if (!path.empty()) {
-                        const auto file = resolveProjectMedia(path);
+                        const auto file = resolveProjectMedia(path, projectMediaDirectory);
                         juce::File sourceRoot;
                         for (const auto& root : browserStorageRoots())
                             if (opensampl_browser::withinSource(file, root)) {
@@ -18350,7 +18432,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 if (version >= 64 && (!(in >> assignedChop) || (assignedChop != 0 && assignedChop != 1) ||
                     (assignedChop && (path.empty() || pad.keygroup)))) return false;
                 if (!path.empty()) {
-                    const auto file = resolveProjectMedia(path);
+                    const auto file = resolveProjectMedia(path, projectMediaDirectory);
                     bool permitted=false;
                     for (const auto& root : std::array<juce::File,4>{{
                         sdRoot(),juce::File("/content/Samples"),
@@ -18769,7 +18851,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::array<std::shared_ptr<const Sample>, 128> restoredSamples {};
     for (size_t pad = 0; pad < rows.size(); ++pad) {
         if (rows[pad].path.empty()) continue;
-        const auto file = resolveProjectMedia(rows[pad].path);
+        const auto file = resolveProjectMedia(rows[pad].path, projectMediaDirectory);
         bool permitted = false;
         for (const auto& root : allowedRoots)
             if (file.isAChildOf(root)) { permitted = true; break; }
@@ -18794,7 +18876,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     // whose assignment changed after the sample was selected.
     std::shared_ptr<const Sample> restoredScratchSample;
     if (!loadedFlexerSourcePath.empty()) {
-        const auto source = resolveProjectMedia(loadedFlexerSourcePath);
+        const auto source = resolveProjectMedia(loadedFlexerSourcePath, projectMediaDirectory);
         const bool permitted = std::any_of(allowedRoots.begin(), allowedRoots.end(),
             [&source](const juce::File& root) { return source.isAChildOf(root); });
         if (permitted && source.existsAsFile()) {
@@ -20270,6 +20352,16 @@ void OpenSamplApp::service(Hardware& hardware) {
     serviceChopPreview();
     const auto files = std::atomic_load(&browserFiles);
     if (projectDeleteRequested.exchange(false)) notice.store(deleteSelectedProject() ? 1 : 2);
+    if (projectCollectRequested.exchange(false)) {
+        projectSaveProgress.store(5);
+        const bool saved = saveProject(false, true);
+        projectSaveProgress.store(-1);
+        std::atomic_store(&projectOperationMessage, std::make_shared<const juce::String>(saved
+            ? "COLLECTED: " + collectedProjectFolder.getFileName()
+            : juce::String("COLLECT FAILED: STOP PLAYBACK AND CHECK MEDIA / SPACE")));
+        projectOperationVisible.store(true);
+        if (saved) scanProjects();
+    }
     if (saveRequested.exchange(false)) {
         projectSaveProgress.store(5, std::memory_order_release);
         const bool saved=saveProject();
@@ -20601,6 +20693,8 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         projectNameDraft = name;
         return "OK project name";
     }
+    if (action == "os-project-collect")
+        return saveProject(false, true) ? "OK " + collectedProjectFolder.getFullPathName().toStdString() : "ERR collect";
     if (action == "os-save") return saveProject() ? "OK saved" : "ERR save";
     if (action == "os-load") {
         if (!loadProject()) return "ERR load";
