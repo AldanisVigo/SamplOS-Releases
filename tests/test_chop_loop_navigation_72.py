@@ -23,6 +23,6 @@ class SampleEditNavigation(unittest.TestCase):
         self.assertIn('captureSoundKitPad(activePattern.load(std::memory_order_relaxed), unsigned(pad));', SOURCE)
         self.assertIn('slot.gated.load()?"PAD HOLD":"ONE SHOT"', SOURCE)
     def test_tab_indices(self):
-        self.assertIn('"TRIM","CHOP","PAD","TUNE","ENV","EQ","MOD","STRETCH","LOOP"', SOURCE)
+        self.assertIn('"TRIM","CHOP","PAD","TUNE","ENV","EQ","LFO","STRETCH","LOOP"', SOURCE)
 
 if __name__ == "__main__": unittest.main()

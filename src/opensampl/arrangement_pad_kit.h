@@ -17,6 +17,7 @@ struct PadSampleView {
     float attack=.005f,decay=.12f,sustain=.8f,release=.12f;
     float eqLow=0.f,eqMid=0.f,eqHigh=0.f;
     float modRate=2.f, modDepth=0.f;
+    int modShape=0, modTarget=0;
     bool reverse=false,loop=false,mono=false;
     int muteGroup=0;
     float fadeIn=0.f, fadeOut=0.f;
@@ -57,6 +58,7 @@ inline std::shared_ptr<const DrumKitMap> buildPadKit(
             sample->articulation=src.articulation; sample->articulationRate=src.articulationRate;
             sample->articulationHits=src.articulationHits;
             sample->modRate=src.modRate; sample->modDepth=src.modDepth;
+            sample->modShape=src.modShape; sample->modTarget=src.modTarget;
             sample->reverse=src.reverse;sample->loop=src.loop;
             it=converted.emplace(pad,std::move(sample)).first;
         }

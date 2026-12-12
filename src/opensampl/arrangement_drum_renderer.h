@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
+#include "opensampl/sample_lfo.h"
 #include "opensampl/arranger_input_fx.h"
 #include "opensampl/mute_group.h"
 #include "opensampl/sample_pad_playback.h"
@@ -26,6 +27,7 @@ struct DrumSample {
     float attack=0.005f, decay=0.12f, sustain=0.8f, release=0.12f;
     float eqLow=0.f, eqMid=0.f, eqHigh=0.f; // dB, legacy pad EQ
     float modRate=2.f, modDepth=0.f;
+    int modShape=0, modTarget=0;
     bool reverse=false, loop=false, mono=false;
     int muteGroup=0;
     float fadeIn=0.f, fadeOut=0.f;
@@ -189,6 +191,8 @@ public:
             const size_t next=std::min(pos+1,v.end-1);
             const float alpha=float(v.position-pos);
             const double seconds=v.age/double(outputRate);
+            const float modulation = !v.chop && sample.modDepth > 0.f ?
+                sample.modDepth * opensampl_sample_lfo::value(sample.modShape, sample.modRate * seconds) : 0.f;
             const float attack=std::max(.001f,sample.attack);
             const float decay=std::max(.001f,sample.decay);
             const float envelope=seconds<attack?float(seconds/attack):
@@ -211,8 +215,9 @@ public:
                         fade *= std::clamp(float((v.period * .5 - since) / 24.), 0.f, 1.f);
                 }
                 const float gain=v.velocity*envelope*tail*std::clamp(sample.gain,0.f,8.f)*fade*
+                    opensampl_sample_lfo::levelGain(sample.modTarget, modulation, v.chop ? 0.f : sample.modDepth)*
                     std::clamp(t->gain*(gains ? (*gains)[size_t(t->id)] : 1.f),0.f,8.f);
-                const float pan=std::clamp(t->pan+sample.pan,-1.f,1.f);
+                const float pan=std::clamp(t->pan + sample.pan + (sample.modTarget == opensampl_sample_lfo::Pan ? modulation / 12.f : 0.f), -1.f, 1.f);
                 const auto& pcm=v.sample->stereo;
                 float vl=((1-alpha)*pcm[2*pos]+alpha*pcm[2*next])*gain;
                 float vr=((1-alpha)*pcm[2*pos+1]+alpha*pcm[2*next+1])*gain;
@@ -253,8 +258,8 @@ public:
                 }
             }
             double step = v.step;
-            if (!v.chop && sample.modDepth > 0.f)
-                step *= std::exp2(sample.modDepth * std::sin(6.283185307179586 * sample.modRate * seconds) / 12.);
+            if (sample.modTarget == opensampl_sample_lfo::Pitch && modulation != 0.f)
+                step *= std::exp2(double(modulation) / 12.);
             v.position += v.reverse ? -step : step;
             v.age+=1.;
         }

@@ -286,8 +286,10 @@ For a punchy hit, start with a fast attack and shorten decay. For a soft texture
 ### EQ — Shape the pad with EQ6
 The EQ tab shows the six-band EQ6 response and the live spectrum of the selected pad. Play the pad to see the analyzer move. Turn the encoder to move through each band’s Frequency, Gain and Q. The Curve control follows Q on bands 1 and 6. Move the fader or hold SHIFT and turn the encoder to adjust it. The EQ belongs to the pad and runs before Pad Mixer inserts. It saves with the Sample Kit. Projects from earlier builds keep their existing three-band EQ settings.
 
-### MOD — Add pitch movement with the LFO
-LFO RATE sets how many times per second the pitch moves back and forth. DEPTH sets the size of that swing in semitones. Start with a low depth and try a slow rate on a held sample. Raise the rate for a faster vibrato. Set DEPTH to 0 to remove the modulation.
+### LFO — Modulate a sample pad
+In Sample Edit, use **B1/B2** to reach **LFO**. Turn the encoder to select **Rate**, **Depth**, **Shape**, or **Target**. Move the fader or hold **SHIFT** and turn the encoder to edit the field.
+
+Choose **Sine**, **Triangle**, or **Square**, and target **Pitch**, **Level**, or **Pan**. Rate is in Hz and the LFO restarts on each note. Pitch depth is in semitones. Level and Pan depth are percentages. Set Depth to zero to turn the LFO off. Save the project to retain the pad settings.
 
 ### STRETCH — Match tempo and pitch separately
 Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the sample. 100% is its current length. Hold SHIFT and turn the encoder for 1% adjustments. Press B3 Render to save the new audio to the pad. Lengthening lowers its pitch and shortening raises it. Chop and Tune use the rendered audio.

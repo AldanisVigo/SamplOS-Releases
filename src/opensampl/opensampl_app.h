@@ -774,7 +774,8 @@ private:
         std::atomic<bool> loop {false};
         std::atomic<float> attack {0.001f}, decay {0.12f}, sustain {1.f}, release {0.006f};
         std::atomic<float> eqLow {0}, eqMid {0}, eqHigh {0}; // -12..12 dB
-        std::atomic<float> modRate {2}, modDepth {0}; // pitch vibrato in semitones
+        std::atomic<float> modRate {2}, modDepth {0}; // depth on the legacy 0–12 scale
+        std::atomic<int> modShape {0}, modTarget {0};
         std::atomic<int> chopCount {16}; // slices 2..16
         std::atomic<int> chopMarker {1}; // selected internal boundary, 1..count-1
         std::array<std::atomic<float>, 17> chopPositions {}; // normalized slice boundaries
@@ -819,6 +820,7 @@ private:
         std::shared_ptr<const opensampl_input_fx::PadEq6> eq6;
         float start=0, end=1, gain=1, pan=0, attack=.001f, decay=.12f, sustain=1.f, release=.006f;
         float eqLow=0, eqMid=0, eqHigh=0, modRate=2, modDepth=0, zoom=1, fineTune=0, stretch=1;
+        int modShape=0, modTarget=0;
         int pitch=0, chopCount=16, chopMarker=1, muteGroup=0, drumIcon=0, linkedPad=-1;
         bool gated=false, muted=false, reverse=false, loop=false;
         float fadeIn=0.f, fadeOut=0.f;

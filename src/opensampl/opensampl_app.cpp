@@ -4327,7 +4327,19 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             }
             const auto& slot = slots[pad];
             const double ageSeconds = voice.age / double(audio_rate);
-            const float pan = std::clamp((useSavedMixer ? sound->pan : control.pan) + voice.notePan, -1.f, 1.f);
+            const float basePan = (useSavedMixer ? sound->pan : control.pan) + voice.notePan;
+            const float depth = (voice.chop || voice.instrument) ? 0.f :
+                sound ? sound->modDepth : slot.modDepth.load(std::memory_order_relaxed);
+            int modTarget = opensampl_sample_lfo::Pitch;
+            float modulation = 0.f;
+            if (depth > 0.f) {
+                modTarget = sound ? sound->modTarget : slot.modTarget.load(std::memory_order_relaxed);
+                const int shape = sound ? sound->modShape : slot.modShape.load(std::memory_order_relaxed);
+                const double rate = sound ? sound->modRate : slot.modRate.load(std::memory_order_relaxed);
+                modulation = depth * opensampl_sample_lfo::value(shape, rate * ageSeconds);
+            }
+            const float pan = std::clamp(basePan +
+                (modTarget == opensampl_sample_lfo::Pan ? modulation / 12.f : 0.f), -1.f, 1.f);
             const float padGain = useSavedMixer ? sound->gain : control.gain;
             float voiceL = 0.f, voiceR = 0.f;
             if (voice.articulationHits > 0) {
@@ -4782,7 +4794,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     if (before > 1.e-5f) limiterReduction = std::max(limiterReduction, 1.f - after / before);
                 }
             }
-            const float muteGroupGain = opensampl_mute_group::fadeGain(voice.muteGroupFade);
+            const float muteGroupGain = opensampl_mute_group::fadeGain(voice.muteGroupFade) *
+                opensampl_sample_lfo::levelGain(modTarget, modulation, depth);
             float channelL = voiceL * muteGroupGain * (1.0f - std::max(0.0f, pan));
             float channelR = voiceR * muteGroupGain * (1.0f + std::min(0.0f, pan));
             blockPeakL[pad] = std::max(blockPeakL[pad], std::abs(channelL));
@@ -4827,15 +4840,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 }
             }
             if (voice.instrument || sourceEnded) continue;
-            const double depth = voice.chop ? 0. : sound ? sound->modDepth : slot.modDepth.load(std::memory_order_relaxed);
             if (voice.glideFrames)
                 voice.increment = --voice.glideFrames ? voice.increment * voice.glideFactor : voice.glideTarget;
             double speed = voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : slot.stretch.load(std::memory_order_relaxed));
-            if (depth > 0.0) {
-                const double rate = sound ? sound->modRate : slot.modRate.load(std::memory_order_relaxed);
-                const double vibrato = depth * std::sin(6.283185307179586 * rate * ageSeconds);
-                speed *= std::exp2(vibrato / 12.0);
-            }
+            if (modTarget == opensampl_sample_lfo::Pitch && modulation != 0.f)
+                speed *= std::exp2(double(modulation) / 12.);
             if (voice.nativeKeygroup) speed *= voice.keygroupBend;
             voice.position += voice.reverse ? -speed : speed;
         }
@@ -5667,7 +5676,12 @@ void OpenSamplApp::changeParameter(int delta) {
             adjust(*v, c == 2 ? .02f : .01f, c == 2 || (keygroup && c == 1) ? 0.f : .001f,
                    c == 2 ? 1.f : keygroup ? 10.f : 3.f);
         } else if (tab == 6) {
-            if(c==0) adjust(sl.modRate,0.1f,0.1f,20); else if(c==1) adjust(sl.modDepth,0.1f,0,12);
+            if (c == 0) adjust(sl.modRate, .1f, .1f, 20.f);
+            else if (c == 1) adjust(sl.modDepth, .1f, 0.f, 12.f);
+            else {
+                auto& field = c == 2 ? sl.modShape : sl.modTarget;
+                field.store(std::clamp(field.load() + delta, 0, 2));
+            }
         } else if (tab == 7) {
             if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 if (c == 0) adjust(sl.stretch, .025f, .25f, 4.f);
@@ -6041,6 +6055,7 @@ void OpenSamplApp::finishPadCopy() {
         to.eqLow.store(from.eqLow.load()); to.eqMid.store(from.eqMid.load());
         to.eqHigh.store(from.eqHigh.load());
         to.modRate.store(from.modRate.load()); to.modDepth.store(from.modDepth.load());
+        to.modShape.store(from.modShape.load()); to.modTarget.store(from.modTarget.load());
         to.chopCount.store(from.chopCount.load());
         to.chopMarker.store(from.chopMarker.load());
         for (size_t i=0; i<17; ++i)
@@ -6187,6 +6202,7 @@ void OpenSamplApp::publishSampleEditFields(unsigned pad, int tab, int control) {
             break;
         case 6:
             copy(saved.modRate, live.modRate); copy(saved.modDepth, live.modDepth);
+            copy(saved.modShape, live.modShape); copy(saved.modTarget, live.modTarget);
             break;
         case 7: copy(saved.stretch, live.stretch); break;
         case 8: copy(saved.loop, live.loop); break;
@@ -6275,7 +6291,7 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
     COPY_PAD_FIELD(start); COPY_PAD_FIELD(end); COPY_PAD_FIELD(gain); COPY_PAD_FIELD(pan);
     COPY_PAD_FIELD(attack); COPY_PAD_FIELD(decay); COPY_PAD_FIELD(sustain); COPY_PAD_FIELD(release);
     COPY_PAD_FIELD(eqLow); COPY_PAD_FIELD(eqMid); COPY_PAD_FIELD(eqHigh);
-    COPY_PAD_FIELD(modRate); COPY_PAD_FIELD(modDepth); COPY_PAD_FIELD(zoom);
+    COPY_PAD_FIELD(modRate); COPY_PAD_FIELD(modDepth); COPY_PAD_FIELD(modShape); COPY_PAD_FIELD(modTarget); COPY_PAD_FIELD(zoom);
     COPY_PAD_FIELD(fineTune); COPY_PAD_FIELD(stretch); COPY_PAD_FIELD(pitch);
     COPY_PAD_FIELD(chopCount); COPY_PAD_FIELD(chopMarker); COPY_PAD_FIELD(gated);
     COPY_PAD_FIELD(fadeIn); COPY_PAD_FIELD(fadeOut); COPY_PAD_FIELD(articulation);
@@ -6345,7 +6361,7 @@ void OpenSamplApp::captureSoundKit(int sequence) {
 #define COPY_FIELD(f) to.f=from.f.load()
         COPY_FIELD(start); COPY_FIELD(end); COPY_FIELD(gain); COPY_FIELD(pan);
         COPY_FIELD(attack); COPY_FIELD(decay); COPY_FIELD(sustain); COPY_FIELD(release);
-        COPY_FIELD(eqLow); COPY_FIELD(eqMid); COPY_FIELD(eqHigh); COPY_FIELD(modRate); COPY_FIELD(modDepth);
+        COPY_FIELD(eqLow); COPY_FIELD(eqMid); COPY_FIELD(eqHigh); COPY_FIELD(modRate); COPY_FIELD(modDepth); COPY_FIELD(modShape); COPY_FIELD(modTarget);
         COPY_FIELD(zoom); COPY_FIELD(fineTune); COPY_FIELD(stretch); COPY_FIELD(pitch);
         COPY_FIELD(chopCount); COPY_FIELD(chopMarker); COPY_FIELD(gated); COPY_FIELD(mono); COPY_FIELD(muted);
         COPY_FIELD(fadeIn); COPY_FIELD(fadeOut); COPY_FIELD(articulation);
@@ -6383,7 +6399,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
 #define RESTORE_FIELD(f) to.f.store(from.f)
         RESTORE_FIELD(start); RESTORE_FIELD(end); RESTORE_FIELD(gain); RESTORE_FIELD(pan);
         RESTORE_FIELD(attack); RESTORE_FIELD(decay); RESTORE_FIELD(sustain); RESTORE_FIELD(release);
-        RESTORE_FIELD(eqLow); RESTORE_FIELD(eqMid); RESTORE_FIELD(eqHigh); RESTORE_FIELD(modRate); RESTORE_FIELD(modDepth);
+        RESTORE_FIELD(eqLow); RESTORE_FIELD(eqMid); RESTORE_FIELD(eqHigh); RESTORE_FIELD(modRate); RESTORE_FIELD(modDepth); RESTORE_FIELD(modShape); RESTORE_FIELD(modTarget);
         RESTORE_FIELD(zoom); RESTORE_FIELD(fineTune); RESTORE_FIELD(stretch); RESTORE_FIELD(pitch);
         RESTORE_FIELD(chopCount); RESTORE_FIELD(chopMarker); RESTORE_FIELD(gated); RESTORE_FIELD(mono); RESTORE_FIELD(muted);
         RESTORE_FIELD(fadeIn); RESTORE_FIELD(fadeOut); RESTORE_FIELD(articulation);
@@ -9251,6 +9267,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         } else if (tab == 6) {
             if (c == 0) sl.modRate.store(adjusted(sl.modRate.load(), 0.1f, 20.0f));
             else if (c == 1) sl.modDepth.store(adjusted(sl.modDepth.load(), 0.0f, 12.0f));
+            else {
+                auto& field = c == 2 ? sl.modShape : sl.modTarget;
+                field.store(fineFader ? std::clamp(field.load() + (faderDelta > 0) - (faderDelta < 0), 0, 2)
+                                      : faderValue * 3 / 128);
+            }
         } else if (tab == 7) {
             if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 if (c == 0) sl.stretch.store(adjusted(sl.stretch.load(), .25f, 4.f));
@@ -14261,7 +14282,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         statusBadge("Q", quantize, 171);
         statusBadge("TC", timeCorrection, 190);
     } else if (pg == 1) {
-        const char* tabs[] = {"TRIM","CHOP","PAD","TUNE","ENV","EQ","MOD","STRETCH","LOOP","STEMS"};
+        const char* tabs[] = {"TRIM","CHOP","PAD","TUNE","ENV","EQ","LFO","STRETCH","LOOP","STEMS"};
         const int tab = editTab.load(), ctl = editControl.load();
         if (tab >= 10) {
             const bool bits = tab == 10;
@@ -14490,8 +14511,16 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             values[0]=juce::String(slot.attack.load(),2)+"s";values[1]=juce::String(slot.decay.load(),2)+"s";
             values[2]=juce::String(slot.sustain.load()*100,0)+"%";values[3]=juce::String(slot.release.load(),2)+"s";
         } else if(tab==6) {
-            labels[0]="LFO RATE";labels[1]="DEPTH";
-            values[0]=juce::String(slot.modRate.load(),1)+"Hz";values[1]=juce::String(slot.modDepth.load(),1)+"ST";
+            constexpr const char* shapes[] = {"SINE", "TRIANGLE", "SQUARE"};
+            constexpr const char* targets[] = {"PITCH", "LEVEL", "PAN"};
+            const int target = slot.modTarget.load();
+            labels[0] = "RATE"; labels[1] = "DEPTH"; labels[2] = "SHAPE"; labels[3] = "TARGET";
+            values[0] = juce::String(slot.modRate.load(), 1) + "Hz";
+            const float depth = slot.modDepth.load();
+            values[1] = target == opensampl_sample_lfo::Pitch ? juce::String(depth, 1) + "ST"
+                : juce::String(depth * (100.f / 12.f), 0) + "%";
+            values[2] = shapes[slot.modShape.load()];
+            values[3] = targets[target];
         } else if(tab==7) {
             if (sampleStretchMode == SampleStretchMode::Varispeed) {
                 labels[0]="SPEED"; values[0]=juce::String(slot.stretch.load(),2)+"x";
@@ -16309,6 +16338,7 @@ void OpenSamplApp::publishTypedDrumKit() {
             views[i].muteGroup=slots[i].muteGroup.load();
             views[i].eq6=std::atomic_load(&sampleEq6Profiles[i]);
             views[i].modRate=slots[i].modRate.load(); views[i].modDepth=slots[i].modDepth.load();
+            views[i].modShape=slots[i].modShape.load(); views[i].modTarget=slots[i].modTarget.load();
             views[i].fadeIn=slots[i].fadeIn.load(); views[i].fadeOut=slots[i].fadeOut.load();
             for (size_t j = 0; j < views[i].muteTargets.size(); ++j)
                 views[i].muteTargets[j]=slots[i].muteTargets[j].load();
@@ -16359,6 +16389,7 @@ void OpenSamplApp::publishTypedDrumKit() {
             drum->muteGroup=src.muteGroup;
             drum->eq6=src.eq6;
             drum->modRate=src.modRate; drum->modDepth=src.modDepth;
+            drum->modShape=src.modShape; drum->modTarget=src.modTarget;
             drum->fadeIn=src.fadeIn; drum->fadeOut=src.fadeOut; drum->muteTargets=src.muteTargets;
             drum->articulation=src.articulation; drum->articulationRate=src.articulationRate;
             drum->articulationHits=src.articulationHits;
@@ -16855,6 +16886,7 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
                 drum->eqLow = pad.eqLow; drum->eqMid = pad.eqMid; drum->eqHigh = pad.eqHigh;
                 drum->eq6 = pad.eq6;
                 drum->modRate = pad.modRate; drum->modDepth = pad.modDepth;
+                drum->modShape = pad.modShape; drum->modTarget = pad.modTarget;
                 drum->fadeIn=pad.fadeIn; drum->fadeOut=pad.fadeOut; drum->muteTargets=pad.muteTargets;
                 drum->articulation=pad.articulation; drum->articulationRate=pad.articulationRate;
                 drum->articulationHits=pad.articulationHits;
@@ -17091,7 +17123,12 @@ bool OpenSamplApp::saveProject() {
             return nullptr;
         return &found->second;
     };
-    const bool savesManualChops = std::any_of(savedManualChops.begin(), savedManualChops.end(),
+    const bool savesSampleLfo = std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+        return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
+            return pad.modShape || pad.modTarget;
+        });
+    });
+    const bool savesManualChops = savesSampleLfo || std::any_of(savedManualChops.begin(), savedManualChops.end(),
         [&](const auto& entry) {
             const auto [sequence, pad] = entry.first;
             const auto& kit = sequenceKits[size_t(sequence)];
@@ -17161,7 +17198,8 @@ bool OpenSamplApp::saveProject() {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesManualChops) out << "OPENSAMPL 65\n";
+    if (savesSampleLfo) out << "OPENSAMPL 66\n";
+    else if (savesManualChops) out << "OPENSAMPL 65\n";
     else if (savesAssignedChops) out << "OPENSAMPL 64\n";
     else if (savesKeygroupEnvelopeEdits) out << "OPENSAMPL 63\n";
     else if (savesKeygroups) out << "OPENSAMPL 62\n";
@@ -17359,6 +17397,7 @@ bool OpenSamplApp::saveProject() {
                         out << ' ' << workspace->markers.starts[size_t(i)] << ' ' << workspace->markers.ends[size_t(i)];
                 }
             }
+            if (savesSampleLfo) out << ' ' << pad.modShape << ' ' << pad.modTarget;
             out << '\n';
         }
     }
@@ -17750,7 +17789,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 65 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 66 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -18183,6 +18222,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                         loadedManualChops.emplace(key, std::move(workspace));
                     }
                 }
+                if (version >= 66 && (!(in >> pad.modShape >> pad.modTarget) ||
+                    pad.modShape < 0 || pad.modShape > 2 || pad.modTarget < 0 || pad.modTarget > 2))
+                    return false;
             }
         }
     }
@@ -18646,7 +18688,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         slot.reverse.store(row.reverse != 0); slot.loop.store(row.loop != 0);
         slot.attack.store(row.attack); slot.decay.store(row.decay); slot.sustain.store(row.sustain); slot.release.store(row.release);
         slot.eqLow.store(row.eqLow); slot.eqMid.store(row.eqMid); slot.eqHigh.store(row.eqHigh);
-        slot.modRate.store(row.modRate); slot.modDepth.store(row.modDepth); slot.stretch.store(row.stretch);
+        slot.modRate.store(row.modRate); slot.modDepth.store(row.modDepth);
+        slot.modShape.store(0); slot.modTarget.store(0); slot.stretch.store(row.stretch);
         slot.chopCount.store(row.chopCount); slot.zoom.store(row.zoom); slot.fineTune.store(row.fineTune);
         slot.chopMarker.store(row.chopMarker);
         slot.muteGroup.store(0); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;

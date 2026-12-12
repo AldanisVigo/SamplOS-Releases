@@ -201,7 +201,7 @@ bool OpenSamplApp::sameSoundKit(const SoundKit& a, const SoundKit& b) {
     const auto fields = [](const PadAssignment& p) {
         return std::tie(p.sample, p.eq6, p.stretchValues, p.fadeIn, p.fadeOut, p.muteTargets,
                         p.articulation, p.articulationRate, p.articulationHits, p.start, p.end, p.gain, p.pan, p.attack, p.decay, p.sustain, p.release,
-                        p.eqLow, p.eqMid, p.eqHigh, p.modRate, p.modDepth, p.zoom, p.fineTune, p.stretch,
+                        p.eqLow, p.eqMid, p.eqHigh, p.modRate, p.modDepth, p.modShape, p.modTarget, p.zoom, p.fineTune, p.stretch,
                         p.pitch, p.chopCount, p.chopMarker, p.muteGroup, p.drumIcon, p.linkedPad, p.gated, p.mono, p.muted, p.reverse,
                         p.loop, p.chopPositions, p.padColour, p.portamentoMs, p.layers, p.keygroup, p.keygroupEnvelopeEdits);
     };
