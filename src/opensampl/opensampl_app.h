@@ -146,6 +146,8 @@ private:
     std::deque<bool> editUndoRequests;
     EditState takeHistoryBefore;
     EditState savedProjectState;
+    EditState recoverySnapshotState;
+    bool projectRecovered = false;
     void markProjectClean();
     SamplOSArrangementFrameV2 performanceEditorFrame() const;
     bool projectHasUnsavedChanges();
@@ -1532,7 +1534,16 @@ private:
                       unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1, int previousPitch = 60);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
-    bool saveProject();
+    bool saveProject(bool recovery = false);
+    juce::File recoveryProjectFile() const;
+    bool clearProjectRecovery();
+    void serviceProjectRecovery();
+    enum class RecoveryAction { None, Recover, Discard };
+    RecoveryAction recoveryAction = RecoveryAction::None;
+    std::atomic<bool> recoveryPrompt {false};
+    bool recoveryChecked = false;
+    Clock::time_point nextRecoveryCheck {};
+
     bool renderProjectPreview(const juce::File& projectFile);
     std::atomic<bool> projectPreviewRenderFailed {false};
     bool loadProject();

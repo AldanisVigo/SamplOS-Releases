@@ -47,6 +47,7 @@
 #include <limits>
 #include <cctype>
 #include <sys/stat.h>
+#include "opensampl/project_recovery.h"
 
 namespace {
 // Manual Chop can leave a count from its working markers beside an older
@@ -7932,6 +7933,13 @@ void OpenSamplApp::recordPadNote(unsigned pad, int pitch, unsigned velocity, ope
 
 void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     std::lock_guard<std::recursive_mutex> automationGuard(insertAutomationMutex);
+    if (recoveryPrompt.load()) {
+        if (event.input.pressed && is_button(event.input, SurfaceButton::TopLeft))
+            recoveryAction = RecoveryAction::Recover;
+        else if (event.input.pressed && is_button(event.input, SurfaceButton::TopRight))
+            recoveryAction = RecoveryAction::Discard;
+        return;
+    }
     const bool trimStartKnob = is_control(event.input, SurfaceControl::K1);
     const bool trimKnob = trimStartKnob || is_control(event.input, SurfaceControl::K2);
     const int trimValue = int(event.input.value);
@@ -12220,6 +12228,22 @@ void OpenSamplApp::drawInputSourcePicker(juce::Graphics& g) {
 
 void OpenSamplApp::draw(juce::Graphics& g) {
     const juce::ScopedValueSetter<bool> textMode(opensampl_display::largeText, largeDisplayText.load());
+    if (recoveryPrompt.load()) {
+        opensampl_popup::screen(g);
+        opensampl_popup::card(g, {10.f, 48.f, 300.f, 144.f});
+        g.setColour(opensampl_popup::ink);
+        g.setFont(juce::Font(opensampl_display::type(19.f)));
+        g.drawText("Recover unsaved work?", 15, 69, 290, 28, juce::Justification::centred);
+        g.setColour(opensampl_popup::muted);
+        g.setFont(juce::Font(opensampl_display::type(12.f)));
+        g.drawText("Open the last recovery snapshot as a new project.", 15, 110, 290, 22,
+                   juce::Justification::centred);
+        g.setColour(opensampl_popup::accent);
+        g.drawText("B1 RECOVER", 22, 155, 126, 22, juce::Justification::centred);
+        g.setColour(opensampl_popup::ink);
+        g.drawText("B3 DISCARD", 174, 155, 126, 22, juce::Justification::centred);
+        return;
+    }
     using namespace opensampl_remote;
     {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
@@ -17109,24 +17133,98 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
     return true;
 }
 
-bool OpenSamplApp::saveProject() {
-    // Consume the confirmed overwrite even if storage is unavailable.
-    const bool overwrite = projectOverwriteRequested.exchange(false);
-    const juce::File directory = sdRoot().getChildFile("OpenSampl/Projects");
-    if (!directory.createDirectory()) return false;
-    juce::String stem = projectNameDraft.trim().replaceCharacters("/\\", "__");
-    if (stem.isEmpty()) stem = "NEW PROJECT";
-    juce::File destination = projectDirectory.isDirectory() ? projectDirectory : directory;
-    if (!browserWithin(destination, sdRoot())) return false;
-    juce::File target = overwrite ? projectOverwriteTarget : destination.getChildFile(stem + ".osampl");
-    if (overwrite && !isWritableProjectFile(target)) return false;
-    if (!overwrite && target.existsAsFile()) {
-        int suffix = 2;
-        while (target.existsAsFile() && suffix < 1000000)
-            target = destination.getChildFile(stem + " " + juce::String(suffix++) + ".osampl");
-        if (target.existsAsFile()) return false;
+juce::File OpenSamplApp::recoveryProjectFile() const {
+    const auto folder = sdRoot().getChildFile("OpenSampl/Recovery");
+    if (folder.isSymbolicLink() || folder.getParentDirectory().isSymbolicLink()) return {};
+    const auto file = folder.getChildFile("session.osampl");
+    return file.isSymbolicLink() ? juce::File() : file;
+}
+
+bool OpenSamplApp::clearProjectRecovery() {
+    const auto file = recoveryProjectFile();
+    if (file != juce::File() && !file.deleteFile()) return false;
+    recoverySnapshotState.reset();
+    nextRecoveryCheck = Clock::now() + std::chrono::seconds(30);
+    return true;
+}
+
+void OpenSamplApp::serviceProjectRecovery() {
+    if (sdDiskPaused.load()) return;
+    std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+    const auto now = Clock::now();
+    if (!recoveryChecked) {
+        recoveryChecked = true;
+        nextRecoveryCheck = now + std::chrono::seconds(30);
+        if (recoveryProjectFile().existsAsFile()) {
+            recoveryPrompt.store(true);
+            settingsDisplayRefresh.store(true);
+        }
+    }
+    if (recoveryPrompt.load()) {
+        const auto action = std::exchange(recoveryAction, RecoveryAction::None);
+        if (action == RecoveryAction::None) return;
+        if (action == RecoveryAction::Discard && !clearProjectRecovery()) {
+            notice.store(2);
+            return;
+        }
+        if (action == RecoveryAction::Recover) {
+            if (!loadProjectFile(recoveryProjectFile())) {
+                std::atomic_store(&projectOperationMessage,
+                    std::make_shared<const juce::String>("RECOVERY COULD NOT BE OPENED"));
+                projectOperationVisible.store(true);
+                // Keep the saved snapshot available for inspection or retry.
+                nextRecoveryCheck = Clock::time_point::max();
+            } else {
+                projectCurrentFile = juce::File();
+                projectNameDraft = "RECOVERED PROJECT";
+                projectRecovered = true;
+                recoverySnapshotState = savedProjectState;
+                page.store(7);
+            }
+        }
+        recoveryPrompt.store(false);
+        settingsDisplayRefresh.store(true);
+        return;
+    }
+    if (now < nextRecoveryCheck || playing.load() || editTakeActive() || projectLoading.load() ||
+        projectSaveBusy() || mixExportActive.load() || mixExportRequested.load() ||
+        captureState.load() != 0 || sampleStretchTask.valid() || clipEditJob.valid()) return;
+    nextRecoveryCheck = now + std::chrono::seconds(30);
+    const auto state = captureEditState();
+    if (!projectRecovered && savedProjectState && sameEditState(*savedProjectState, *state)) {
+        if (recoverySnapshotState) clearProjectRecovery();
+        return;
+    }
+    if (recoverySnapshotState && sameEditState(*recoverySnapshotState, *state)) return;
+    if (saveProject(true)) recoverySnapshotState = state;
+}
+
+bool OpenSamplApp::saveProject(bool recovery) {
+    juce::File target;
+    if (recovery) {
+        target = recoveryProjectFile();
+        if (target == juce::File() || !sdRoot().isDirectory() || !target.getParentDirectory().createDirectory())
+            return false;
+    } else {
+        // Consume the confirmed overwrite even if storage is unavailable.
+        const bool overwrite = projectOverwriteRequested.exchange(false);
+        const juce::File directory = sdRoot().getChildFile("OpenSampl/Projects");
+        if (!directory.createDirectory()) return false;
+        juce::String stem = projectNameDraft.trim().replaceCharacters("/\\", "__");
+        if (stem.isEmpty()) stem = "NEW PROJECT";
+        const auto destination = projectDirectory.isDirectory() ? projectDirectory : directory;
+        if (!browserWithin(destination, sdRoot())) return false;
+        target = overwrite ? projectOverwriteTarget : destination.getChildFile(stem + ".osampl");
+        if (overwrite && !isWritableProjectFile(target)) return false;
+        if (!overwrite && target.existsAsFile()) {
+            int suffix = 2;
+            while (target.existsAsFile() && suffix < 1000000)
+                target = destination.getChildFile(stem + " " + juce::String(suffix++) + ".osampl");
+            if (target.existsAsFile()) return false;
+        }
     }
     const auto temp = target.getSiblingFile(target.getFileName() + ".tmp");
+    if (recovery && temp.isSymbolicLink()) return false;
     // Saving must not replace the authoritative sequence kit with the transient
     // live pad bank. CHOP audition and screen transitions may temporarily leave
     // those pads empty or pointing at slices. Explicit pad edits already publish
@@ -17135,7 +17233,7 @@ bool OpenSamplApp::saveProject() {
     if (!sequenceKits[size_t(savingSequence)])
         captureSoundKit(savingSequence); // Initial migration only, never overwrite an existing kit.
     if (chopWorkspaceMode == 0) rememberManualChops();
-    reportProjectSaveProgress(20);
+    if (!recovery) reportProjectSaveProgress(20);
     std::ofstream out(temp.getFullPathName().toStdString(), std::ios::trunc);
     if (!out) return false;
     out << std::setprecision(std::numeric_limits<float>::max_digits10);
@@ -17611,11 +17709,17 @@ bool OpenSamplApp::saveProject() {
         })) kfx::write(out, settings, *takes);
     }
     out.close();
+    if (recovery) {
+        return out.good() && opensampl_project_recovery::replaceSnapshot(
+            temp.getFullPathName().toRawUTF8(), target.getFullPathName().toRawUTF8(),
+            target.getParentDirectory().getFullPathName().toRawUTF8());
+    }
     reportProjectSaveProgress(55);
     const bool ok = out.good() && temp.replaceFileIn(target);
     if (ok) {
         projectCurrentFile = target;
         markProjectClean();
+        clearProjectRecovery();
         reportProjectSaveProgress(60);
         // The project is durable even if WAV rendering fails; surface a separate error.
         projectPreviewRenderFailed.store(false);
@@ -17801,6 +17905,7 @@ bool OpenSamplApp::loadProject() {
     const auto file = projectSelectedFile();
     if (!file.existsAsFile() || !file.hasFileExtension("osampl;osproj")) return false;
     if (!loadProjectFile(file)) return false;
+    clearProjectRecovery();
     projectCurrentFile = file;
     // Legacy import is non-destructive: convert to a new .osampl file.
     if (file.hasFileExtension("osproj")) {
@@ -19813,6 +19918,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         EditHistoryScope history(*this);
         serviceHeldPadErase();
     }
+    serviceProjectRecovery();
     sampleMainStatus(hardware.platform);
     prepareInstrumentMixers();
     opensampl_knob_fx::ExternalFx::RackTypes externalTypes {};
@@ -19983,6 +20089,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         projectOperationVisible.store(true, std::memory_order_release);
         projectOpenTrace("DIALOG QUEUED " + (loaded ? juce::String("SUCCESS") : juce::String("FAILED")));
         if (loaded) {
+            clearProjectRecovery();
             projectCurrentFile = target;
             // A successful open must be visible immediately: show the restored
             // session rather than leaving the user on the project browser.
@@ -20175,6 +20282,7 @@ void OpenSamplApp::service(Hardware& hardware) {
     if (projectNewRequested.exchange(false)) {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
         if (resetEmptyProject()) {
+            clearProjectRecovery();
             page.store(0);
             notice.store(0);
             std::atomic_store(&projectOperationMessage,

@@ -1389,6 +1389,12 @@ SHIFT + Pad 16 opens Projects. B1 returns to the previous screen. B3 saves to th
 
 Save before returning to stock or shutting down. Keep the sample files and recordings at their project paths so they can be found on reopen.
 
+### Recover unsaved work
+
+SamplOS checks for changed work about every 30 seconds while playback and recording are stopped. It writes a separate recovery snapshot on the SD card. To finish recording or exporting, stop and wait for the operation to complete before the next recovery check.
+
+If a snapshot is available at startup, press **B1 Recover** to open it as an unsaved project, or **B3 Discard** to remove it. Save the recovered project from Projects. The recovery snapshot is separate from your last named save.
+
 ### Open and preview safely
 Choosing another project or confirming a new project brings up a warning if the current project has unsaved changes. Choose **B1 Save & Continue** to save the current project before switching. If it has no saved file, finish naming and saving it first. Choose **B2 Discard** to switch without saving the current changes, or **B3 Cancel** to keep working in the current project. Opening a saved project also requires confirmation when the current project is clean.
 

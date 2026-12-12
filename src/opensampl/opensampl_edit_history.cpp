@@ -406,11 +406,12 @@ void OpenSamplApp::restoreEditState(const EditSnapshot& state) {
 void OpenSamplApp::markProjectClean() {
     std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
     savedProjectState = captureEditState();
+    projectRecovered = false;
 }
 
 bool OpenSamplApp::projectHasUnsavedChanges() {
     std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
-    return editTakeActive() || (savedProjectState && !sameEditState(*savedProjectState, *captureEditState()));
+    return projectRecovered || editTakeActive() || (savedProjectState && !sameEditState(*savedProjectState, *captureEditState()));
 }
 
 void OpenSamplApp::clearEditHistory() {
