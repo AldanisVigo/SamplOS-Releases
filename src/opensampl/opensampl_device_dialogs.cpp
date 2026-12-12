@@ -85,8 +85,8 @@ bool OpenSamplApp::serviceDeviceDialogs(Hardware& hardware) {
         case DeviceAction::None:
             break;
         case DeviceAction::ShareCard:
-            if (usbMouseHost.busy()) {
-                deviceMessage = "End USB Mouse Mode before sharing the card.";
+            if (usbHost.busy()) {
+                deviceMessage = "End USB Host before sharing the card.";
             } else if (storageActivityInProgress() || playing.load()) {
                 deviceMessage = "Stop playback and recording, then try again.";
             } else {

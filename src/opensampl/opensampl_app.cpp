@@ -7487,11 +7487,11 @@ void OpenSamplApp::serviceDisplayTextPreference() {
 
 int OpenSamplApp::settingsFirstRow() const {
     return std::clamp(settingsSelection - settingsVisibleRows + 1, 0,
-                      settingsMouseRow - settingsVisibleRows + 1);
+                      settingsUsbHostRow - settingsVisibleRows + 1);
 }
 
 bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
-    if (usbMouseHostSurface(event)) return true;
+    if (usbHostSurface(event)) return true;
     constexpr int shortcutPad = 7;
     const auto kind = event.midi.status & 0xf0;
     const bool padDown = kind == 0x90 && event.midi.value > 0;
@@ -7555,7 +7555,7 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         return true;
     }
     const auto move = [&](int offset) {
-        settingsSelection = std::clamp(settingsSelection + offset, 0, settingsMouseRow);
+        settingsSelection = std::clamp(settingsSelection + offset, 0, settingsUsbHostRow);
     };
     if (!event.syncing && is_control(event.input, SurfaceControl::Wheel)) {
         move(event.input.delta);
@@ -7569,12 +7569,13 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         else if (is_button(event.input, SurfaceButton::Plus)) move(1);
         else if (is_button(event.input, SurfaceButton::Minus)) move(-1);
         else if (is_button(event.input, SurfaceButton::TopMiddle) || is_button(event.input, SurfaceButton::WheelPush)) {
-            if (settingsSelection == settingsMouseRow ||
-                (usbMouseHost.busy() && (settingsSelection == settingsCardRow ||
-                 settingsSelection == settingsRemoteRow || settingsSelection == settingsUsbOutputRow ||
+            if (settingsSelection == settingsUsbHostRow ||
+                (usbHost.busy() && (settingsSelection == settingsCardRow ||
+                 settingsSelection == settingsRemoteRow ||
                  settingsSelection == settingsStudioRow))) {
-                settingsSelection = settingsMouseRow;
-                usbMouseHostDialog = true;
+                settingsSelection = settingsUsbHostRow;
+                usbHostDialog = true;
+                usbHostDeviceScroll = 0;
                 settingsDisplayRefresh.store(true);
             } else if (settingsSelection == settingsCardRow) {
                 remoteMode.store(0, std::memory_order_release);
@@ -7614,7 +7615,12 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
                 displayTextSaveRequested.store(true);
                 settingsDisplayRefresh.store(true);
             } else if (settingsSelection == settingsUsbOutputRow) {
-                usbInterfaceOutputEnabled.store(!usbInterfaceOutputEnabled.load());
+                const bool enable = !usbInterfaceOutputEnabled.load();
+                usbInterfaceOutputEnabled.store(enable);
+                if (enable && usbHost.phase() != UsbHostSession::Phase::Active) {
+                    usbHostDialog = true;
+                    usbHostDeviceScroll = 0;
+                }
                 settingsDisplayRefresh.store(true);
             }
             else if (settingsSelection == settingsGenerateRow) {
@@ -7689,8 +7695,8 @@ void OpenSamplApp::applyArrangerPreset(int channel, int slot, int type) {
 }
 
 void OpenSamplApp::drawSettings(juce::Graphics& g) {
-    if (usbMouseHostDialog) {
-        drawUsbMouseHost(g);
+    if (usbHostDialog) {
+        drawUsbHost(g);
         return;
     }
     if (aboutOpen) {
@@ -7734,6 +7740,7 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
             const auto state = usbInterfaceOutputStatus.load();
             text("USB Interface Playback", 22, y + 1, 222, 15, 14, selected ? accent : ink);
             text(!enabled ? "Stereo master to a USB audio interface" :
+                 usbHost.phase() != UsbHostSession::Phase::Active ? "USB Host must be started first" :
                  state == UsbStreamState::Running ? "Sending stereo master" :
                  state == UsbStreamState::Failed ? "Interface unavailable" : "Waiting for interface",
                  22, y + 15, 225, 11, 9, muted);
@@ -7743,10 +7750,10 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
             text("Bigger labels and brighter text", 22, y + 15, 220, 11, 9, muted);
             text(largeDisplayText.load() ? "LARGE" : "STANDARD", 231, y + 1, 71, 24, 10,
                  accent, juce::Justification::centred);
-        } else if (i == settingsMouseRow) {
-            text("USB Mouse Mode", 22, y + 1, 220, 15, 14, selected ? accent : ink);
-            text("Test a mouse connected to the MPC", 22, y + 15, 225, 11, 9, muted);
-            text(usbMouseHost.busy() ? "ON" : "OPEN", 255, y + 1, 42, 24, 10, accent,
+        } else if (i == settingsUsbHostRow) {
+            text("USB Host", 22, y + 1, 220, 15, 14, selected ? accent : ink);
+            text("Connected devices and USB host controls", 22, y + 15, 225, 11, 9, muted);
+            text(usbHost.phase() == UsbHostSession::Phase::Active ? "ON" : "OPEN", 255, y + 1, 42, 24, 10, accent,
                  juce::Justification::centred);
         } else if (i == settingsStudioRow) {
             text("Studio Controller", 22, y + 1, 220, 15, 14, selected ? accent : ink);
@@ -7796,7 +7803,7 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
         }
     }
     g.setColour(muted);
-    constexpr float rowCount = settingsMouseRow + 1;
+    constexpr float rowCount = settingsUsbHostRow + 1;
     g.fillRoundedRectangle(311.f, 54.f + 180.f * float(first) / rowCount, 3.f,
                            180.f * settingsVisibleRows / rowCount, 1.5f);
 }
@@ -20223,7 +20230,11 @@ void OpenSamplApp::serviceInputSource(Hardware& hardware) {
 }
 
 void OpenSamplApp::serviceUsbInterfaceOutput(Hardware& hardware) {
-    const bool requested = usbInterfaceOutputEnabled.load(std::memory_order_relaxed);
+    bool requested = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
+        requested = usbInterfaceOutputEnabled.load() && usbHost.phase() == UsbHostSession::Phase::Active;
+    }
     if (requested != usbInterfaceOutputApplied) {
         usbInterfaceOutputApplied = requested;
         if (requested) {
@@ -20282,7 +20293,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         serviceHeldPadErase();
     }
     serviceUsbMouse();
-    serviceUsbMouseHost();
+    serviceUsbHost();
     serviceProjectRecovery();
     sampleMainStatus(hardware.platform);
     prepareInstrumentMixers();
@@ -20891,9 +20902,12 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         mixExportRequested.store(true, std::memory_order_release);
         return "OK export queued";
     }
-    if (action == "os-usb-mouse-host-status") {
+    if (action == "os-usb-host-status" || action == "os-usb-mouse-host-status") {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
-        return "OK " + std::string(usbMouseHost.status());
+        std::string result = "OK " + std::string(usbHost.status());
+        for (const auto& device : usbHost.devices())
+            result += "\n" + device.address + "  " + device.type + "  " + device.name;
+        return result;
     }
     if (action == "os-mouse-status") {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
