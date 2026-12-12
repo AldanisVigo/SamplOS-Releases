@@ -52,4 +52,6 @@ then B3 (Stock). Confirm with B3 after saving any work.
 
 Version {version}
 Source commit {commit}
-See the companion source archive and the notices in licenses/.
+See the release notes, manual, and notices in licenses/.
+Manual: https://mpcpluginlab.com/samplos#os-manual
+Release notes: https://github.com/AldanisVigo/SamplOS-Releases/releases/latest
