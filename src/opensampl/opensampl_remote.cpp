@@ -186,7 +186,9 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
     } else if (aboutOpen) {
         if (in(10, 216, 110, 24)) button = softKey(0);
     } else if (settingsOpen) {
-        if (returnToStockConfirm && in(12, 168, 296, 50))
+        if (usbMouseHostDialog) {
+            if (in(17, 186, 286, 34)) button = softKey(x < 160 ? 0 : 2);
+        } else if (returnToStockConfirm && in(12, 168, 296, 50))
             button = softKey(x < 160 ? 0 : 2);
         else if (!returnToStockConfirm && in(12, 33, 296, 16)) button = softKey(third());
         else if (!returnToStockConfirm && in(12, 54, 296, settingsVisibleRows * 30) && (y - 54) % 30 < 27) {

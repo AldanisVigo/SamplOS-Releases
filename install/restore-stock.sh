@@ -1,6 +1,30 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 set -eu
+# Recover the test role before restoring the stock app or leaving this service.
+USB_MOUSE_RECORD=/run/sample-base-usb-mouse-host
+USB_MOUSE_MODE=/sys/kernel/debug/usb/fcc00000.usb/mode
+USB_MOUSE_BINDING=/sys/kernel/config/usb_gadget/ac50/UDC
+if [ -f "$USB_MOUSE_RECORD" ]; then
+    USB_MOUSE_PREVIOUS=$(cat "$USB_MOUSE_RECORD" 2>/dev/null || true)
+    { [ "$(cat "$USB_MOUSE_MODE" 2>/dev/null)" = device ] ||
+      printf 'device\n' > "$USB_MOUSE_MODE"; } 2>/dev/null || true
+    for attempt in 1 2 3 4; do
+        if [ "$(cat "$USB_MOUSE_MODE" 2>/dev/null)" = device ]; then
+            if [ "$USB_MOUSE_PREVIOUS" = bound ] &&
+               [ "$(cat "$USB_MOUSE_BINDING" 2>/dev/null)" = "" ] &&
+               [ -e /sys/class/udc/fcc00000.usb ]; then
+                printf 'fcc00000.usb\n' > "$USB_MOUSE_BINDING" 2>/dev/null || true
+            fi
+            if [ "$USB_MOUSE_PREVIOUS" = unbound ] ||
+               [ "$(cat "$USB_MOUSE_BINDING" 2>/dev/null)" = fcc00000.usb ]; then
+                rm -f "$USB_MOUSE_RECORD"
+                break
+            fi
+        fi
+        sleep 1
+    done
+fi
 # Shutdown already owns service teardown; do not restart an application then.
 state=$(/bin/systemctl is-system-running 2>/dev/null || true)
 case "$state" in

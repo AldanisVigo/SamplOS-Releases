@@ -3,6 +3,7 @@
 #include "drivers/card_share.h"
 #include "drivers/usb_audio.h"
 #include "drivers/usb_mouse.h"
+#include "drivers/usb_mouse_host.h"
 #include "dsp/recorder.h"
 #include "opensampl/arranger_input_fx.h"
 #include "opensampl/shared_fx_dynamics.h"
@@ -1033,6 +1034,12 @@ private:
     void updateArrangerMouse();
     void endArrangerMouse(bool commit);
     UsbMouse usbMouse;
+    UsbMouseHost usbMouseHost;
+    Clock::time_point usbMouseHostNextPoll {};
+    bool usbMouseHostDialog = false;
+    void serviceUsbMouseHost();
+    bool usbMouseHostSurface(const SurfaceEvent&);
+    void drawUsbMouseHost(juce::Graphics&);
     struct MouseDrag {
         enum class Action { Move, TrimLeft, TrimRight };
         opensampl_playlist::Clip original;
@@ -1052,7 +1059,7 @@ private:
     int remoteFaderTop = 0, remoteFaderBottom = 0;
     void endRemoteSession();
     static constexpr int settingsCardRow = 4, settingsRemoteRow = 5, settingsManualRow = 6, settingsGenerateRow = 7;
-    static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10, settingsTextSizeRow = 11, settingsVisibleRows = 6;
+    static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10, settingsTextSizeRow = 11, settingsMouseRow = 12, settingsVisibleRows = 6;
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
     void serviceDisplayTextPreference();

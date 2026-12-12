@@ -844,7 +844,9 @@ Push over a clip to select it. Press B2 to grab it, then turn the encoder to cha
 To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
 
 ### Use a USB mouse in Arranger
-Connect a USB mouse while the MPC is acting as a USB host. If the mouse has a USB-A plug, use a USB-C host adapter. The pointer appears when SamplOS detects the mouse. Left-click supported on-screen controls, and use the wheel like the encoder.
+With transport stopped, open **Settings** with **SHIFT + Pad 8**, select **USB Mouse Mode**, and press the encoder or **B2**. Press **B3 Start Test**, disconnect the computer, and connect the mouse or a separately powered hub to the MPC with a USB-C data adapter. Move the mouse to test it. A hub that supplies charging power to the MPC can prevent the host test from starting.
+
+If SamplOS detects the mouse, it returns to your previous screen and shows the pointer. Left-click supported on-screen controls, and use the wheel like the encoder. If no mouse is found within 25 seconds of entering host mode, SamplOS returns to USB device mode and reports whether it detected any USB device. To end mouse mode, unplug the mouse or reopen **USB Mouse Mode** and press **B3 End**. Return to device mode before reconnecting the computer.
 
 With transport stopped, click an audio or pattern clip to select it. Drag the middle of the clip to move it in time or to a compatible track. Drag either visible edge to trim. An outline shows the proposed edit as you drag. Release to apply it, or unplug before releasing to cancel. The edit snaps in sixteenth-note steps relative to the original position or edge. Use **SHIFT + Minus** to undo the whole edit.
 

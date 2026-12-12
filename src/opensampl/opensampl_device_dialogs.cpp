@@ -85,7 +85,9 @@ bool OpenSamplApp::serviceDeviceDialogs(Hardware& hardware) {
         case DeviceAction::None:
             break;
         case DeviceAction::ShareCard:
-            if (storageActivityInProgress() || playing.load()) {
+            if (usbMouseHost.busy()) {
+                deviceMessage = "End USB Mouse Mode before sharing the card.";
+            } else if (storageActivityInProgress() || playing.load()) {
                 deviceMessage = "Stop playback and recording, then try again.";
             } else {
                 sdDiskPaused.store(true, std::memory_order_release);
