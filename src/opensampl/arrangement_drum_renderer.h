@@ -27,7 +27,8 @@ struct DrumSample {
     float attack=0.005f, decay=0.12f, sustain=0.8f, release=0.12f;
     float eqLow=0.f, eqMid=0.f, eqHigh=0.f; // dB, legacy pad EQ
     float modRate=2.f, modDepth=0.f;
-    int modShape=0, modTarget=0;
+    int modShape=0, modTarget=0, modDivision=0;
+    bool modFree=false;
     bool reverse=false, loop=false, mono=false;
     int muteGroup=0;
     float fadeIn=0.f, fadeOut=0.f;
@@ -97,7 +98,7 @@ public:
     }
     using SourceKitMap = std::map<std::tuple<int,int,int>,std::shared_ptr<const DrumSample>>; // (sequence, track, source pad)
     void setSourceKitSnapshot(std::shared_ptr<const SourceKitMap> snapshot) { publishedSourceKits=std::move(snapshot); }
-    void reset() { for(auto& v:voices)v.active=false; clearPadBusTails(); }
+    void reset() { for(auto& v:voices)v.active=false; lfoFrame=0; lfoBeats=0.; clearPadBusTails(); }
     void trigger(const Event& e, double bpm = 120.) {
         if(e.kind!=EventKind::NoteOn)return;
         const auto& registry=publishedKits ? *publishedKits : kits;
@@ -163,7 +164,8 @@ public:
                 ? (sample.articulationHits - 1) * e.velocity / 127 : sample.articulationHits - 1;
         }
     }
-    void nextBuses(const Arrangement& a,std::array<std::array<float,2>,64>& buses,const std::array<float,64>* gains=nullptr) {
+    void nextBuses(const Arrangement& a,std::array<std::array<float,2>,64>& buses,const std::array<float,64>* gains=nullptr, double bpm=120.) {
+        const double beatsPerFrame = bpm / (60. * outputRate);
         if (padBusProcessor || sourcePadBusProcessor) {
             // Clear only previously active slots; active tail slots persist.
             for (size_t i=0;i<activePadBusCount;++i)
@@ -191,8 +193,15 @@ public:
             const size_t next=std::min(pos+1,v.end-1);
             const float alpha=float(v.position-pos);
             const double seconds=v.age/double(outputRate);
-            const float modulation = !v.chop && sample.modDepth > 0.f ?
-                sample.modDepth * opensampl_sample_lfo::value(sample.modShape, sample.modRate * seconds) : 0.f;
+            const float depth = v.chop ? 0.f : sample.modDepth;
+            float modulation = 0.f;
+            if (depth > 0.f) {
+                const double cycles = opensampl_sample_lfo::cycles(sample.modRate, sample.modDivision,
+                    sample.modFree ? double(lfoFrame) / outputRate : seconds,
+                    sample.modFree ? lfoBeats : v.lfoBeats);
+                modulation = depth * opensampl_sample_lfo::value(sample.modShape, cycles);
+            }
+            v.lfoBeats += beatsPerFrame;
             const float attack=std::max(.001f,sample.attack);
             const float decay=std::max(.001f,sample.decay);
             const float envelope=seconds<attack?float(seconds/attack):
@@ -215,12 +224,14 @@ public:
                         fade *= std::clamp(float((v.period * .5 - since) / 24.), 0.f, 1.f);
                 }
                 const float gain=v.velocity*envelope*tail*std::clamp(sample.gain,0.f,8.f)*fade*
-                    opensampl_sample_lfo::levelGain(sample.modTarget, modulation, v.chop ? 0.f : sample.modDepth)*
+                    opensampl_sample_lfo::levelGain(sample.modTarget, modulation, depth)*
                     std::clamp(t->gain*(gains ? (*gains)[size_t(t->id)] : 1.f),0.f,8.f);
                 const float pan=std::clamp(t->pan + sample.pan + (sample.modTarget == opensampl_sample_lfo::Pan ? modulation / 12.f : 0.f), -1.f, 1.f);
                 const auto& pcm=v.sample->stereo;
                 float vl=((1-alpha)*pcm[2*pos]+alpha*pcm[2*next])*gain;
                 float vr=((1-alpha)*pcm[2*pos+1]+alpha*pcm[2*next+1])*gain;
+                if (sample.modTarget == opensampl_sample_lfo::Cutoff && depth > 0.f)
+                    v.lfoFilter.process(vl, vr, modulation, depth, float(outputRate));
                 // Match the legacy pad three-band EQ topology and coefficients.
                 const float loCoeff=std::min(1.f,1570.8f/float(outputRate));
                 const float hiCoeff=std::min(1.f,21991.1f/float(outputRate));
@@ -288,6 +299,8 @@ public:
             }
             activePadBusCount=retained;
         }
+        ++lfoFrame;
+        lfoBeats += beatsPerFrame;
     }
     void next(const Arrangement& a,float& l,float& r,const std::array<float,64>* gains=nullptr) {
         std::array<std::array<float,2>,64> buses{};
@@ -295,7 +308,9 @@ public:
         for (const auto& bus:buses) { l+=bus[0]; r+=bus[1]; }
     }
 private:
-    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; bool reverse=false, loop=false, chop=false; };
+    struct Voice { std::shared_ptr<const DrumSample> sample;double position=0,step=1;float velocity=1;int track=0;bool active=false;size_t begin=0,end=0;double age=0.; float eqLpL=0,eqLpR=0,eqHpL=0,eqHpR=0; int muteGroupFade=-1; std::array<opensampl_input_fx::Biquad, 6> eq6 {}; int period=0, nextHit=0, remainingHits=0; float notePan=0.f; bool reverse=false, loop=false, chop=false; double lfoBeats=0.; opensampl_sample_lfo::LowPass lfoFilter {}; };
+    uint64_t lfoFrame=0;
+    double lfoBeats=0.;
     int outputRate=48000;
     size_t nextSteal=0;
     std::array<Voice,maxVoices> voices{};

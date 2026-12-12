@@ -82,7 +82,7 @@ public:
             }
             std::array<std::array<float,2>,64> buses{};
             synth.nextBuses(a,buses,&automatedGain);
-            drums.nextBuses(a,buses,&automatedGain);
+            drums.nextBuses(a,buses,&automatedGain,bpm);
             for(const auto& clip:a.clips.clips()) {
                 const Track* t=a.track(clip.track);
                 if(!t || (t->type!=TrackType::Audio && t->type!=TrackType::Mixed) || t->id<0 || t->id>=64)continue;

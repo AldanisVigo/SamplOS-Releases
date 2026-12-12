@@ -14,6 +14,7 @@
 #include "opensampl/instrument_library.h"
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
+#include "opensampl/sample_lfo.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -495,7 +496,8 @@ private:
     std::array<bool, 16> padMuteTargetsConsumed {};
     bool padMuteTargetsSurface(const SurfaceEvent&);
     void drawPadMuteTargets(juce::Graphics&);
-    std::atomic<int> editTab {0}; // Trim Chop Pad Tune Env EQ Mod Stretch Loop
+    std::atomic<int> editTab {0}; // Trim Chop Pad Tune Env EQ LFO Stretch Loop
+    bool sampleLfoTiming = false;
     std::atomic<int> editControl {0};
     // Chop editing state belongs to the editor, not the pad voice engine.
     std::atomic<bool> manualChopMode {false};
@@ -775,7 +777,8 @@ private:
         std::atomic<float> attack {0.001f}, decay {0.12f}, sustain {1.f}, release {0.006f};
         std::atomic<float> eqLow {0}, eqMid {0}, eqHigh {0}; // -12..12 dB
         std::atomic<float> modRate {2}, modDepth {0}; // depth on the legacy 0–12 scale
-        std::atomic<int> modShape {0}, modTarget {0};
+        std::atomic<int> modShape {0}, modTarget {0}, modDivision {0};
+        std::atomic<bool> modFree {false};
         std::atomic<int> chopCount {16}; // slices 2..16
         std::atomic<int> chopMarker {1}; // selected internal boundary, 1..count-1
         std::array<std::atomic<float>, 17> chopPositions {}; // normalized slice boundaries
@@ -820,7 +823,8 @@ private:
         std::shared_ptr<const opensampl_input_fx::PadEq6> eq6;
         float start=0, end=1, gain=1, pan=0, attack=.001f, decay=.12f, sustain=1.f, release=.006f;
         float eqLow=0, eqMid=0, eqHigh=0, modRate=2, modDepth=0, zoom=1, fineTune=0, stretch=1;
-        int modShape=0, modTarget=0;
+        int modShape=0, modTarget=0, modDivision=0;
+        bool modFree=false;
         int pitch=0, chopCount=16, chopMarker=1, muteGroup=0, drumIcon=0, linkedPad=-1;
         bool gated=false, muted=false, reverse=false, loop=false;
         float fadeIn=0.f, fadeOut=0.f;
@@ -910,6 +914,7 @@ private:
     std::array<InstrumentMixerBus, 32> instrumentMixerBuses {};
     unsigned instrumentMixerBlock = 0;
     uint64_t instrumentMixerFrame = 0;
+    double sampleLfoBeats = 0.;
     void drawInstrument(juce::Graphics&);
     void drawXLand(juce::Graphics&, const InstrumentAssignment*, int);
     int instrumentBrowserCount() const;
@@ -1100,6 +1105,8 @@ private:
     bool isInsertReorderGesture(const SurfaceEvent&) const;
     void moveMixerInsert(int direction);
     struct Voice {
+        double lfoBeats = 0.;
+        opensampl_sample_lfo::LowPass lfoFilter;
         float notePan = 0.f;
         std::shared_ptr<const Sample> sample;
         std::shared_ptr<const InstrumentAssignment> instrument;
