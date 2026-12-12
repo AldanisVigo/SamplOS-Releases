@@ -1,12 +1,18 @@
 # SamplOS development
 
-The latest MPC build is **v0.1.0-beta.157-instruments.20.sampleboot**.
+The latest MPC build is **v0.1.0-beta.157-instruments.20.chopfix**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.20.chopfix
+
+- In zoomed Manual Chop, turn the encoder to select a field and push and turn to pan. Zoom stays anchored while the playhead moves.
+- Pressing CHOP in the Chop editor preserves its workspace. On a newly assigned slice, CHOP opens Trim so the slice stays intact.
+- Saves keep region counts and marker tables consistent, and existing projects with this mismatch can reopen using their valid regions.
 
 ## Changes in v0.1.0-beta.157-instruments.20.sampleboot
 
