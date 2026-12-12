@@ -4,7 +4,7 @@ SamplOS is a standalone sampling, sequencing, and arranging environment for the 
 
 [Latest GitHub release](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest) · [SamplOS installer](https://mpcpluginlab.com/samplos) · [Plugin SDK ZIP](sdk/samplos-plugin-sdk-1.0%2Be80fbf2e.zip)
 
-Current installer **v0.1.0-beta.157-instruments.21**.
+Current installer **v0.1.0-beta.157-instruments.22**.
 
 [Recording setup](#recording-and-input-setup) · [Expansions and Keygroups](#mpc-expansions-and-keygroups) · [Arranger](#arranger) · [Mixer](#mixers-and-routing) · [Insert FX](#inserts-and-effects)
 
@@ -21,12 +21,12 @@ Use SamplOS at your own risk. To the extent permitted by applicable law, the Sam
 Sign in on the SamplOS page to download the installer. Check the firmware and installation steps in the ZIP’s README.txt. Instruments and effects are available separately in the plugin catalog.
 
 ### Copy the install to the card
-Use the firmware and card specified in README.txt. Extract the ZIP and copy its autorun folder and any OpenSampl folder to the card root. Merge the OpenSampl folder on an existing card to keep your projects and recordings.
+Back up your microSD card. If the MPC Sample already reads it, keep its format and volume name. Extract the ZIP, then copy its entire autorun folder to the card root. On firmware 1.4.0.8, also copy the separate autorun.sh to the card root and follow the Developer Mode steps in README.txt. For an update, replace both startup items that apply to your firmware. Leave projects, recordings, expansions, and optional packs in place. SamplOS renames the legacy data folder to SamplOS when that name is available. If both folders exist, keep both.
 
 Eject the card from the computer. With the MPC powered off, insert the card and turn it on.
 
 ### Use SamplOS with SampleBoot
-Keep the card's current volume name. With SampleBoot installed, copy the ZIP's autorun folder and separate autorun.sh into autorun/mods/SamplOS/ on the card. Keep SampleBoot's own startup files at the card root. Start the MPC and select SamplOS from SampleBoot's menu. Keep OpenSampl and Expansions at the card root for projects, recordings and expansion samples. To update this installation, replace the SamplOS files inside its mod folder.
+Keep the card's current volume name. With SampleBoot installed, copy the ZIP's autorun folder and separate autorun.sh into autorun/mods/SamplOS/ on the card. Keep SampleBoot's own startup files at the card root. Start the MPC and select SamplOS from SampleBoot's menu. Keep SamplOS and Expansions at the card root for projects, recordings and expansion samples. To update this installation, replace the SamplOS files inside its mod folder.
 
 ### Main screen
 ![The waveform and trim markers sit above the 16 pads. Sequence timing is on the left and CPU and memory are on the right.](manual-images/main.png)
@@ -47,6 +47,11 @@ Press SAMPLE to return to Main. Tap pads to choose and audition sounds. PAD BANK
 Q controls whether recording is quantized. TC shows whether a time-correction division is set. Full Level plays live pads at full velocity. CPU and MEM report device usage.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.22
+
+- **Clearer setup.** Separate steps cover fresh cards, updates, firmware 1.4.0.8, and SampleBoot. Cards the MPC already reads can keep their current format and volume name.
+- **SamplOS data folder.** New installs use `SamplOS` for projects, recordings, sample edits, and optional audio packs. On launch, existing data moves to the new folder name only when it is available. Existing project references still resolve. If both folders already exist, both are preserved.
 
 ### v0.1.0-beta.157-instruments.21
 
@@ -170,7 +175,7 @@ On the IN strip, press **PAD FX** to add or edit input effects. Use **B1** to re
 1. In Arranger, hold **SHIFT** and turn the encoder to select a **Mix** or **Audio** track. Turn without SHIFT to cue the start bar. For a dedicated audio row, select an empty track, hold **SHIFT** and push the encoder, turn to **Audio**, then push to apply.
 2. With transport stopped, press **SAMPLE REC** to show **Headphones Recommended**. Press **SAMPLE REC** again or **B3** to start. **SHIFT + Pad 4** toggles Count-In. With Count-In on, wait through four clicks. With it off, recording begins immediately. **B1** opens lyrics at **REC READY** and **B2** cancels.
 3. To start during playback, press **SAMPLE REC** at the bar where you want the take to begin. Watch for **RECORDING AUDIO**. Press **STOP** or **SAMPLE REC** to finish and wait for the save.
-4. Play back the new clip. The WAV is in **OpenSampl / Recordings** on the SD card. Save the project to keep the clip's placement and any edits.
+4. Play back the new clip. The WAV is in **SamplOS / Recordings** on the SD card. Save the project to keep the clip's placement and any edits.
 
 ### Find a take or troubleshoot the input
 If a Drum or Instrument track was selected, SamplOS looks for the first Mix or Audio track. If neither exists, it looks for an empty row and uses it for audio. Select the destination explicitly when placement matters. **NO TRACK AVAILABLE FOR AUDIO** means you need a compatible or empty row.
@@ -232,7 +237,7 @@ In Arranger, an audio-track browser loads an audio clip to the timeline. Elsewhe
 
 ### Generate a one-shot
 
-The offline generator requires the separate AI runtime in OpenSampl/AI on the SD card.
+The offline generator requires the separate AI runtime in SamplOS/AI on the SD card.
 With transport stopped, tap the destination pad on the main screen, then press
 **SHIFT + KNOB FX**. You can also open **SHIFT + Pad 8 > Generate Sample**.
 Type a short prompt with the phone keypad. Use **K3** to pick
@@ -274,7 +279,7 @@ Turn or push the encoder to select a field. Use the fader or SHIFT + encoder to 
 ### Set and commit a trim
 On Main, choose a sample pad. K1 moves Start and K2 moves End. Hold SHIFT while turning either knob to nudge its marker by individual sample frames. The frame positions appear under the waveform. SHIFT + CHOP, then Pad 13, opens the full Trim editor.
 
-On Main, press SHIFT + Pad 13 to crop the selected pad at those markers. A new WAV goes into OpenSampl/Trimmed on the SD card. The pad switches to it and the markers reset. The original WAV remains available. SHIFT + minus restores the old pad and markers.
+On Main, press SHIFT + Pad 13 to crop the selected pad at those markers. A new WAV goes into SamplOS/Trimmed on the SD card. The pad switches to it and the markers reset. The original WAV remains available. SHIFT + minus restores the old pad and markers.
 
 ### Zoom in Trim
 
@@ -287,7 +292,7 @@ Tap a sample pad and press SHIFT + LOOP on Main or in Sample Edit to toggle Reve
 On the Pad tab, turn K1 for Fade In and K2 for Fade Out. The percentages refer to the trimmed sample length. Fades follow the playback direction and save with the pad. SHIFT + Minus undoes the edit and SHIFT + Plus redoes it.
 
 ### Bit Reduce
-Tap Pad 7 in the tool grid. Turn the encoder or move the fader to choose 4–16 bits. A lower bit depth gives a rougher sound. Press B3 Apply and play the source pad to hear the result. The edited WAV is saved under OpenSampl/Edited and assigned to that pad.
+Tap Pad 7 in the tool grid. Turn the encoder or move the fader to choose 4–16 bits. A lower bit depth gives a rougher sound. Press B3 Apply and play the source pad to hear the result. The edited WAV is saved under SamplOS/Edited and assigned to that pad.
 
 ### Flatten Pad confirmation
 ![Flatten Pad prints the active sample edits to a new WAV.](manual-images/flatten-pad.png)
@@ -331,7 +336,7 @@ From the Pad tab, press B3 Mute Targets. Tap each pad the source should cut off 
 Tap Pad 1 in the tool grid. Retrigger restarts the sample at the selected beat division. Hold Stutter repeats a short slice while you hold a pad live, up to Max Hits. Velocity Repeat uses the incoming strike strength to choose how many repeats to play. Set Mode, Hits per Beat and Max Hits with the encoder and fader. Choose Off for standard playback.
 
 ### Normalize a sample
-Open Sample Edit and select Trim. Press B3 Normalize to open the confirmation. Press B1 to normalize or B3 to cancel. Confirming scales both channels together so the loudest peak reaches -0.1 dBFS. This measures the whole sample and keeps the pad's trim markers and volume settings. SamplOS puts a new WAV in OpenSampl/Normalized on the SD card and switches the selected pad to that copy. The original audio file stays available. Use SHIFT + Minus to restore the previous sample.
+Open Sample Edit and select Trim. Press B3 Normalize to open the confirmation. Press B1 to normalize or B3 to cancel. Confirming scales both channels together so the loudest peak reaches -0.1 dBFS. This measures the whole sample and keeps the pad's trim markers and volume settings. SamplOS puts a new WAV in SamplOS/Normalized on the SD card and switches the selected pad to that copy. The original audio file stays available. Use SHIFT + Minus to restore the previous sample.
 
 ### Layer samples with one-way pad links
 Tap the source pad and open Sample Edit. Go to the Pad tab and select Link To. Use the fader to choose a destination across banks A–H, or hold SHIFT and turn the encoder to step through individual pads. Choose Off to clear the link. The source and destination play together at the source hit's velocity, with each pad's own sample settings. Hitting the destination only plays that pad unless you set a link on it too. Links are one hop per hit and are saved with the sequence's Sample Kit. Recorded source hits use the current link on playback.
@@ -354,7 +359,7 @@ Select MUTE GROUP and choose OFF or a group from 1 to 16. Set the same group on 
 ### TUNE — Pitch, reverse and fine-tune
 Select PITCH, then hold SHIFT and turn the encoder right to raise the sample in semitones or left to lower it. The range is −24 to +24. Set +12 for an octave up, −12 for an octave down, or 0 for the original pitch setting.
 
-Use FINE for smaller changes in cents. For a backward swell, select REVERSE and turn it ON. Press B3 to render the pitch change at the original duration. Leaving TUNE for an adjacent tab also applies the edit before switching. The processed audio is saved to OpenSampl/Stretched and assigned to the pad, so chops made afterward use the new pitch. The original WAV stays on the card.
+Use FINE for smaller changes in cents. For a backward swell, select REVERSE and turn it ON. Press B3 to render the pitch change at the original duration. Leaving TUNE for an adjacent tab also applies the edit before switching. The processed audio is saved to SamplOS/Stretched and assigned to the pad, so chops made afterward use the new pitch. The original WAV stays on the card.
 
 ### TUNE — Detect key and tempo
 Set the trim markers around the part you want analyzed, then press SHIFT + B3 in TUNE. Read the result in KEY / BPM. A drum break can show a BPM even when its key is unknown. For an untrimmed factory break with a tempo in its filename, SamplOS uses that tempo if the file length fits the beat grid. A question mark means SamplOS couldn't identify that value reliably. Try a longer musical phrase for key or a steady loop for tempo. Use those results to guide your pitch and speed adjustments.
@@ -385,7 +390,7 @@ Stretch opens in Length mode. Turn the encoder or K1 to shorten or lengthen the 
 
 Push the encoder to switch between Length and BPM/Key. In BPM/Key, turn it to select a field and use the fader or SHIFT + encoder to change it. Set From BPM to Auto to detect tempo in the trimmed region, or enter the original BPM. Set To BPM to Project, a BPM you enter, or Keep for pitch-only changes. Set From Key to Auto or enter the original root. Set To Key to Keep, a root you choose, or Scale to use the current 16 Levels root. Transposing shifts the whole sample and keeps its original mode and intervals.
 
-Press SHIFT + B3 to check the detected tempo and key. Press B3 Render to process the sample in the background. The new WAV goes into OpenSampl/Stretched and is assigned to the pad. The original WAV remains available. If detection is inconclusive, enter the source BPM or root manually. The rendered WAV and pad settings save with the kit. Use SHIFT + Minus to restore the previous audio.
+Press SHIFT + B3 to check the detected tempo and key. Press B3 Render to process the sample in the background. The new WAV goes into SamplOS/Stretched and is assigned to the pad. The original WAV remains available. If detection is inconclusive, enter the source BPM or root manually. The rendered WAV and pad settings save with the kit. Use SHIFT + Minus to restore the previous audio.
 
 Press SHIFT + B2 to cycle through Length, BPM/Key and Varispeed. In Varispeed, use Speed to change pitch and tempo together, from 0.25x to 4.00x.
 
@@ -444,7 +449,7 @@ PLAY auditions the entire source WAV, STOP ends audition, and B2 plays just the 
 ### Separate and assign stems
 In Sample Edit, choose STEMS. Turn the wheel to focus a stem, push to include or exclude it, and use minus or plus to change its destination. SHIFT + a pad assigns that physical pad in the active bank.
 
-B3 starts separation. Follow the progress message and use B3 again to cancel while working. The finished files go to OpenSampl/Stems. If models are missing, install the separate stem runtime under OpenSampl/StemRuntime on the card.
+B3 starts separation. Follow the progress message and use B3 again to cancel while working. The finished files go to SamplOS/Stems. If models are missing, install the separate stem runtime under SamplOS/StemRuntime on the card.
 
 ## Sequences and timing
 
@@ -622,7 +627,7 @@ Turn the encoder to move through the editor and use K1, K2 and K3 to change the 
 
 With an instrument editor open, hold SHIFT and press B3 to open User Instrument Presets. Press B2 SAVE AS, enter a name using the pads, and press B3 to save to the SD card. The preset includes the instrument, its edited parameters and the slider output level. Saving a name again creates a numbered copy.
 
-To recall a preset, stop the transport, open User Instrument Presets from any instrument editor, select a name with the encoder, and push the encoder or press B3 LOAD. The preset selects its own instrument. Press B2 from the instrument editor to browse the factory bank. User presets are stored in OpenSampl/Instrument Presets on the SD card. XLand! presets store the factory sound reference and the edited layer controls. Keep the XLand! library on the card to recall those presets.
+To recall a preset, stop the transport, open User Instrument Presets from any instrument editor, select a name with the encoder, and push the encoder or press B3 LOAD. The preset selects its own instrument. Press B2 from the instrument editor to browse the factory bank. User presets are stored in SamplOS/Instrument Presets on the SD card. XLand! presets store the factory sound reference and the edited layer controls. Keep the XLand! library on the card to recall those presets.
 
 ### Trappezoid
 Trappezoid and Trappezoid FM each have 42 factory presets. Press B2 in the editor to browse them. Try Southside Sub for a sustained bass, Blacktop Bell for a melody, Blue Hour Keys for chords or 808 Wire for a brighter bass that cuts through a mix. Play from the editor or switch to 16 Levels Pitch to perform and record.
@@ -776,7 +781,7 @@ Turn the encoder to change pages. On page one, Profile chooses the bell body, Br
 ![XLand! factory presets with Full Strings highlighted.](manual-images/xland-browser.png)
 
 ### Load a factory preset
-Extract the XLand! G2 library ZIP to the root of the SamplOS SD card. It creates `OpenSampl/Instruments/XLand` with the instrument maps, audio and factory preset data. Keep that folder on the card when opening projects that use XLand!.
+Extract the XLand! G2 library ZIP to the root of the SamplOS SD card. It creates `SamplOS/Instruments/XLand` with the instrument maps, audio and factory preset data. Keep that folder on the card when opening projects that use XLand!.
 
 From Main, the sequence grid or a pattern track in the Arranger, hold **SHIFT** and press **Sample Select**. Select **XLand!** and push the encoder. In the preset list, turn the encoder to browse and push it or press **B3** to load. Wait for the four-part screen before playing. **B2** reopens the list. The 290 presets include split-keyboard sounds and layered multisamples such as Low End Theory, Rooftop Ensemble and Ice in the Glass. Presets preload their sample attacks in the background and stream longer tails from the SD card during playback. The instrument balances quiet factory presets automatically. XLand! uses SamplOS playback and mixing, so its effects and tone can differ from the original MPC plug-in.
 
@@ -1138,7 +1143,7 @@ Press B1 to return from lyrics to the timeline. The new audio clip is
 selected on the destination track. Play it back and check the beginning
 and end. You can trim or fade the clip from Arranger.
 
-The WAV is stored in SD Card / OpenSampl / Recordings. Save the project via
+The WAV is stored in SD Card / SamplOS / Recordings. Save the project via
 SHIFT + Pad 16, then B3, to keep the clip placement and lyrics together.
 Keep the recording WAVs with the project when moving or backing it up.
 
@@ -1272,7 +1277,7 @@ Each Pad and Arranger channel has eight slots. Turn the encoder past slot 4 to s
 ### Save and recall channel presets
 Select an Arranger Mixer track, IN, submix, return or master. Press SHIFT + SAMPLE SELECT to open Channel Presets. Turn the encoder to browse factory chains or presets saved on the SD card.
 
-Press B3 and name the preset with the pad keypad, then press B3 again to save it in OpenSampl / Mixer Presets. The preset stores all eight insert slots in order, including bypass, mix and parameter values.
+Press B3 and name the preset with the pad keypad, then press B3 again to save it in SamplOS / Mixer Presets. The preset stores all eight insert slots in order, including bypass, mix and parameter values.
 
 Stop playback before recalling. Highlight a preset, push the encoder or press B2, then confirm with B2 to replace the selected channel’s eight slots. Channel faders, routing and automation stay with the project.
 
@@ -1446,7 +1451,7 @@ Play the part you want, then press SHIFT + Pad 11 as soon as it ends. The shortc
 ### Save the resample to pads
 Tap one or more pads to select destinations. Use PAD BANK to reach another bank. Press B1 to cancel or B2 to assign. If a destination already has a sound, press B2 again to confirm the overwrite or B3 to return to pad selection.
 
-SamplOS saves a stereo WAV in OpenSampl/Recordings and assigns it to the selected pads. Audition a destination pad and use Sample Edit > Trim to remove any extra audio before or after the phrase.
+SamplOS saves a stereo WAV in SamplOS/Recordings and assigns it to the selected pads. Audition a destination pad and use Sample Edit > Trim to remove any extra audio before or after the phrase.
 
 ### Choose the right recording workflow
 Use Rolling Capture for the recent stereo mix and a new pad sample. Use Arranger track bounce to render one track and choose whether to mute or replace the original. Use Sample Record with an audio track selected to record your chosen input into the Arranger.
