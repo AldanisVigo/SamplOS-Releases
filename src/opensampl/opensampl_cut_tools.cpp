@@ -245,45 +245,19 @@ void OpenSamplApp::setSampleStretchValue(unsigned pad, int control, int value) {
     sampleStretchMessage.clear();
 }
 
-bool OpenSamplApp::hasSamplePitchEdit(unsigned pad) const {
-    return samplePitchPad == int(pad) && samplePitchSequence == activePattern.load() &&
-        samplePitchSource && samplePitchSource == std::atomic_load(&slots[pad].sample);
-}
-
-void OpenSamplApp::setSamplePitchEdit(unsigned pad, int control, int value) {
-    if (sampleStretchTask.valid()) return;
-    if (!hasSamplePitchEdit(pad)) {
-        samplePitchPad = int(pad);
-        samplePitchSequence = activePattern.load();
-        samplePitchSource = std::atomic_load(&slots[pad].sample);
-        samplePitchSemitones = slots[pad].pitch.load();
-        samplePitchFineCents = int(std::lround(slots[pad].fineTune.load()));
+void OpenSamplApp::applySamplePitchEdit(unsigned pad) {
+    const int semitones = slots[pad].pitch.load();
+    const float fineTune = slots[pad].fineTune.load();
+    const double pitch = semitones + fineTune / 100.0;
+    if (pitch != 0.0 && startSampleStretch(pad, 1.0, pitch)) {
+        sampleRenderPitch = semitones;
+        sampleRenderFineTune = fineTune;
     }
-    if (control == 0) samplePitchSemitones = std::clamp(value, -24, 24);
-    else samplePitchFineCents = std::clamp(value, -100, 100);
-    if (samplePitchSource) {
-        const auto frames = samplePitchSource->frames();
-        const auto& slot = slots[pad];
-        prepareChopPreview({samplePitchSource, size_t(slot.start.load() * frames), size_t(slot.end.load() * frames),
-                            samplePitchSemitones + samplePitchFineCents / 100.0});
-    }
-    sampleStretchMessage.clear();
-}
-
-bool OpenSamplApp::applySamplePitchEdit(unsigned pad, int nextTab) {
-    if (!hasSamplePitchEdit(pad)) return true;
-    const double pitch = samplePitchSemitones + samplePitchFineCents / 100.0;
-    if (pitch == 0.0 && slots[pad].pitch.load() == 0 && slots[pad].fineTune.load() == 0.f) {
-        samplePitchSource.reset();
-        return true;
-    }
-    if (startSampleStretch(pad, 1.0, pitch)) samplePitchNextTab = nextTab;
-    return false;
 }
 
 bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) {
     if (sampleStretchTask.valid()) return false;
-    const bool pitchOnly = hasSamplePitchEdit(pad) && ratio == 1.0;
+    const bool pitchOnly = pitch != 0.0;
     const bool lengthOnly = ratio > 0.0 && !pitchOnly;
     const auto& slot = slots[pad];
     const auto source = std::atomic_load(&slot.sample);
@@ -352,7 +326,9 @@ void OpenSamplApp::serviceSampleStretch() {
     const auto pad = unsigned(sampleStretchPad);
     if (result.sample) {
         if (activePattern.load() != sampleStretchSequence ||
-            std::atomic_load(&slots[pad].sample) != sampleStretchSource) {
+            std::atomic_load(&slots[pad].sample) != sampleStretchSource ||
+            (result.pitchOnly && (slots[pad].pitch.load() != sampleRenderPitch ||
+                                  slots[pad].fineTune.load() != sampleRenderFineTune))) {
             sampleStretchMessage = "PAD CHANGED: WAV SAVED TO SD";
         } else {
             EditHistoryScope history(*this);
@@ -361,10 +337,7 @@ void OpenSamplApp::serviceSampleStretch() {
             if (result.pitchOnly) {
                 slot.pitch.store(0);
                 slot.fineTune.store(0.f);
-                samplePitchSource.reset();
                 clearChopTune();
-                if (page.load() == 1 && editTab.load() == 3 && selectedPad.load() == int(pad) && samplePitchNextTab >= 0)
-                    openSampleEditTool(samplePitchNextTab);
             } else {
                 slot.stretch.store(1.f);
                 if (result.lengthOnly) {
@@ -394,7 +367,6 @@ void OpenSamplApp::serviceSampleStretch() {
             typedDrumParametersDirty.store(true, std::memory_order_release);
         }
     }
-    samplePitchNextTab = -1;
     sampleStretchSource.reset();
 }
 

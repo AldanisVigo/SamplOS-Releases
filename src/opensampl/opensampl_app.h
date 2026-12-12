@@ -539,12 +539,9 @@ private:
     enum class SampleStretchMode { TempoKey, Encoder, Varispeed };
     SampleStretchMode sampleStretchMode = SampleStretchMode::Encoder;
     int sampleStretchPercent = 100;
-    int samplePitchPad = -1, samplePitchSequence = -1, samplePitchNextTab = -1;
-    int samplePitchSemitones = 0, samplePitchFineCents = 0;
-    std::shared_ptr<const Sample> samplePitchSource;
-    bool hasSamplePitchEdit(unsigned pad) const;
-    void setSamplePitchEdit(unsigned pad, int control, int value);
-    bool applySamplePitchEdit(unsigned pad, int nextTab = -1);
+    int sampleRenderPitch = 0;
+    float sampleRenderFineTune = 0.f;
+    void applySamplePitchEdit(unsigned pad);
     // BPM 0 is Auto/Project and target -1 is Keep. Key -1 is Auto/Keep, -2 is Scales.
     static constexpr std::array<int, 4> defaultStretchValues {{0, 0, -1, -1}};
     juce::String sampleStretchMessage;

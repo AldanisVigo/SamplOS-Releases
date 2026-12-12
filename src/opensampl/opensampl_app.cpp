@@ -5645,13 +5645,9 @@ void OpenSamplApp::changeParameter(int delta) {
                 if (c == 0) sl.pitch.store(std::clamp(sl.pitch.load() + delta, -24, 24));
                 else if (c == 2) adjust(sl.fineTune, 1.f, -100.f, 100.f);
                 prepareChopTunePreview(sl);
-            } else if (c == 0 || c == 2) {
-                const bool pending = hasSamplePitchEdit(unsigned(pad));
-                const int value = c == 0 ? (pending ? samplePitchSemitones : sl.pitch.load()) :
-                    (pending ? samplePitchFineCents : int(std::lround(sl.fineTune.load())));
-                setSamplePitchEdit(unsigned(pad), c, value + delta);
-                return;
-            } }
+            } else if (c == 0) sl.pitch.store(std::clamp(sl.pitch.load() + delta, -24, 24));
+            else if (c == 2) adjust(sl.fineTune, 1.f, -100.f, 100.f);
+        }
         else if (tab == 4) {
             auto* v = c==0?&sl.attack:c==1?&sl.decay:c==2?&sl.sustain:&sl.release;
             const bool keygroup = bool(std::atomic_load(&sl.keygroup));
@@ -9221,17 +9217,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             if (c == 1) sl.reverse.store(switched(sl.reverse.load()));
             else if (c == 0 || c == 2) {
                 const float limit = c == 0 ? 24.f : 100.f;
-                const bool pending = !tuningChops() && hasSamplePitchEdit(unsigned(pad));
-                const float current = c == 0 ? float(pending ? samplePitchSemitones : sl.pitch.load()) :
-                    (pending ? float(samplePitchFineCents) : sl.fineTune.load());
-                const int value = int(std::lround(adjusted(current, -limit, limit)));
-                if (!tuningChops()) {
-                    setSamplePitchEdit(unsigned(pad), c, value);
-                    return;
-                }
-                if (c == 0) sl.pitch.store(value);
-                else sl.fineTune.store(float(value));
-                prepareChopTunePreview(sl);
+                if (c == 0) sl.pitch.store(int(std::lround(adjusted(float(sl.pitch.load()), -limit, limit))));
+                else sl.fineTune.store(adjusted(sl.fineTune.load(), -limit, limit));
+                if (tuningChops()) prepareChopTunePreview(sl);
             }
         } else if (tab == 4) {
             const auto envelopeSeconds = [&](std::atomic<float>& parameter) {
@@ -11212,7 +11200,6 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     if (is_button(event.input, SurfaceButton::Sample)) {
         const int previousPage = page.load();
         if (previousPage == 1) {
-            if (editTab.load() == 3 && !tuningChops()) applySamplePitchEdit(unsigned(selectedPad.load()));
             leaveManualChopAudition();
         }
         arrangerMixerOpen.store(false);
@@ -11222,7 +11209,6 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (shiftHeld.load()) {
             sampleEditToolsReturnPage = page.load();
             if (page.load() == 1) {
-                if (editTab.load() == 3 && !tuningChops()) applySamplePitchEdit(unsigned(selectedPad.load()));
                 leaveManualChopAudition();
             }
             arrangerMixerOpen.store(false);
@@ -11238,8 +11224,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             const auto slice = assigned->second.lock();
             if (slice && slice == std::atomic_load(&slots[pad].sample)) targetTab = 0;
         }
-        if (page.load() != 1 || editTab.load() != 3 || tuningChops() || applySamplePitchEdit(pad, targetTab))
-            openSampleEditTool(targetTab);
+        openSampleEditTool(targetTab);
         return;
     }
     else if (is_button(event.input, SurfaceButton::Seq)) {
@@ -11515,7 +11500,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 1) {
         if (editTab.load() >= 10) { sampleEditToolsReturnPage = 0; sampleEditToolsOpen.store(true); }
-        else if (editTab.load() != 3 || tuningChops() || applySamplePitchEdit(unsigned(selectedPad.load()), 2))
+        else
             editTab.store((editTab.load()+9)%10);
     }
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 1) {
@@ -11557,8 +11542,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     restoreRecordedChopMarkers(activePattern.load(), source);
             }
 
-        } else if (editTab.load() < 10 &&
-                   (editTab.load() != 3 || tuningChops() || applySamplePitchEdit(unsigned(selectedPad.load()), 4)))
+        } else if (editTab.load() < 10)
             editTab.store((editTab.load()+1)%10);
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 &&
@@ -13775,7 +13759,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             shifted[5] = thresholdChopMode ? "" : "S: MERGE";
         } else {
             controls[3] = "B1 PREV"; controls[4] = "B2 NEXT";
-            controls[5] = editTab.load() == 0 ? "B3 NORMALIZE" : editTab.load() == 3 ? "B3 APPLY PITCH" : "";
+            controls[5] = editTab.load() == 0 ? "B3 NORMALIZE" : editTab.load() == 3 ? "B3 RENDER PITCH" : "";
             if (editTab.load() == 0) controls[1] = "K2 ZOOM";
             if (editTab.load() == 2) {
                 controls[0] = "K1 FADE IN";
@@ -13953,7 +13937,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             }
             if (activeLabel == "-") activeLabel.clear();
             if (activeLabel == "MUTE TARGETS") activeLabel = "TARGETS";
-            else if (activeLabel == "APPLY PITCH") activeLabel = "APPLY";
+            else if (activeLabel == "RENDER PITCH") activeLabel = "RENDER";
             else if (activeLabel == "PIANO/DRUM") activeLabel = "GRID TYPE";
             else if (activeLabel == "S: TRACK COLOR" || activeLabel == "TRACK COLOR") activeLabel = "COLOR";
             const int width = 51;
@@ -14471,11 +14455,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             values[2] = target < 0 ? juce::String("OFF") :
                 juce::String::charToString(juce::juce_wchar('A' + target / 16)) + juce::String(target % 16 + 1);
         } else if(tab==3) {
-            const bool pending = !sliceTune && hasSamplePitchEdit(unsigned(pad));
             labels[0]="PITCH";labels[1]="REVERSE";labels[2]="FINE";
-            values[0]=juce::String(pending ? samplePitchSemitones : slot.pitch.load())+" ST";
+            values[0]=juce::String(slot.pitch.load())+" ST";
             values[1]=slot.reverse.load()?"ON":"OFF";
-            values[2]=juce::String(pending ? float(samplePitchFineCents) : slot.fineTune.load(),0)+"ct";
+            values[2]=juce::String(slot.fineTune.load(),0)+"ct";
             labels[3] = "KEY / BPM";
             const bool matches = selectedSample && selectedSample == analyzedSample &&
                 analyzedStart == slot.start.load() && analyzedEnd == slot.end.load();
@@ -14541,7 +14524,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         }
         text(tab==1 ? (thresholdChopMode ? "S+B2 MODE  |  B3 ASSIGN" :
              "S+B2 MODE  |  PUSH MARKER") : tab==3 ? (sampleStretchTask.valid() ? "RENDERING PITCH..." :
-             sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 APPLY PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
+             sampleStretchMessage.isNotEmpty() ? sampleStretchMessage : "B3 RENDER PITCH  |  SHIFT+B3 DETECT KEY/BPM") : tab==2 ?
              "IN " + juce::String(juce::roundToInt(slot.fadeIn.load() * 100.f)) + "%  /  OUT " +
              juce::String(juce::roundToInt(slot.fadeOut.load() * 100.f)) + "%  /  " +
              padColours[size_t(slot.padColour.load())].name + "  /  GLIDE " +
@@ -17668,7 +17651,6 @@ bool OpenSamplApp::resetEmptyProject() {
     pendingArrangerPlacement.reset();
     provisionalTakeClip = 0;
     provisionalTakePreviousSequence = -1;
-    samplePitchSource.reset();
     clearChopTune();
     chopWorkspaceSequence = -1;
     manualChopMode.store(false);
@@ -18899,7 +18881,6 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     pendingArrangerPlacement.reset();
     provisionalTakeClip = 0;
     provisionalTakePreviousSequence = -1;
-    samplePitchSource.reset();
     clearChopTune();
     chopWorkspaceSequence = -1;
     manualChopMode.store(false);

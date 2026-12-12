@@ -10,7 +10,13 @@ CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_cut_tools.cpp').read_text()
 class OpenSamplSourceIntegration(unittest.TestCase):
     def test_pitch_applies_to_playback_and_is_bounded(self):
         self.assertIn('double(sound ? sound->pitch : slots[pad].pitch.load', CPP)
-        self.assertIn('samplePitchSemitones = std::clamp(value, -24, 24)', CUT_TOOLS)
+        self.assertIn('sl.pitch.store(std::clamp(sl.pitch.load() + delta, -24, 24))', CPP)
+        publisher = CPP.split('void OpenSamplApp::publishSampleEditFields', 1)[1].split('OpenSamplApp::sampleEq6Parameters', 1)[0]
+        self.assertIn('copy(saved.pitch, live.pitch)', publisher)
+        self.assertIn('copy(saved.fineTune, live.fineTune)', publisher)
+        self.assertIn('publishSequenceSoundKit(sequence)', publisher)
+        self.assertIn('publishSampleEditFields(unsigned(pad), tab, c);', CPP)
+        self.assertNotIn('applySamplePitchEdit(pad, targetTab)', CPP)
         self.assertIn('startSampleStretch(pad, 1.0, pitch)', CUT_TOOLS)
         self.assertIn('std::atomic<int> pitch {0}', HEADER)
 

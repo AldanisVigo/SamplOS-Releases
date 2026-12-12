@@ -66,18 +66,7 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
     if (kind == 0x80 || (kind == 0x90 && !event.midi.value))
         return std::exchange(chopTunePadConsumed[index], false);
     if (shiftHeld.load() || kind != 0x90) return false;
-    if (!tuningChops()) {
-        const auto pad = unsigned(activeBank.load() * 16 + event.pad);
-        if (page.load() != 1 || editTab.load() != 3 || sampleEditToolsOpen.load() ||
-            int(pad) != selectedPad.load() || !hasSamplePitchEdit(pad)) return false;
-        chopTunePadConsumed[index] = true;
-        const auto& source = slots[pad];
-        const auto frames = samplePitchSource->frames();
-        requestChopPreview(samplePitchSource, size_t(source.start.load() * frames),
-            size_t(source.end.load() * frames), samplePitchSemitones + samplePitchFineCents / 100.0,
-            source.reverse.load());
-        return true;
-    }
+    if (!tuningChops()) return false;
     chopTunePadConsumed[index] = true;
     if (event.pad >= chopTuneCount) return true;
 
