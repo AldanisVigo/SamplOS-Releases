@@ -1419,10 +1419,13 @@ private:
     bool timingMarkerSurface(const SurfaceEvent&);
     void drawTimingMarkerEditor(juce::Graphics&);
     bool sectionEditorOpen = false, sectionEditConfirm = false;
-    int sectionStart = 0, sectionEnd = 1, sectionDestination = 0, sectionField = 0, sectionAction = 0;
+    enum class SectionAction { Duplicate, RippleDelete, Move, RippleInsert };
+    int sectionStart = 0, sectionEnd = 1, sectionDestination = 0, sectionField = 0;
+    SectionAction sectionAction = SectionAction::Duplicate;
     juce::String sectionEditStatus;
     bool sectionEditorSurface(const SurfaceEvent&);
-    bool applySectionEdit(int operation, int firstBar, int endBar, int destinationBar);
+    void openSectionEditor(int firstBar, int endBar, int destinationBar, SectionAction);
+    bool applySectionEdit(SectionAction, int firstBar, int endBar, int destinationBar);
     void drawSectionEditor(juce::Graphics&);
     enum class TimingEditor { Closed, Sequence, Marker, Project };
     std::atomic<TimingEditor> timingEditor {TimingEditor::Closed};

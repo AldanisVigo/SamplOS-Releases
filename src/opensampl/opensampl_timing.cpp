@@ -159,14 +159,10 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
     if (!event.input.pressed) return true;
     if (!timing && !markerDeleteConfirm && alternate && shiftHeld.load()) {
         if (playing.load() || editTakeActive() || storageActivityInProgress()) return true;
-        sectionStart = editingMarkerBar;
         const auto next = arrangerMarkers.upper_bound(editingMarkerBar);
-        sectionEnd = next == arrangerMarkers.end() ? sectionStart + 1 : next->first;
-        sectionDestination = std::clamp(int(midiAbsoluteTick.load() / projectBarTicks()), 0, 255);
-        sectionField = sectionAction = 0;
-        sectionEditStatus.clear();
-        sectionEditConfirm = false;
-        sectionEditorOpen = true;
+        openSectionEditor(editingMarkerBar, next == arrangerMarkers.end() ? editingMarkerBar + 1 : next->first,
+                          std::clamp(int(midiAbsoluteTick.load() / projectBarTicks()), 0, 255),
+                          SectionAction::Duplicate);
         timingEditor = TimingEditor::Closed;
         return true;
     }

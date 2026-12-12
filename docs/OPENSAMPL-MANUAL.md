@@ -878,13 +878,17 @@ PLAY starts at the loop's Start bar when looping is on, or at bar 1 when looping
 
 With the Arranger loop on, MIDI recording wraps at End and continues overdubbing the same clip. If you start recording outside the loop, the take starts at the loop’s Start bar. An audio take closes at End so its WAV stays aligned to the timeline, and playback continues looping.
 
-### Duplicate, remove or move song sections
+### Insert, delete or move time across the Arranger
 
-Stop transport in Arranger. Press SHIFT + Pad 5 to open the marker dialog, then SHIFT + B3 to open Arrange Section. Push the encoder or press B2 to select a field and turn the encoder to change it. Set the first and last bars, the destination bar, and the action. The last bar is included in the selection. The destination starts at the current playhead bar and inserts before that bar.
+Stop transport and cue the first bar you want to edit. With no clip selected, press **SHIFT + B2** to open Arrange Section at that bar. The same shortcut works from Multi Copy. For a named section, you can also open the marker dialog with **SHIFT + Pad 5**, then press **SHIFT + B3**.
 
-**Duplicate and Insert** copies the selected bars and shifts later material to make room. **Remove Section** removes the selected bars and closes the gap. **Move Section** closes the gap and reinserts the selected material at the destination. Choose a destination outside the selected bars and their ending boundary. When moving later, enter the destination as it appears before the move.
+Push the encoder or press **B2** to select a field, then turn the encoder to set its value. The range includes both the first and last bars.
 
-Press B3 to review, then B3 to confirm or B1 to cancel. The operation includes sequence and audio clips, markers, track and insert automation, Flexer and KnobFX. The playback loop is separate. Press SHIFT + Minus to undo or SHIFT + Plus to redo the entire edit.
+- **Ripple Insert** adds that many empty bars before the first bar and shifts later material right.
+- **Ripple Delete** removes the selected bars and shifts later material left to close the gap.
+- **Duplicate and Insert** copies the range before the destination bar. **Move Section** removes the range and reinserts it at the destination. Enter the destination as it appears before the move and choose a bar outside the selected range and its ending boundary.
+
+Press **B3** to review, then **B3** to confirm or **B1** to cancel. These edits affect all tracks, including audio and pattern clips, markers, automation, Flexer and Knob FX. Clips crossing an edit boundary are split and their source media stays available. The playback loop has its own range. Press **SHIFT + Minus** to undo, or **SHIFT + Plus** to redo, the entire edit.
 
 ### Loop one clip
 Select a clip and press SHIFT + B2. Turn the encoder clockwise to enable clip looping or counterclockwise to disable it. Press SHIFT + B2 again to leave clip loop editing. With looping enabled, extend the right edge with K3 to repeat the source within the clip.

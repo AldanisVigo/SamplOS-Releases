@@ -8327,6 +8327,18 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
 
+    if (page.load() == 7 && shiftHeld.load() && event.input.pressed && !event.syncing &&
+        is_button(event.input, SurfaceButton::TopMiddle) && !automationEditorOpen && !flexerOpen.load() &&
+        !classicSongOpen.load() && !playlistTrackTypeEditing.load() && !instrumentPage.load() &&
+        !noteRepeatActive() && !arrangerRecordWarning.load() && !pendingArrangerPlacement &&
+        (arrangerMultiCopyOpen || (!playlistSelected.load() && !selectedInsertAutomationClip &&
+                                  !flexerLaneSelected && !knobFxLaneSelected))) {
+        if (!canDeleteArrangerTrack() || mixExportActive.load() || mixExportRequested.load()) return;
+        closeArrangerMultiCopy();
+        const int start = playlistCursorBar.load();
+        openSectionEditor(start, start + 1, start, SectionAction::RippleInsert);
+        return;
+    }
     if (arrangerMultiCopySurface(event)) return;
     if (page.load() == 7 && !flexerOpen.load() && !automationEditorOpen &&
         !playlistTrackTypeEditing.load() && !arrangerRecordWarning.load() &&
@@ -14119,6 +14131,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[4] = "B2 EDIT";
             controls[5] = "B3 -";
         }
+        if (!activeClip && !selectedInsertAutomationClip && !flexerLaneSelected && !knobFxLaneSelected)
+            shifted[4] = "S: RIPPLE";
         if (arrangerMultiCopyOpen) {
             controls[0] = "PUSH SELECT";
             controls[1] = "S+WHEEL TRACK";
@@ -14127,6 +14141,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[4] = "B2 NEXT CLIP";
             controls[5] = "B3 COPY";
             for (auto& label : shifted) label.clear();
+            shifted[4] = "S: RIPPLE";
         }
     }
     const int repeatSelection = noteRepeatDivision.load(std::memory_order_relaxed);
@@ -18033,6 +18048,7 @@ void OpenSamplApp::resetInputInserts(bool useDefaults) {
 }
 
 bool OpenSamplApp::resetEmptyProject() {
+    sectionEditorOpen = false;
     closeArrangerMultiCopy();
     externalKnobFx.restorePerformanceState({});
     manualArrangerRecordSequence = -1;
@@ -19406,6 +19422,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         arrangerSolo[i].store(loadedMixer[i].solo!=0);
     }
     playlistTrackTypeEditing.store(false);
+    sectionEditorOpen = false;
     closeArrangerMultiCopy();
     playlistSelected.store(0); playlistMoving.store(false); playlistFineOffset.store(0); playlistCursorBar.store(0); playlistTrack.store(0);
     publishPlaylist();

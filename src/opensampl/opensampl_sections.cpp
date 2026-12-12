@@ -9,18 +9,6 @@ using Tick = int64_t;
 struct Span { Tick start, end, shift; bool duplicate = false; };
 constexpr size_t maxEvents = 65536;
 
-std::vector<Span> sectionSpans(int action, Tick first, Tick end, Tick destination) {
-    const Tick length = end - first;
-    constexpr auto horizon = std::numeric_limits<Tick>::max() / 2;
-    if (action == 0) return {{0, destination, 0}, {first, end, destination - first, true},
-                             {destination, horizon, length}};
-    if (action == 1) return {{0, first, 0}, {end, horizon, -length}};
-    if (destination < first) return {{0, destination, 0}, {first, end, destination - first},
-                                     {destination, first, length}, {end, horizon, 0}};
-    return {{0, first, 0}, {end, destination, -length},
-            {first, end, destination - end}, {destination, horizon, 0}};
-}
-
 template <typename Point, typename Time>
 auto pointRange(const std::vector<Point>& points, Tick begin, Tick end, Time time) {
     const auto lower = [&](Tick tick) {
@@ -31,30 +19,60 @@ auto pointRange(const std::vector<Point>& points, Tick begin, Tick end, Time tim
 }
 }
 
-bool OpenSamplApp::applySectionEdit(int operation, int firstBar, int endBar, int destinationBar) {
-    if (playing.load() || editTakeActive() || storageActivityInProgress()) return false;
+void OpenSamplApp::openSectionEditor(int firstBar, int endBar, int destinationBar, SectionAction action) {
+    sectionStart = firstBar;
+    sectionEnd = endBar;
+    sectionDestination = destinationBar;
+    sectionField = 0;
+    sectionAction = action;
+    sectionEditStatus.clear();
+    sectionEditConfirm = false;
+    sectionEditorOpen = true;
+}
+
+bool OpenSamplApp::applySectionEdit(SectionAction operation, int firstBar, int endBar, int destinationBar) {
+    if (!canDeleteArrangerTrack() || mixExportActive.load() || mixExportRequested.load() ||
+        firstBar < 0 || endBar <= firstBar || endBar > 256 || destinationBar < 0 || destinationBar >= 256 ||
+        (operation == SectionAction::Move && destinationBar >= firstBar && destinationBar <= endBar)) return false;
     const Tick bar = projectBarTicks();
     const Tick first = firstBar * bar, end = endBar * bar, dest = destinationBar * bar;
-    if (operation < 0 || operation > 2 || first < 0 || end <= first || endBar > 256 ||
-        destinationBar < 0 || destinationBar > 255 ||
-        (operation == 2 && dest >= first && dest <= end)) return false;
     const Tick limit = 256 * bar;
-    const auto spans = sectionSpans(operation, first, end, dest);
+    const Tick length = end - first;
+    constexpr Tick horizon = std::numeric_limits<Tick>::max();
+    const auto spans = [&]() -> std::vector<Span> {
+        switch (operation) {
+            case SectionAction::Duplicate:
+                return {{0, dest, 0}, {first, end, dest - first, true}, {dest, horizon, length}};
+            case SectionAction::RippleDelete:
+                return {{0, first, 0}, {end, horizon, -length}};
+            case SectionAction::RippleInsert:
+                return {{0, first, 0}, {first, horizon, length}};
+            case SectionAction::Move:
+                if (dest < first)
+                    return {{0, dest, 0}, {first, end, dest - first},
+                            {dest, first, length}, {end, horizon, 0}};
+                return {{0, first, 0}, {end, dest, -length},
+                        {first, end, dest - end}, {dest, horizon, 0}};
+        }
+        return {};
+    }();
     const auto mapPoint = [&](Tick tick, const auto& append) {
         for (const auto& span : spans)
-            if (tick >= span.start && tick < span.end && !append(tick + span.shift)) return false;
+            if (tick >= span.start && tick < span.end &&
+                (span.shift >= limit - tick || !append(tick + span.shift))) return false;
         return true;
     };
     const auto mapRegion = [&](Tick start, Tick finish, const auto& append) {
         for (const auto& span : spans) {
             const auto a = std::max(start, span.start), b = std::min(finish, span.end);
-            if (a < b && (b + span.shift > limit || !append(a, b, span.shift, span.duplicate))) return false;
+            if (a < b && (span.shift > limit - b || !append(a, b, span.shift, span.duplicate))) return false;
         }
         return true;
     };
 
     auto updated = playlist;
     for (const auto& clip : playlist.clips()) {
+        if (clip.length > std::numeric_limits<Tick>::max() - clip.position) return false;
         bool keepId = true;
         if (!mapRegion(clip.position, clip.position + clip.length, [&](Tick a, Tick b, Tick shift, bool duplicate) {
             auto part = clip;
@@ -64,8 +82,14 @@ bool OpenSamplApp::applySectionEdit(int operation, int firstBar, int endBar, int
             if (skip) {
                 if (part.kind == opensampl_playlist::Kind::Audio) {
                     if (!opensampl_playlist::advanceAudioSource(part, skip)) return false;
-                } else if (part.loop) part.loopPhase = (part.loopPhase + skip) % part.loopLength;
-                else part.sourceOffset += skip;
+                } else if (part.loop) {
+                    const Tick advance = skip % part.loopLength;
+                    const Tick remaining = part.loopLength - part.loopPhase;
+                    part.loopPhase = advance < remaining ? part.loopPhase + advance : advance - remaining;
+                } else {
+                    if (skip > std::numeric_limits<Tick>::max() - part.sourceOffset) return false;
+                    part.sourceOffset += skip;
+                }
             }
             part.fadeIn = skip ? 0 : std::min(part.fadeIn, part.length);
             part.fadeOut = b < clip.position + clip.length ? 0 : std::min(part.fadeOut, part.length - part.fadeIn);
@@ -203,8 +227,9 @@ bool OpenSamplApp::applySectionEdit(int operation, int firstBar, int endBar, int
     nextInsertAutomationClipId = nextId;
     flexerTakes = std::move(flexTakes);
     flexerEvents = std::move(flexEvents);
-    publishKnobFx(std::move(knobs));
+    if (!originalKnobs->empty() || !knobs.empty()) publishKnobFx(std::move(knobs));
     playlistSelected.store(0);
+    playlistFineOffset.store(0);
     playlistMoving.store(false);
     arrangerAudioSelection = false;
     selectedInsertAutomationClip = 0;
@@ -236,15 +261,19 @@ bool OpenSamplApp::sectionEditorSurface(const SurfaceEvent& event) {
         }
     } else if (!sectionEditConfirm) {
         if (event.input.pressed && (is_button(event.input, SurfaceButton::WheelPush) ||
-                                   is_button(event.input, SurfaceButton::TopMiddle)))
+                                   is_button(event.input, SurfaceButton::TopMiddle))) {
             sectionField = (sectionField + 1) % 4;
+            if (sectionField == 2 && (sectionAction == SectionAction::RippleDelete ||
+                                      sectionAction == SectionAction::RippleInsert)) sectionField = 3;
+        }
         if (!event.syncing && is_control(event.input, SurfaceControl::Wheel)) {
             const int delta = event.input.delta;
             switch (sectionField) {
                 case 0: sectionStart = std::clamp(sectionStart + delta, 0, sectionEnd - 1); break;
                 case 1: sectionEnd = std::clamp(sectionEnd + delta, sectionStart + 1, 256); break;
                 case 2: sectionDestination = std::clamp(sectionDestination + delta, 0, 255); break;
-                case 3: sectionAction = std::clamp(sectionAction + delta, 0, 2); break;
+                case 3: sectionAction = SectionAction(std::clamp(int(sectionAction) + delta,
+                    int(SectionAction::Duplicate), int(SectionAction::RippleInsert))); break;
             }
             sectionEditStatus.clear();
         }
@@ -261,13 +290,16 @@ void OpenSamplApp::drawSectionEditor(juce::Graphics& g) {
     opensampl_popup::screen(g);
     opensampl_popup::card(g, {7.f, 8.f, 306.f, 224.f});
     const auto ink = opensampl_popup::ink, accent = opensampl_popup::accent;
-    constexpr const char* actions[] = {"Duplicate and Insert", "Remove Section", "Move Section"};
+    constexpr const char* actions[] = {"Duplicate and Insert", "Ripple Delete", "Move Section", "Ripple Insert"};
+    const bool ripple = sectionAction == SectionAction::RippleDelete || sectionAction == SectionAction::RippleInsert;
     text("Arrange Section", 15, 19.f, ink);
     text("Start bar   " + juce::String(sectionStart + 1), 48, 14.f, sectionField == 0 ? accent : ink);
     text("Through bar   " + juce::String(sectionEnd), 75, 14.f, sectionField == 1 ? accent : ink);
-    text(sectionAction == 1 ? "Destination   Close gap" : "Before bar   " + juce::String(sectionDestination + 1),
-         102, 14.f, sectionField == 2 ? accent : ink);
-    text(actions[sectionAction], 129, 14.f, sectionField == 3 ? accent : ink);
+    text(sectionAction == SectionAction::RippleDelete ? "Close the gap on all tracks" :
+         sectionAction == SectionAction::RippleInsert ? "Insert empty bars on all tracks" :
+         "Before bar   " + juce::String(sectionDestination + 1),
+         102, 14.f, ripple ? ink : sectionField == 2 ? accent : ink);
+    text(actions[int(sectionAction)], 129, 14.f, sectionField == 3 ? accent : ink);
     text(sectionEditConfirm ? "Apply to all timeline lanes?" :
          sectionEditStatus.isEmpty() ? juce::String("PUSH SELECT   WHEEL CHANGE") : sectionEditStatus,
          166, 12.f, ink);
