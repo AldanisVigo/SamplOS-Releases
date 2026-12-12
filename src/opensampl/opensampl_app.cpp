@@ -7980,6 +7980,101 @@ void OpenSamplApp::recordPadNote(unsigned pad, int pitch, unsigned velocity, ope
     publishMidi();
 }
 
+void OpenSamplApp::closeArrangerMultiCopy() {
+    arrangerMultiCopyOpen = false;
+    arrangerMultiCopyFocus = 0;
+    arrangerMultiCopyClips.clear();
+    arrangerMultiCopyStatus.clear();
+}
+
+std::vector<uint64_t> OpenSamplApp::arrangerMultiCopyCandidates() const {
+    const int track = playlistTrack.load();
+    const int64_t start = int64_t(playlistCursorBar.load()) * projectBarTicks();
+    const int64_t end = start + projectBarTicks();
+    std::vector<uint64_t> ids;
+    for (const auto& clip : playlist.clips()) {
+        if (clip.track == track && clip.position < end &&
+            (clip.position >= start || start - clip.position < clip.length))
+            ids.push_back(clip.id);
+    }
+    return ids;
+}
+
+bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
+    if (page.load() != 7) return false;
+    const bool shortcut = event.input.pressed && shiftHeld.load() &&
+        is_button(event.input, SurfaceButton::PadBank);
+    if (!arrangerMultiCopyOpen) {
+        if (!shortcut || automationEditorOpen || flexerOpen.load() || classicSongOpen.load() ||
+            pendingArrangerPlacement || editTakeActive() || projectOperationVisible.load() ||
+            noteRepeatActive() || playlistTrackTypeEditing.load() || instrumentPage.load()) return false;
+        arrangerMultiCopyOpen = true;
+        arrangerAudioSelection = false;
+        arrangerCutTool = false;
+        playlistMoving.store(false);
+        playlistLoopEditing.store(false);
+        arrangerLoopEditing.store(false);
+        selectedInsertAutomationClip = 0;
+        arrangerMultiCopyFocus = playlistSelected.exchange(0);
+        flexerLaneSelected = knobFxLaneSelected = false;
+        playlistTrack.store(std::clamp(playlistTrack.load(), 0, arrangerTrackCount - 1));
+        return true;
+    }
+    if (is_button(event.input, SurfaceButton::Shift)) {
+        shiftHeld.store(event.input.pressed);
+        return true;
+    }
+    if (is_button(event.input, SurfaceButton::Stop)) {
+        if (event.input.pressed) closeArrangerMultiCopy();
+        return false;
+    }
+    if (is_control(event.input, SurfaceControl::MainVolume)) return false;
+    const auto kind = event.midi.status & 0xf0;
+    if (event.pad >= 0 && (kind == 0x80 || (kind == 0x90 && !event.midi.value))) return false;
+    if (is_control(event.input, SurfaceControl::Wheel)) {
+        if (event.syncing || !event.input.delta) return true;
+        if (shiftHeld.load()) {
+            const int step = event.input.delta < 0 ? -1 : 1;
+            playlistTrack.store(std::clamp(playlistTrack.load() + step, 0, arrangerTrackCount - 1));
+        } else {
+            playlistCursorBar.store(opensampl_arranger::cursorBarAfterTurn(playlistCursorBar.load(), event.input.delta));
+        }
+        arrangerMultiCopyFocus = 0;
+        arrangerMultiCopyStatus.clear();
+        return true;
+    }
+    if (!event.input.pressed) return true;
+    if (shortcut || is_button(event.input, SurfaceButton::TopLeft)) {
+        closeArrangerMultiCopy();
+    } else if (is_button(event.input, SurfaceButton::WheelPush) ||
+               is_button(event.input, SurfaceButton::TopMiddle)) {
+        const auto hits = arrangerMultiCopyCandidates();
+        if (hits.empty()) { arrangerMultiCopyStatus = "NO CLIP HERE"; return true; }
+        const auto focus = std::find(hits.begin(), hits.end(), arrangerMultiCopyFocus);
+        if (is_button(event.input, SurfaceButton::TopMiddle)) {
+            arrangerMultiCopyFocus = focus != hits.end() && std::next(focus) != hits.end() ? *std::next(focus) : hits.front();
+        } else {
+            if (focus == hits.end()) arrangerMultiCopyFocus = hits.front();
+            const auto selected = std::find(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), arrangerMultiCopyFocus);
+            if (selected == arrangerMultiCopyClips.end()) arrangerMultiCopyClips.push_back(arrangerMultiCopyFocus);
+            else arrangerMultiCopyClips.erase(selected);
+        }
+        arrangerMultiCopyStatus.clear();
+    } else if (is_button(event.input, SurfaceButton::TopRight)) {
+        if (arrangerMultiCopyClips.empty()) { arrangerMultiCopyStatus = "PUSH TO SELECT CLIPS"; return true; }
+        const auto destination = int64_t(playlistCursorBar.load()) * projectBarTicks();
+        auto copies = playlist.duplicateGroup(arrangerMultiCopyClips, destination);
+        if (copies.empty()) arrangerMultiCopyStatus = "DESTINATION OCCUPIED";
+        else {
+            arrangerMultiCopyClips = std::move(copies);
+            arrangerMultiCopyFocus = 0;
+            arrangerMultiCopyStatus = "COPIED " + juce::String(int(arrangerMultiCopyClips.size())) + " CLIPS";
+            publishPlaylist();
+        }
+    }
+    return true;
+}
+
 void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     std::lock_guard<std::recursive_mutex> automationGuard(insertAutomationMutex);
     if (recoveryPrompt.load()) {
@@ -8219,6 +8314,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
 
+    if (arrangerMultiCopySurface(event)) return;
     if (page.load() == 7 && !flexerOpen.load() && !automationEditorOpen &&
         !playlistTrackTypeEditing.load() && !arrangerRecordWarning.load() &&
         !noteRepeatActive() && !projectOperationVisible.load() && shiftHeld.load() &&
@@ -14010,6 +14106,15 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[4] = "B2 EDIT";
             controls[5] = "B3 -";
         }
+        if (arrangerMultiCopyOpen) {
+            controls[0] = "PUSH SELECT";
+            controls[1] = "S+WHEEL TRACK";
+            controls[2] = "";
+            controls[3] = "B1 BACK";
+            controls[4] = "B2 NEXT CLIP";
+            controls[5] = "B3 COPY";
+            for (auto& label : shifted) label.clear();
+        }
     }
     const int repeatSelection = noteRepeatDivision.load(std::memory_order_relaxed);
     const int repeatButtonRate = shiftHeld.load() ? repeatTripletRate(repeatSelection) : repeatSelection;
@@ -15608,7 +15713,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 + "  PUSH"
             : juce::String("LOOP ") + (arrangerLoopEnabled.load() ? "ON" : "OFF") +
                 "  " + juce::String(loopStart + 1) + "-" + juce::String(loopEnd) + " BARS";
-        const auto timelineLabel = playlistTrackTypeEditing.load() ? juce::String("B1 UP  /  B3 DOWN") :
+        const auto timelineLabel = !fromStudio && arrangerMultiCopyOpen ?
+            (arrangerMultiCopyStatus.isNotEmpty() ? arrangerMultiCopyStatus :
+             "MULTI COPY  |  " + juce::String(int(arrangerMultiCopyClips.size())) + " SELECTED") :
+            playlistTrackTypeEditing.load() ? juce::String("B1 UP  /  B3 DOWN") :
             arrangerCutTool ? (cutStatus.isEmpty() ? juce::String("CUT  /  WHEEL, PUSH") : cutStatus) :
             loopLabel + (arrangerStretchTool ? " | S+P15 TRIM" : " | S+P15 RATE");
         g.setColour(mainRed);
@@ -15623,7 +15731,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 clipSelectionLabel = "AUDIO " + juce::String(int(selected - ids.begin()) + 1) +
                     "/" + juce::String(int(ids.size())) + " | S+PUSH MOVE";
         }
-        const bool showTrackDelete = shiftHeld.load() && playlistTrack.load() < arrangerTrackCount &&
+        const bool showTrackDelete = shiftHeld.load() && !arrangerMultiCopyOpen && playlistTrack.load() < arrangerTrackCount &&
             !flexerLaneSelected && !knobFxLaneSelected && !playlistTrackTypeEditing.load();
         const int countLeft = countInRemaining.load();
         const auto recordLabel = captureState.load() == 1 && arrangerCapture.load() ?
@@ -15635,7 +15743,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const int trackType = fromStudio ? flexibleTrack : arrangerTrackType(focusedTrack);
         const auto selectedTrackLabel = trackType >= 0 ? "T" + juce::String(playlistTrack.load()+1) + " " + typeNames[trackType] :
             juce::String(playlistTrack.load() == 32 ? "IN" : "MSTR");
-        text(fromStudio ? "BAR " + juce::String(cursorBar + 1) + "  T" + juce::String(focusedTrack + 1) : playlistTrackTypeEditing.load() ? juce::String("PUSH ") + typeNames[std::clamp(playlistTypeChoice.load(),0,3)] : juce::String("BAR ") + juce::String((playing.load()) ? (midiAbsoluteTick.load()/ticksPerBar+1) : (playlistCursorBar.load()+1)) + (knobFxLaneSelected ? "  KNOB FX" : flexerLaneSelected ? "  FLEXER" : "  " + selectedTrackLabel),177,72,130,16,9,mainWhite,juce::Justification::centredRight);
+        text(fromStudio ? "BAR " + juce::String(cursorBar + 1) + "  T" + juce::String(focusedTrack + 1) : playlistTrackTypeEditing.load() ? juce::String("PUSH ") + typeNames[std::clamp(playlistTypeChoice.load(),0,3)] : juce::String("BAR ") + juce::String(playing.load() && !arrangerMultiCopyOpen ? midiAbsoluteTick.load()/ticksPerBar+1 : playlistCursorBar.load()+1) + (knobFxLaneSelected ? "  KNOB FX" : flexerLaneSelected ? "  FLEXER" : "  " + selectedTrackLabel),177,72,130,16,9,mainWhite,juce::Justification::centredRight);
         // LOOP toggles arranger loop; SHIFT+LOOP enters/exits bar-length editing.
         auto arrangement = publishedPlaylist();
         if (fromStudio) {
@@ -15663,7 +15771,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const int playBar = int(playTick / ticksPerBar);
         const int barPixels = std::clamp(fromStudio ? studioPixelsPerBar.load() : playlistPixelsPerBar.load(), 16, 66);
         const int shownBars = std::max(1, (264 + barPixels - 1) / barPixels);
-        const int firstBar = (!fromStudio && transportRunning && arrangerFollowPlayhead.load())
+        const int firstBar = (!fromStudio && !arrangerMultiCopyOpen && transportRunning && arrangerFollowPlayhead.load())
             ? std::max(0, playBar - 2) : std::max(0, cursorBar - 2);
         // Keep the four visible track rows unique at the first and last track.
         const int visibleTracks = std::clamp(fromStudio ? studioVisibleTracks.load() : playlistVisibleTracks.load(), 2, 8);
@@ -15800,7 +15908,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 const int x0=43+int(std::clamp<int64_t>((c.position-int64_t(firstBar)*ticksPerBar)*barPixels/ticksPerBar,0,264));
                 const int x1=43+int(std::clamp<int64_t>((c.position+c.length-int64_t(firstBar)*ticksPerBar)*barPixels/ticksPerBar,0,264));
                 if (x1<=x0) continue;
-                const bool isSelected = (c.id == (fromStudio ? studioId : playlistSelected.load()));
+                const bool groupSelected = !fromStudio && arrangerMultiCopyOpen &&
+                    std::find(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), c.id) != arrangerMultiCopyClips.end();
+                const bool focused = !fromStudio && arrangerMultiCopyOpen && c.id == arrangerMultiCopyFocus;
+                const bool isSelected = groupSelected || c.id == (fromStudio ? studioId : playlistSelected.load());
                 const bool isDragging = isSelected && (fromStudio ? studioGrabbedClip.load() == c.id : playlistMoving.load());
                 static constexpr uint32_t trackPalette[] = {
                     0xff287e73, 0xff3182ce, 0xffa05bd4, 0xffd35b70,
@@ -15819,6 +15930,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     mainGradient(body, 2.5f, clipColour.brighter(.32f).getARGB(), clipColour.darker(.36f).getARGB());
                     g.setColour(clipColour.brighter(.48f).withAlpha(.9f));
                     g.drawRoundedRectangle(body.reduced(.35f), 2.5f, .75f);
+                    if (groupSelected || focused) {
+                        g.setColour(focused ? juce::Colours::white : mainWhite.withAlpha(.8f));
+                        g.drawRoundedRectangle(body.reduced(.6f), 2.5f, focused ? 1.6f : 1.f);
+                    }
                 }
                 bool audioWaveDrawn = false;
                 const bool stackAudioLabel = clipH >= 20.f && clipW >= 48.f;
@@ -16838,6 +16953,9 @@ SamplOSArrangementFrameV2 OpenSamplApp::performanceEditorFrame() const {
 }
 
 void OpenSamplApp::publishPlaylist() {
+    arrangerMultiCopyClips.erase(std::remove_if(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(),
+        [&](const auto id) { return !playlist.find(id); }), arrangerMultiCopyClips.end());
+    if (!playlist.find(arrangerMultiCopyFocus)) arrangerMultiCopyFocus = 0;
     auto snapshot = std::make_shared<const opensampl_playlist::PlaybackIndex>(playlist.clips());
     std::atomic_store(&playlistPlayback, std::move(snapshot));
     publishTypedArrangement();
@@ -17902,6 +18020,7 @@ void OpenSamplApp::resetInputInserts(bool useDefaults) {
 }
 
 bool OpenSamplApp::resetEmptyProject() {
+    closeArrangerMultiCopy();
     externalKnobFx.restorePerformanceState({});
     manualArrangerRecordSequence = -1;
     xlandDiscard = true;
@@ -19270,6 +19389,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         arrangerSolo[i].store(loadedMixer[i].solo!=0);
     }
     playlistTrackTypeEditing.store(false);
+    closeArrangerMultiCopy();
     playlistSelected.store(0); playlistMoving.store(false); playlistFineOffset.store(0); playlistCursorBar.store(0); playlistTrack.store(0);
     publishPlaylist();
     clearEditHistory();

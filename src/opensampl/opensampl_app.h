@@ -1325,6 +1325,13 @@ private:
     void chooseSequence(int index, bool stopVoices = true);
     std::vector<uint64_t> audioClipsInCursorBar() const;
     bool arrangerAudioSelection = false;
+    bool arrangerMultiCopyOpen = false;
+    uint64_t arrangerMultiCopyFocus = 0;
+    std::vector<uint64_t> arrangerMultiCopyClips;
+    juce::String arrangerMultiCopyStatus;
+    bool arrangerMultiCopySurface(const SurfaceEvent&);
+    void closeArrangerMultiCopy();
+    std::vector<uint64_t> arrangerMultiCopyCandidates() const;
     int manualArrangerRecordSequence = -1;
     void selectArrangerClip(uint64_t id);
     std::atomic<int> editStep {0};

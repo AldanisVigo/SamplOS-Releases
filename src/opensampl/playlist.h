@@ -271,6 +271,40 @@ public:
         const Clip* original=find(id); if(!original)return 0;
         Clip c=*original; c.position=at; return add(c);
     }
+    // Copy one selection as a single edit. Each clip keeps its track and
+    // its offset from the earliest selected clip. Reject occupied destinations
+    // before assigning IDs, so failed copies leave the playlist unchanged.
+    std::vector<uint64_t> duplicateGroup(const std::vector<uint64_t>& ids, int64_t destination) {
+        if (ids.empty() || destination < 0 || ids.size() > UINT64_MAX - nextId) return {};
+        std::vector<Clip> copies;
+        copies.reserve(ids.size());
+        int64_t origin = INT64_MAX;
+        for (const auto& clip : items) {
+            if (std::find(ids.begin(), ids.end(), clip.id) == ids.end()) continue;
+            origin = std::min(origin, clip.position);
+            copies.push_back(clip);
+        }
+        if (copies.size() != ids.size()) return {};
+        std::vector<uint64_t> result;
+        result.reserve(copies.size());
+        for (auto& clip : copies) {
+            const auto offset = clip.position - origin;
+            if (offset > INT64_MAX - destination || clip.length > INT64_MAX - destination - offset) return {};
+            clip.position = destination + offset;
+            const auto occupied = [&](const Clip& other) {
+                if (clip.track != other.track) return false;
+                return clip.position >= other.position ? clip.position - other.position < other.length
+                                                       : other.position - clip.position < clip.length;
+            };
+            if (std::any_of(items.begin(), items.end(), occupied)) return {};
+            clip.id = nextId + result.size();
+            result.push_back(clip.id);
+        }
+        items.reserve(items.size() + copies.size());
+        for (auto& clip : copies) items.push_back(std::move(clip));
+        nextId += result.size();
+        return result;
+    }
     bool split(uint64_t id, int64_t tick) {
         auto it=locate(id); if(it==items.end() || tick<=it->position || tick>=it->position+it->length)return false;
         const Clip original=*it; const int64_t first=tick-original.position;
