@@ -1060,7 +1060,11 @@ private:
     int remoteFaderTop = 0, remoteFaderBottom = 0;
     void endRemoteSession();
     static constexpr int settingsCardRow = 4, settingsRemoteRow = 5, settingsManualRow = 6, settingsGenerateRow = 7;
-    static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10, settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
+    static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10;
+    static constexpr int settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
+    // Direct USB controls stay out of the release menu until the hardware connection is verified.
+    static constexpr std::array settingsRows {0, 1, 2, 3, settingsCardRow, settingsRemoteRow, settingsManualRow,
+                                               settingsGenerateRow, settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
     void serviceDisplayTextPreference();

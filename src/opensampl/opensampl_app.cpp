@@ -7487,7 +7487,7 @@ void OpenSamplApp::serviceDisplayTextPreference() {
 
 int OpenSamplApp::settingsFirstRow() const {
     return std::clamp(settingsSelection - settingsVisibleRows + 1, 0,
-                      settingsUsbHostRow - settingsVisibleRows + 1);
+                      int(settingsRows.size()) - settingsVisibleRows);
 }
 
 bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
@@ -7555,7 +7555,7 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         return true;
     }
     const auto move = [&](int offset) {
-        settingsSelection = std::clamp(settingsSelection + offset, 0, settingsUsbHostRow);
+        settingsSelection = std::clamp(settingsSelection + offset, 0, int(settingsRows.size()) - 1);
     };
     if (!event.syncing && is_control(event.input, SurfaceControl::Wheel)) {
         move(event.input.delta);
@@ -7569,23 +7569,23 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         else if (is_button(event.input, SurfaceButton::Plus)) move(1);
         else if (is_button(event.input, SurfaceButton::Minus)) move(-1);
         else if (is_button(event.input, SurfaceButton::TopMiddle) || is_button(event.input, SurfaceButton::WheelPush)) {
-            if (settingsSelection == settingsUsbHostRow ||
-                (usbHost.busy() && (settingsSelection == settingsCardRow ||
-                 settingsSelection == settingsRemoteRow ||
-                 settingsSelection == settingsStudioRow))) {
-                settingsSelection = settingsUsbHostRow;
+            const int row = settingsRows[size_t(settingsSelection)];
+            if (row == settingsUsbHostRow ||
+                (usbHost.busy() && (row == settingsCardRow ||
+                 row == settingsRemoteRow ||
+                 row == settingsStudioRow))) {
                 usbHostDialog = true;
                 usbHostDeviceScroll = 0;
                 settingsDisplayRefresh.store(true);
-            } else if (settingsSelection == settingsCardRow) {
+            } else if (row == settingsCardRow) {
                 remoteMode.store(0, std::memory_order_release);
                 settingsDisplayRefresh.store(true);
                 deviceDialog = DeviceDialog::Card;
                 deviceMessage.clear();
-            } else if (settingsSelection == settingsRemoteRow) {
+            } else if (row == settingsRemoteRow) {
                 remoteMode.store(uint8_t((remoteMode.load() + 1) % 3));
                 settingsDisplayRefresh.store(true);
-            } else if (settingsSelection == settingsStudioRow) {
+            } else if (row == settingsStudioRow) {
                 if (!playing.load() && !recording.load() && !editTakeActive() &&
                     !projectLoading.load() && !projectSaveBusy() && !mixExportActive.load()) {
                     remoteMode.store(0, std::memory_order_release);
@@ -7608,13 +7608,13 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
                     studioMode.store(true, std::memory_order_release);
                     settingsOpen = false;
                 }
-            } else if (settingsSelection == settingsManualRow) openManual();
-            else if (settingsSelection == settingsAboutRow) openAbout();
-            else if (settingsSelection == settingsTextSizeRow) {
+            } else if (row == settingsManualRow) openManual();
+            else if (row == settingsAboutRow) openAbout();
+            else if (row == settingsTextSizeRow) {
                 largeDisplayText.store(!largeDisplayText.load());
                 displayTextSaveRequested.store(true);
                 settingsDisplayRefresh.store(true);
-            } else if (settingsSelection == settingsUsbOutputRow) {
+            } else if (row == settingsUsbOutputRow) {
                 const bool enable = !usbInterfaceOutputEnabled.load();
                 usbInterfaceOutputEnabled.store(enable);
                 if (enable && usbHost.phase() != UsbHostSession::Phase::Active) {
@@ -7623,10 +7623,10 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
                 }
                 settingsDisplayRefresh.store(true);
             }
-            else if (settingsSelection == settingsGenerateRow) {
+            else if (row == settingsGenerateRow) {
                 settingsOpen = false;
                 openGeneration();
-            } else toggle(settingsSelection);
+            } else toggle(row);
         }
     }
     return true;
@@ -7730,9 +7730,10 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
     text("B3 STOCK", 230, 33, 78, 16, 10, muted, juce::Justification::centredRight);
     const auto values = settingsValues();
     const int first = settingsFirstRow();
-    for (int i = first; i < first + settingsVisibleRows; ++i) {
-        const int y = 54 + (i - first) * 30;
-        const bool selected = i == settingsSelection;
+    for (int index = first; index < first + settingsVisibleRows; ++index) {
+        const int i = settingsRows[size_t(index)];
+        const int y = 54 + (index - first) * 30;
+        const bool selected = index == settingsSelection;
         g.setColour(selected ? opensampl_popup::selected : panel);
         g.fillRoundedRectangle(12.f, float(y), 296.f, 27.f, 5.f);
         if (i == settingsUsbOutputRow) {
@@ -7803,7 +7804,7 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
         }
     }
     g.setColour(muted);
-    constexpr float rowCount = settingsUsbHostRow + 1;
+    constexpr float rowCount = float(settingsRows.size());
     g.fillRoundedRectangle(311.f, 54.f + 180.f * float(first) / rowCount, 3.f,
                            180.f * settingsVisibleRows / rowCount, 1.5f);
 }

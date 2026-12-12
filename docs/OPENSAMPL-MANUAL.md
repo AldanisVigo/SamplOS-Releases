@@ -149,7 +149,7 @@ For a drum machine, synth or mixer with stereo outputs, connect left and right t
 ### USB audio from a computer or interface
 To sample a computer, connect the MPC with a USB-C data cable. In the computer or DAW audio settings, select the MPC as the output device, then play the sound. On the MPC choose **USB-C from Computer** and check its IN meter. If you also route the MPC back into the DAW, turn off monitoring on the DAW return channel to prevent a feedback loop.
 
-For a compatible class-compliant audio interface, connect it to the MPC as a USB host device and plug the source into the interface. Select **USB Audio Interface** on IN. Set the gain on the interface and check the IN meter. **USB Interface Playback** in SamplOS Settings controls whether the stereo master also plays through the interface.
+For a compatible class-compliant audio interface, connect it to the MPC as a USB host device and plug the source into the interface. Select **USB Audio Interface** on IN. Set the gain on the interface and check the IN meter. Direct USB interface support is experimental in this build.
 
 ### Set levels and monitoring
 Send the loudest part you expect to record. If it clips at the source or interface, lower the output or input gain there. On the IN strip, **K1** adjusts input level and **K2** pans it. **B2** controls IN mute and **B3** switches live monitoring. Listen through headphones and leave some space below the top of the meter. You can capture with monitoring off. Lowering Main Volume only changes what you hear.
@@ -843,13 +843,6 @@ Push over a clip to select it. Press B2 to grab it, then turn the encoder to cha
 
 To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
 
-### Use a USB mouse in Arranger
-With transport stopped, open **Settings** with **SHIFT + Pad 8**, select **USB Host**, then press **B2** and **B3 Start**. Disconnect the computer and connect a separately powered hub with the mouse plugged into a data port. The USB Host screen lists detected hubs, mice, MIDI devices and audio interfaces. Use the encoder to scroll the list. Press **B1** to return to your project and use the pointer.
-
-USB Host stays on while you use your peripherals. To return to the computer connection, stop transport, open **USB Host** again, and press **B3 End** before reconnecting the computer. Left-click supported on-screen controls and use the wheel like the encoder.
-
-With transport stopped, click an audio or pattern clip to select it. Drag the middle of the clip to move it in time or to a compatible track. Drag either visible edge to trim. An outline shows the proposed edit as you drag. Release to apply it, or unplug before releasing to cancel. The edit snaps in sixteenth-note steps relative to the original position or edge. Use **SHIFT + Minus** to undo the whole edit.
-
 ### Arranger Multi Copy screen
 ![Multi Copy highlights selected clips across tracks.](manual-images/arranger-multicopy.png)
 
@@ -1227,7 +1220,7 @@ DAW inputs 1–2 carry Master. USB1 appears as mono input 3, up through USB16 on
 ### Monitor USB tracks
 USB sends the track's post-insert mix directly to the DAW. Monitor it through the DAW or switch its Output back to Master for local playback. Return sends still feed the onboard returns.
 
-Live pad playing in Arranger and 16 Levels opened from Arranger follows the selected track's USB output. In Arranger Mixer, pads select tracks, and an external MIDI keyboard can audition the selected Drum, Instrument or Mix track through its USB output. Turn off USB Interface Playback in Settings when sending tracks to a computer. Track mute and solo apply to the USB feeds.
+Live pad playing in Arranger and 16 Levels opened from Arranger follows the selected track's USB output. In Arranger Mixer, pads select tracks, and an external MIDI keyboard can audition the selected Drum, Instrument or Mix track through its USB output. Track mute and solo apply to the USB feeds.
 
 ## MotherDucky
 
@@ -1546,7 +1539,7 @@ Press SHIFT + Pad 8. Turn the wheel or use minus and plus to move. B2 or push ch
 Press SHIFT + Pad 8, select **User Manual**, then press B2 or push the wheel. Turn the wheel to choose a chapter and push to open it. Turn the wheel or use B2 and B3 to move between pages. Press B1 to go back.
 
 ### Find About and the build version
-Scroll to the bottom of Settings, just past USB Interface Playback. Select About and press B2 or push the encoder to see the SamplOS version, the VigoBeatz logo and the website. Press B1 to return to Settings.
+Scroll to the bottom of Settings, just past Generate Sample. Select About and press B2 or push the encoder to see the SamplOS version, the VigoBeatz logo and the website. Press B1 to return to Settings.
 
 ### Power dialog
 ![Use B2 to return to stock or B3 to shut down. B1 closes the dialog.](manual-images/power.png)
@@ -1580,8 +1573,9 @@ On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when th
 ### Record from a USB audio interface
 Connect a class-compliant USB interface. On the Arranger Mixer IN channel, turn K3 to USB Interface. Enable monitoring if needed, set the input gain at the interface, and record as usual. Wet/Dry controls whether IN inserts are printed to the recording.
 
-### Play the master through the interface
-Open Settings with SHIFT + Pad 8 and select **USB Interface Playback**. If USB Host is off, this opens the host setup. Press **B3 Start**, unplug the computer and connect the powered hub with the interface attached. The USB Host screen lists devices as the MPC detects them. **B2 Audio** toggles stereo master playback through the first available USB audio interface. The local output remains available. Turn USB Host off before reconnecting a computer.
+### Experimental direct USB peripherals
+
+The USB Host and USB Interface Playback controls are hidden in this build while direct USB peripherals are being verified on hardware.
 
 ## SamplOS Remote
 
