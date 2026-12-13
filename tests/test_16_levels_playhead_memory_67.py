@@ -11,7 +11,8 @@ class LevelsPlayheadMemoryTests(unittest.TestCase):
 
     def test_reentry_preserves_mode(self):
         self.assertIn("levelsSourcePad.store(selectedPad.load());\n            page.store(9);", SOURCE)
-        self.assertIn("levelsFromArranger.store(usesArrangerPlayback(levelsReturnPage));", SOURCE)
+        self.assertIn("levelsReturnPage != 0 && usesArrangerPlayback(levelsReturnPage)", SOURCE)
+        self.assertIn("levelsFromArranger.store(arrangerSource);", SOURCE)
         self.assertNotIn("levelsSourcePad.store(selectedPad.load()); levelsMode.store(0); page.store(9);", SOURCE)
 
     def test_arranger_playback_survives_16_levels_page(self):

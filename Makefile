@@ -93,6 +93,15 @@ build/record-quantize-triplets: build/obj/tests/record_quantize_triplets.o $(fil
 
 -include build/obj/tests/record_quantize_triplets.d
 
+build/obj/tests/levels_ratchet_recording.o: tests/levels_ratchet_recording.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/levels-ratchet-recording: build/obj/tests/levels_ratchet_recording.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/levels_ratchet_recording.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

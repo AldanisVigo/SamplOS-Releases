@@ -9265,7 +9265,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (!alreadyOpen) {
             levelsReturnPage = page.load();
             levelsReturnInstrumentPage = instrumentPage.exchange(0);
-            levelsFromArranger.store(usesArrangerPlayback(levelsReturnPage));
+            // Main plays the selected pad live even when it monitors an Arranger
+            // timeline. Its 16 Levels takes belong to the selected sequence.
+            const bool arrangerSource = levelsReturnPage != 0 && usesArrangerPlayback(levelsReturnPage);
+            levelsFromArranger.store(arrangerSource);
+            playlistMode.store(arrangerSource, std::memory_order_release);
             levelsSourcePad.store(selectedPad.load());
             page.store(9);
         }
