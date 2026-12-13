@@ -1601,6 +1601,8 @@ To record a sequence directly, open the Sequencer, press SEQ REC, then press PLA
 
 On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when the sequence uses samples. Each hit plays and records at the pad’s original pitch.
 
+To play chords from a single sample pad, send notes on channel 1 and select that pad. Open **Sample Edit → Pad → Voice Mode** and choose **Poly**. If notes still cut each other off, turn Glide off and check that the pad is outside a mute group.
+
 ## SamplOS Remote
 
 ### Connect in Chrome or Edge

@@ -90,4 +90,25 @@ int main() {
     check(chromatic != app->midiEditor.notes.end() &&
           midi_grid::sampler_pitch_for_note(chromaticPad, chromatic->pitch) == 67,
           "the physical MIDI input must still record chromatic notes");
+
+    app->recording.store(false);
+    app->playing.store(false);
+    app->slots[chromaticPad].muteGroup.store(0);
+    app->slots[chromaticPad].portamentoMs.store(0);
+    const auto liveNote = [&](int pitch) {
+        return std::any_of(app->voices.begin(), app->voices.end(), [&](const auto& v) {
+            return v.active && v.externalNote == pitch && v.pad == chromaticPad &&
+                !v.externalGateReleased && v.muteGroupFade < 0;
+        });
+    };
+    app->slots[chromaticPad].mono.store(true);
+    for (const int pitch : {60, 64, 67}) send(usb, 0x90, uint8_t(pitch), 100);
+    check(!liveNote(60) && !liveNote(64) && liveNote(67), "mono should keep the last note");
+    app->midi_lost();
+    app->renderExternalMidi(false);
+    app->slots[chromaticPad].mono.store(false);
+    for (const int pitch : {60, 64, 67}) send(usb, 0x90, uint8_t(pitch), 100);
+    check(liveNote(60) && liveNote(64) && liveNote(67), "poly must sustain a USB MIDI chord");
+    send(usb, 0x80, 64, 0);
+    check(liveNote(60) && !liveNote(64) && liveNote(67), "releasing one chord tone must leave the others held");
 }
