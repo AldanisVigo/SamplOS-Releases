@@ -488,7 +488,7 @@ K3 on Main adjusts swing without rewriting notes. Tap TAP TEMPO at least three t
 ### Record cleanly
 SEQ REC arms recording. PLAY starts transport and STOP ends the take. Enable Count-in with SHIFT + Pad 4. SHIFT + TAP TEMPO toggles the click.
 
-Use B3 in the grid to pick the time-correction division. SHIFT + B3 or SHIFT + Pad 10 toggles Record Quantize. SHIFT + Pad 14 toggles TC and remembers the last division. Recording with Q off preserves the original timing.
+Use B3 in the grid to pick the time-correction division. The T options are triplets from 1/4T to 1/128T. Projects saved with a triplet division require a build with triplet Record Quantize support. SHIFT + B3 or SHIFT + Pad 10 toggles Record Quantize. SHIFT + Pad 14 toggles TC and remembers the last division. Recording with Q off preserves the original timing.
 
 ## Drum grid and piano roll
 

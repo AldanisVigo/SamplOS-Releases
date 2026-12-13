@@ -47,17 +47,50 @@ constexpr RepeatHit repeatHitAt(int tick, int division, int swing, int gateQuart
 
 constexpr int max_record_microticks = 256 * (microticks_per_bar * 3 / 2);
 
+// Positive project values are legacy ticks per division. Negative values
+// encode subdivisions per whole note, so triplets retain exact spacing.
+inline constexpr std::array<int, 13> recordDivisions{{64, -6, 32, -12, 16, -24, 8, -48, 4, -96, 2, -192, 0}};
+constexpr bool validRecordDivision(int division, bool triplets = true) {
+    if (!triplets && division < 0) return false;
+    for (const int choice : recordDivisions)
+        if (choice == division) return true;
+    return false;
+}
+constexpr int recordGrid(int division) { return division < 0 ? division : division * 16; }
+constexpr int gridLine(int64_t index, int grid) {
+    if (grid > 0) return int(index * grid);
+    const int denominator = -grid;
+    return int((index * microticks_per_bar + (index < 0 ? -denominator / 2 : denominator / 2)) / denominator);
+}
+constexpr int64_t gridFloorIndex(int64_t tick, int grid) {
+    const int64_t numerator = grid > 0 ? tick : tick * -grid;
+    const int divisor = grid > 0 ? grid : microticks_per_bar;
+    const auto index = (numerator - (numerator < 0 ? divisor - 1 : 0)) / divisor;
+    return gridLine(index + 1, grid) <= tick ? index + 1 : index;
+}
+constexpr int gridCeil(int64_t tick, int grid) {
+    const auto index = gridFloorIndex(tick, grid);
+    const int floor = gridLine(index, grid);
+    return floor == tick ? floor : gridLine(index + 1, grid);
+}
+constexpr int gridStep(int grid) { return grid ? gridLine(1, grid) : 0; }
+constexpr int divisionLabel(int division) { return division < 0 ? -division * 2 / 3 : ticks_per_bar / division; }
+
 struct RecordOnset { int tick; int forward; };
 // Quantize a monitored onset onto the nearest grid point. A looping take
 // writes a downbeat at zero when the nearest point is just past its end.
 inline RecordOnset record_onset(int64_t raw, int grid, int loopLength = 0, int offset = 0) {
     raw = std::clamp<int64_t>(raw, 0, max_record_microticks - 1);
-    const int64_t anchor = raw - offset;
-    const int64_t phase = grid > 0 ? (anchor % grid + grid) % grid : 0;
-    int64_t snapped = grid > 0 ? raw - phase + (phase * 2 >= grid ? grid : 0) : raw;
-    if (loopLength <= 0 && snapped < 0) snapped += grid;
-    if (loopLength <= 0 && snapped >= max_record_microticks)
-        snapped = grid > 0 ? ((max_record_microticks - 1 - offset) / grid) * grid + offset : max_record_microticks - 1;
+    int64_t snapped = raw;
+    if (grid) {
+        const int64_t anchor = raw - offset;
+        const auto index = gridFloorIndex(anchor, grid);
+        const int floor = gridLine(index, grid), next = gridLine(index + 1, grid);
+        snapped = offset + (anchor - floor >= next - anchor ? next : floor);
+        if (loopLength <= 0 && snapped < 0) snapped = gridCeil(-int64_t(offset), grid) + offset;
+        if (loopLength <= 0 && snapped >= max_record_microticks)
+            snapped = gridLine(gridFloorIndex(max_record_microticks - 1 - offset, grid), grid) + offset;
+    }
     const int forward = int(std::max<int64_t>(0, snapped - raw));
     return {int(loopLength > 0 ? (snapped % loopLength + loopLength) % loopLength : snapped), forward};
 }
@@ -138,7 +171,7 @@ public:
     std::vector<std::vector<Note>> undoStack, redoStack;
     bool recordingTake = false; // one undo checkpoint for an entire MIDI recording pass
     static int grid(int denominator) { return denominator==4?64:denominator==8?32:denominator==16?16:denominator==32?8:denominator==64?4:denominator==128?2:0; }
-    int snap(int tick) const { return quantizeTicks ? std::max(0, (tick+quantizeTicks/2)/quantizeTicks*quantizeTicks) : std::max(0,tick); }
+    int snap(int tick) const { return record_onset(int64_t(tick) * 16, recordGrid(quantizeTicks)).tick / 16; }
     void checkpoint() { if (recordingTake) return; if (undoStack.size()==64) undoStack.erase(undoStack.begin()); undoStack.push_back(notes); redoStack.clear(); }
     void beginRecordingTake() { if (!recordingTake) { checkpoint(); recordingTake = true; } }
     void endRecordingTake() { recordingTake = false; }
@@ -188,9 +221,11 @@ public:
         if (first < 0) return -1;
         const int maxStart = first + std::max(0, sequenceEnd - last);
         int target = std::clamp(first + microsteps, 0, maxStart);
-        if (grid > 0) {
-            const int anchor = microsteps > 0 ? first / grid : (first + grid - 1) / grid;
-            target = std::clamp(anchor + microsteps / grid, 0, maxStart / grid) * grid;
+        if (grid) {
+            const int anchorTick = microsteps > 0 ? first : gridCeil(first, grid);
+            const auto anchor = gridFloorIndex(anchorTick, grid);
+            target = gridLine(std::clamp<int64_t>(anchor + microsteps / gridStep(grid), 0,
+                                                 gridFloorIndex(maxStart, grid)), grid);
         }
         const int delta = target - first;
         if (delta == 0 || (delta > 0) != (microsteps > 0)) return -1;

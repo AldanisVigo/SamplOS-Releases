@@ -114,7 +114,7 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
             levelsRecordClipStart.load(std::memory_order_relaxed) : midiTick.load(std::memory_order_relaxed);
         if (arranger && position < 0) continue;
         const int grid = recordQuantizeEnabled.load(std::memory_order_relaxed) ?
-            recordGridTicks.load(std::memory_order_relaxed) * 16 : 0;
+            midi_grid::recordGrid(recordGridTicks.load(std::memory_order_relaxed)) : 0;
         auto timing = midi_grid::record_onset(position, grid, clip ? 0 : sequenceLengthTicks(pattern));
         if (arranger && arrangerLoopEnabled.load(std::memory_order_relaxed) &&
             levelsRecordClipStart.load(std::memory_order_relaxed) + timing.tick >= arrangerLoopEndTick())

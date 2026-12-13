@@ -898,7 +898,7 @@ void OpenSamplApp::visitFlexerEditControls(
 
 void OpenSamplApp::setRecordGridTicks(int ticks) {
     midiEditor.quantizeTicks = ticks;
-    if (ticks > 0) lastRecordGridTicks = ticks;
+    if (ticks != 0) lastRecordGridTicks = ticks;
     recordGridTicks.store(ticks, std::memory_order_relaxed);
 }
 
@@ -913,8 +913,8 @@ void OpenSamplApp::moveGridSelection(int microsteps, int grid) {
 
 void OpenSamplApp::moveGridSelectionBySteps(int steps, bool fine) {
     const int grid = !fine && recordQuantizeEnabled.load(std::memory_order_relaxed)
-        ? midiEditor.quantizeTicks * 16 : 0;
-    const int step = fine ? 1 : grid > 0 ? grid : gridZoom.load() * 16;
+        ? midi_grid::recordGrid(midiEditor.quantizeTicks) : 0;
+    const int step = fine ? 1 : grid ? midi_grid::gridStep(grid) : gridZoom.load() * 16;
     moveGridSelection(steps * step, grid);
 }
 
@@ -4087,11 +4087,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         const int microtick = int(std::clamp<int64_t>(localTick, 0, midi_grid::max_record_microticks - 1));
                         const int pattern = activePattern.load(std::memory_order_relaxed);
                         const int grid = (hit.firstRepeat || recordQuantizeEnabled.load(std::memory_order_relaxed))
-                            ? recordGridTicks.load(std::memory_order_relaxed) * 16 : 0;
+                            ? midi_grid::recordGrid(recordGridTicks.load(std::memory_order_relaxed)) : 0;
                         const int loopLength = clipId ? 0 :
                             sequenceLengthTicks(pattern);
                         auto timing = earlyLevelDownbeat ? midi_grid::RecordOnset{arranger ? microtick : 0, 0} :
-                            midi_grid::record_onset(microtick, grid <= hit.maxGrid ? grid : 0,
+                            midi_grid::record_onset(microtick, midi_grid::gridStep(grid) <= hit.maxGrid ? grid : 0,
                                                    loopLength, hit.quantizeOffset);
                         if (arranger && arrangerLoopEnabled.load(std::memory_order_relaxed) &&
                             clipStart + timing.tick >= arrangerLoopEndTick()) timing = {microtick, 0};
@@ -8032,14 +8032,14 @@ void OpenSamplApp::recordPadNote(unsigned pad, int pitch, unsigned velocity, ope
         rawMicro64 = clip->sourceOffset + (clip->loop ? (localTick + clip->loopPhase) % clip->loopLength : localTick);
     }
     const int division = recordQuantizeEnabled.load() ? midiEditor.quantizeTicks : 0;
-    auto timing = midi_grid::record_onset(rawMicro64, division * 16, arrangerTake ? 0 : loopLength);
+    const int grid = midi_grid::recordGrid(division);
+    auto timing = midi_grid::record_onset(rawMicro64, grid, arrangerTake ? 0 : loopLength);
     if (arrangerTake && clip->loop) {
         const int64_t first = clip->sourceOffset;
         const int64_t end = first + std::min(clip->loopLength, clip->sourceLength - first);
-        if (division > 0 && end > first) {
-            const int grid = division * 16;
-            const int64_t firstGrid = ((first + grid - 1) / grid) * grid;
-            const int64_t lastGrid = ((end - 1) / grid) * grid;
+        if (grid && end > first) {
+            const int64_t firstGrid = midi_grid::gridCeil(first, grid);
+            const int64_t lastGrid = midi_grid::gridLine(midi_grid::gridFloorIndex(end - 1, grid), grid);
             if (firstGrid <= lastGrid && timing.tick >= end) {
                 timing = {int(firstGrid), int(end - rawMicro64 + firstGrid - first)};
             } else if (firstGrid <= lastGrid && timing.tick < firstGrid) {
@@ -8060,14 +8060,15 @@ void OpenSamplApp::recordPadNote(unsigned pad, int pitch, unsigned velocity, ope
     const auto clipId = arrangerTake ? clip->id : 0;
     if (clipId) extendArrangerMidiClip(clipId, pattern, int64_t(atMicro) + 1, absolute + 1);
     // One-shot chops use a fixed grid note length. Other pads track release.
+    const int noteLength = grid ? midi_grid::gridStep(grid) : 256;
     const int id = midiEditor.add(int(pad), pitch, atMicro / 16,
-                   division ? division : 16, int(velocity), pattern);
+                   (noteLength + 15) / 16, int(velocity), pattern);
     for (auto& note : midiEditor.notes) if (note.id == id) {
         note.chop = chop;
         note.fine = atMicro % 16;
-        if (durationLimit < note.length * 16) {
-            note.durationMicro = durationLimit;
-            note.length = (durationLimit + 15) / 16;
+        if (division < 0 || durationLimit < noteLength) {
+            note.durationMicro = std::min(durationLimit, noteLength);
+            note.length = (note.durationMicro + 15) / 16;
         }
         // The pad was already heard live. Skip its written onset
         // this pass, even when recording quantize moves it forward.
@@ -10089,7 +10090,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                         midiEditor.notes.end(), [pattern](const auto& note) {
                             return note.pattern == pattern && note.selected;
                         })) {
-                        timeCorrectGrid = midiEditor.quantizeTicks > 0 ? midiEditor.quantizeTicks : lastRecordGridTicks;
+                        timeCorrectGrid = midiEditor.quantizeTicks != 0 ? midiEditor.quantizeTicks : lastRecordGridTicks;
                         timeCorrectPattern = pattern;
                     } else setRecordGridTicks(midiEditor.quantizeTicks ? 0 : lastRecordGridTicks);
                     break;
@@ -11412,8 +11413,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         int64_t step = 256; // default: 1/16 note
         {
             std::lock_guard<std::mutex> lock(editMutex);
-            if (midiEditor.quantizeTicks > 0)
-                step = int64_t(midiEditor.quantizeTicks) * 16;
+            if (midiEditor.quantizeTicks != 0)
+                step = midi_grid::gridStep(midi_grid::recordGrid(midiEditor.quantizeTicks));
         }
         // If nothing was explicitly selected, use the clip under the cursor.
         // Previously +/- silently did nothing unless wheel-push had selected
@@ -12137,7 +12138,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (shiftHeld.load()) {
             recordQuantizeEnabled.store(!recordQuantizeEnabled.load());
         } else {
-            constexpr std::array<int,7> divisions {{64,32,16,8,4,2,0}};
+            const auto& divisions = midi_grid::recordDivisions;
             std::lock_guard<std::mutex> lock(editMutex);
             const auto current = std::find(divisions.begin(), divisions.end(), midiEditor.quantizeTicks);
             const auto next = current != divisions.end() ? std::next(current) : divisions.end();
@@ -14633,7 +14634,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         bool timeCorrection;
         {
             std::lock_guard<std::mutex> lock(editMutex);
-            timeCorrection = midiEditor.quantizeTicks > 0;
+            timeCorrection = midiEditor.quantizeTicks != 0;
         }
         const auto statusBadge = [&](const char* name, bool on, int y) {
             mainGradient({83.f, float(y), 31.f, 15.f}, 3.f, on ? 0xff224436 : 0xff2a2d38, 0xff0e1015);
@@ -14971,7 +14972,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         int q = 16;
         { std::lock_guard<std::mutex> lock(editMutex); q = midiEditor.quantizeTicks; }
         const juce::String quantLabel = "REC " + juce::String(recordQuantizeEnabled.load() ? "ON" : "OFF")
-            + (q > 0 ? "  TC 1/" + juce::String(256 / q) : juce::String("  TC OFF"));
+            + (q ? "  TC 1/" + juce::String(midi_grid::divisionLabel(q)) + (q < 0 ? "T" : "") :
+                   juce::String("  TC OFF"));
         text(quantLabel,10,215,145,10,8,recordQuantizeEnabled.load()?accent:dim);
         const auto tool = gridTool.load();
         const char* gesture = tool == gridCutTool ? "PUSH CUT  |  SHIFT+TURN ROW" :
@@ -17657,7 +17659,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
             return nullptr;
         return &found->second;
     };
-    const bool savesManualTuning = std::any_of(savedManualChops.begin(), savedManualChops.end(),
+    const bool savesTripletGrid = recordGridTicks.load() < 0 || lastRecordGridTicks < 0;
+    const bool savesManualTuning = savesTripletGrid || std::any_of(savedManualChops.begin(), savedManualChops.end(),
         [&](const auto& entry) {
             const auto [sequence, pad] = entry.first;
             const auto& kit = sequenceKits[size_t(sequence)];
@@ -17746,7 +17749,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesManualTuning) out << "OPENSAMPL 69\n";
+    if (savesTripletGrid) out << "OPENSAMPL 70\n";
+    else if (savesManualTuning) out << "OPENSAMPL 69\n";
     else if (portable) out << "OPENSAMPL 68\n";
     else if (savesLfoTiming) out << "OPENSAMPL 67\n";
     else if (savesSampleLfo) out << "OPENSAMPL 66\n";
@@ -18382,7 +18386,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 69 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 70 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -18467,8 +18471,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         if (!(in >> marker >> count >> loadedQuantize >> loadedKey >> loadedScale) ||
             marker != "MIDI" || count > 262144 || loadedKey < 0 || loadedKey > 11 ||
             loadedScale < 0 || loadedScale > 4 ||
-            (loadedQuantize != 0 && loadedQuantize != 2 && loadedQuantize != 4 && loadedQuantize != 8 &&
-             loadedQuantize != 16 && loadedQuantize != 32 && loadedQuantize != 64)) return false;
+            !midi_grid::validRecordDivision(loadedQuantize, version >= 70)) return false;
         if (version >= 15 && (!(in >> loadedRecordQuantize) ||
             (loadedRecordQuantize != 0 && loadedRecordQuantize != 1))) return false;
         for (size_t i=0;i<count;++i) {
@@ -18973,8 +18976,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     if (version >= 39) {
         std::string marker;
         if (!(in >> marker >> loadedLastDivision) || marker != "TC_DIVISION_V1" ||
-            (loadedLastDivision != 2 && loadedLastDivision != 4 && loadedLastDivision != 8 && loadedLastDivision != 16 &&
-             loadedLastDivision != 32 && loadedLastDivision != 64)) return false;
+            (!loadedLastDivision || !midi_grid::validRecordDivision(loadedLastDivision, version >= 70))) return false;
     }
     SavedArrangerRouting loadedRouting;
     if (version >= 41 && !readArrangerRouting(in, loadedRouting)) return false;
@@ -20894,7 +20896,16 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         if(op=="strum") {int ticks,down=0;if(!(args>>ticks))return "ERR strum ticks [descending]";args>>down;e.strum(ticks,down!=0);return "OK";}
         if(op=="flip") {std::string axis;args>>axis;if(axis!="x"&&axis!="y"&&axis!="xy")return "ERR flip x|y|xy";e.flip(axis=="x"?midi_grid::Flip::X:axis=="y"?midi_grid::Flip::Y:midi_grid::Flip::XY);return "OK";}
         if(op=="chop") {int division;if(!(args>>division)||!midi_grid::Editor::grid(division))return "ERR chop 4|8|16|32|64";e.chop(division);return "OK";}
-        if(op=="quantize") {int division;if(!(args>>division)||(division!=0&&!midi_grid::Editor::grid(division)))return "ERR quantize 0|4|8|16|32|64|128";setRecordGridTicks(midi_grid::Editor::grid(division));return "OK";}
+        if (op == "quantize") {
+            std::string label;
+            if (!(args >> label)) return "ERR quantize division";
+            for (const int division : midi_grid::recordDivisions) {
+                const auto choice = division ? std::to_string(midi_grid::divisionLabel(division)) +
+                    (division < 0 ? "T" : "") : "0";
+                if (label == choice) { setRecordGridTicks(division); return "OK"; }
+            }
+            return "ERR quantize division";
+        }
         if(op=="key") {int root,scale;if(!(args>>root>>scale)||root<0||root>11||scale<0||scale>4)return "ERR key root(0..11) scale(0..4)";e.key=root;e.scale=static_cast<midi_grid::Scale>(scale);return "OK";}
         if(op=="randomize") {unsigned seed;int pitch,velocity,timing;if(!(args>>seed>>pitch>>velocity>>timing)||pitch<0||velocity<0||timing<0||pitch>127||velocity>127||timing>256)return "ERR randomize seed pitchRange velocityRange timingRange";e.randomize(seed,pitch,velocity,timing);return "OK";}
         if(op=="undo")return e.undo()?"OK":"ERR empty";

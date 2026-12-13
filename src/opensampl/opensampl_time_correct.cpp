@@ -14,10 +14,10 @@ bool OpenSamplApp::timeCorrectSurface(const SurfaceEvent& event) {
     if (is_button(event.input, SurfaceButton::TopRight)) timeCorrectPattern = -1;
     if (is_button(event.input, SurfaceButton::TopLeft)) {
         const auto pattern = std::exchange(timeCorrectPattern, -1);
-        if (editTakeActive() || pattern != activePattern.load() || timeCorrectGrid <= 0) return true;
+        if (editTakeActive() || pattern != activePattern.load() || timeCorrectGrid == 0) return true;
         std::lock_guard<std::mutex> lock(editMutex);
-        const int grid = timeCorrectGrid * 16;
-        const int last = (sequenceLengthTicks(pattern) - 1) / grid * grid;
+        const int grid = midi_grid::recordGrid(timeCorrectGrid);
+        const int last = midi_grid::gridLine(midi_grid::gridFloorIndex(sequenceLengthTicks(pattern) - 1, grid), grid);
         for (auto& note : midiEditor.notes) {
             if (!note.selected || note.pattern != pattern) continue;
             const int start = std::min(last, midi_grid::record_onset(note.start * 16 + note.fine, grid).tick);
@@ -40,6 +40,6 @@ void OpenSamplApp::drawTimeCorrect(juce::Graphics& g) {
         g.drawFittedText(value, 20, y, 280, 26, juce::Justification::centred, 1);
     };
     text("Time Correct selected notes?", 62, 16.f, ink);
-    text("Snap note starts to 1/" + juce::String(256 / std::max(1, timeCorrectGrid)), 103, 12.f, muted);
+    text("Snap note starts to 1/" + juce::String(midi_grid::divisionLabel(timeCorrectGrid)) + (timeCorrectGrid < 0 ? "T" : ""), 103, 12.f, muted);
     text("B1 APPLY                             B3 CANCEL", 153, 12.f, accent);
 }

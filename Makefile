@@ -84,6 +84,15 @@ build/pad-onset: build/obj/tests/pad_onset.o $(filter-out build/obj/main.o,$(OBJ
 
 -include build/obj/tests/pad_onset.d
 
+build/obj/tests/record_quantize_triplets.o: tests/record_quantize_triplets.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/record-quantize-triplets: build/obj/tests/record_quantize_triplets.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/record_quantize_triplets.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)
