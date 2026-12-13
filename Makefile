@@ -75,6 +75,15 @@ build/pad-playback-lights: build/obj/tests/pad_playback_lights.o $(filter-out bu
 
 -include build/obj/tests/pad_playback_lights.d
 
+build/obj/tests/pad_onset.o: tests/pad_onset.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/pad-onset: build/obj/tests/pad_onset.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/pad_onset.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

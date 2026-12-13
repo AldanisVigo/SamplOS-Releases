@@ -1715,6 +1715,9 @@ private:
     std::shared_ptr<const PreviewVoice> previewAudioVoice; // audio thread only
     std::atomic<float> chopPreviewPlayhead {-1.f};
     double previewPosition = 0.0; // audio thread only
+    static constexpr unsigned previewRampFrames = 16;
+    unsigned previewAge = 0, previewTailFrames = 0; // audio thread only
+    std::array<float, 2> previewLast{}, previewTail{};
     bool previewPlaying = false; // audio thread only
     std::atomic<float> previewVolume {0.75f};
     std::atomic<bool> browserAutoPreview {true}; // K1: scroll-to-audition, pads always audition

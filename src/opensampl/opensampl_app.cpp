@@ -2452,34 +2452,47 @@ void OpenSamplApp::servicePreview() {
 void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
     mixExpansionPads(output, frames);
     const auto voice = std::atomic_load(&previewPublished);
-    if (voice != previewAudioVoice) {
+    const bool replaced = voice != previewAudioVoice;
+    const bool wrongPage = voice && page.load(std::memory_order_relaxed) != voice->page;
+    if (replaced || (previewPlaying && wrongPage)) {
+        // A pad can interrupt a slice at any waveform value. Ramp away the
+        // last contribution while the next slice ramps in.
+        previewTail = previewLast;
+        previewTailFrames = previewRampFrames;
         previewAudioVoice = voice;
-        previewPlaying = voice && voice->sample && voice->end > voice->begin;
+        previewPlaying = replaced && !wrongPage && voice && voice->sample && voice->end > voice->begin;
+        previewAge = 0;
         if (previewPlaying)
             previewPosition = double(voice->reverse ? voice->end - 1 : voice->begin);
     }
-    if (!previewPlaying || page.load(std::memory_order_relaxed) != voice->page) {
-        previewPlaying = false;
-        chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
-        return;
-    }
-    const auto& sample = *voice->sample;
-    const double step = sample.rate / double(audio_rate) * voice->rate * (voice->reverse ? -1.0 : 1.0);
-    const float previewGain = previewVolume.load(std::memory_order_relaxed);
-    const float level = previewGain * voice->gain * master.load(std::memory_order_relaxed);
-    for (unsigned i = 0; i < frames; ++i) {
-        if (previewPosition < double(voice->begin) || previewPosition >= double(voice->end)) {
-            previewPlaying = false;
-            break;
+    const double step = previewPlaying
+        ? voice->sample->rate / double(audio_rate) * voice->rate * (voice->reverse ? -1.0 : 1.0) : 0.0;
+    const float level = previewPlaying ? previewVolume.load(std::memory_order_relaxed) *
+        voice->gain * master.load(std::memory_order_relaxed) : 0.f;
+    for (unsigned i = 0; i < frames && (previewPlaying || previewTailFrames); ++i) {
+        const float tail = float(previewTailFrames) / previewRampFrames;
+        if (previewTailFrames) --previewTailFrames;
+        previewLast = {previewTail[0] * tail, previewTail[1] * tail};
+        if (previewPlaying) {
+            const size_t index = size_t(previewPosition);
+            const double remaining = voice->reverse ? previewPosition - double(voice->begin)
+                                                    : double(voice->end - 1) - previewPosition;
+            const float fadeOut = float(std::clamp(remaining / (std::abs(step) * previewRampFrames), 0., 1.));
+            const float fadeIn = float(previewAge) / previewRampFrames;
+            if (previewAge < previewRampFrames) ++previewAge;
+            const float gain = level * std::min(fadeIn, fadeOut);
+            for (unsigned ch = 0; ch < 2; ++ch)
+                previewLast[ch] += voice->sample->stereo[index * 2 + ch] * gain;
+            previewPosition += step;
+            previewPlaying = previewPosition >= double(voice->begin) && previewPosition < double(voice->end);
         }
-        const size_t index = size_t(previewPosition);
         for (unsigned ch = 0; ch < 2; ++ch) {
-            const size_t at = size_t(i)*2+ch;
-            const double sum = double(output[at]) + double(sample.stereo[index*2+ch])*double(level)*2147483647.0;
+            const size_t at = size_t(i) * 2 + ch;
+            const double sum = double(output[at]) + double(previewLast[ch]) * 2147483647.0;
             output[at] = int32_t(std::clamp(sum, -2147483647.0, 2147483647.0));
         }
-        previewPosition += step;
     }
+    if (!previewPlaying && !previewTailFrames) previewLast = {};
     // The preview may have its own pitch-rendered buffer. Map its playback
     // position back to the original sample's waveform coordinates.
     float playhead = -1.f;
@@ -2593,6 +2606,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
         previewAudioVoice = std::atomic_load(&previewPublished);
         previewPlaying = false;
+        previewTailFrames = 0;
+        previewLast = {};
     }
     if (!stoppedThisBlock && playing.load(std::memory_order_relaxed)) mixFxStopped = false;
     namespace external = opensampl_knob_fx;
@@ -4541,9 +4556,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     voice.sampleLoopBegin : std::min(index + 1, voice.end - 1);
                 const float fraction = float(voice.position - double(index));
                 const auto& data = voice.sample->stereo;
+                const float attack = sound ? sound->attack : control.attack;
                 const float env = voice.nativeKeygroup ? keygroupAmplitude : opensampl_sample_pad::envelopeLevel(
-                    ageSeconds, sound ? sound->attack : control.attack, sound ? sound->decay : control.decay,
+                    ageSeconds, attack, sound ? sound->decay : control.decay,
                     sound ? sound->sustain : control.sustain);
+                const float onset = voice.nativeKeygroup || voice.sequenced ? 1.f :
+                    opensampl_sample_pad::liveOnsetGain(ageSeconds, attack);
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
                 const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
                 const float release = sound ? sound->release : control.release;
@@ -4567,7 +4585,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     if (voice.articulation == 2 && voice.articulationHits > 0)
                         articulationFade *= std::clamp(float((voice.articulationPeriod * .5 - since) / 24.), 0.f, 1.f);
                 }
-                const float gain = voice.gain * padGain * env * tail * fade * articulationFade;
+                const float gain = voice.gain * padGain * env * onset * tail * fade * articulationFade;
                 if (voice.nativeKeygroup) {
                     const auto renderChannel = [&](unsigned channel) {
                         const size_t end = zoneLoop && !voice.reverse ? voice.sampleLoopEnd : voice.end;

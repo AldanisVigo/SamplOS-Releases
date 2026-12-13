@@ -11,6 +11,10 @@ inline float envelopeLevel(double seconds, float attack, float decay, float sust
     if (seconds < attack + decay) return 1.f - (1.f - sustain) * float((seconds - attack) / decay);
     return sustain;
 }
+// Smooth a live pad's discontinuous sample edge while retaining its envelope.
+inline float liveOnsetGain(double seconds, float attack) noexcept {
+    return attack > 0.f ? 1.f : std::min(1.f, float(seconds / .00035));
+}
 inline float releaseTail(double remainingSeconds, float release, bool loop) noexcept {
     return loop || release <= 0.f ? 1.f : std::clamp(float(remainingSeconds / release), 0.f, 1.f);
 }
