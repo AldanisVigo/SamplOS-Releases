@@ -61,6 +61,14 @@ saves markers and slice tuning, and CHOP follows the pad in the selected
 sequence. Pad playback lights show the current sequence on Main and in the
 grid, and all playing sequences in Arranger.
 
+USB MIDI
+--------
+Open SHIFT + Pad 8 > MIDI. Press B2 or the encoder to expand Clock In,
+MIDI Out, MIDI Out Channel, and Live MIDI Out. Use the Arranger Mixer
+Routing panel for separate track input channels, monitoring, record arm,
+and output destinations. Older builds cannot open projects saved with
+custom track MIDI input settings from this release.
+
 Optional sample separation
 --------------------------
 With the card attached to your computer, run the included helper:
@@ -75,7 +83,8 @@ then B3 (Stock). Confirm with B3 after saving any work.
 Version {version}
 Source commit {commit}
 On the MPC, open SHIFT + Pad 8 > User Manual for the illustrated guide.
-See the release notes and the notices in licenses/.
+Open MANUAL.md for the illustrated offline guide, CHANGELOG.md for release
+notes, and licenses/ for license notices.
 Illustrated manual: https://github.com/AldanisVigo/SamplOS-Releases#readme
 Website manual: https://mpcpluginlab.com/samplos#os-manual
 Release notes: https://github.com/AldanisVigo/SamplOS-Releases/releases/latest

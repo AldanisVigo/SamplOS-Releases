@@ -46,6 +46,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn(b'/autorun/sample-base', files["autorun.sh"])
         self.assertIn(b'/sd-boot.sh', files["autorun.sh"])
         self.assertIn(b'6.18.59-imb-2026-10-26-rt9', files["autorun/sample-base/sd-worker.sh"])
+        self.assertIn("CHANGELOG.md", files)
+        self.assertIn("manual-images/main.png", files)
+        self.assertIn(b"## External MIDI", files["MANUAL.md"])
+        for name, contents in files.items():
+            make_release.scan(name, contents)
 
     def test_nothing_private_ships(self):
         files = self.collect()

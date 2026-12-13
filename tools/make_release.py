@@ -96,6 +96,11 @@ def collect(binary, version, commit, app=APP):
     if app == "opensampl":
         files["autorun.sh"] = (ROOT / "install/autorun-root.sh").read_bytes()
         files["tools/install_stem_pack.py"] = (ROOT / "tools/install_stem_pack.py").read_bytes()
+        manual = (ROOT / "docs/OPENSAMPL-MANUAL.md").read_text()
+        files["MANUAL.md"] = manual.encode()
+        files["CHANGELOG.md"] = (ROOT / "CHANGELOG.md").read_bytes()
+        for name in sorted(set(re.findall(r"\]\((manual-images/[a-z0-9-]+\.png)\)", manual))):
+            files[name] = (ROOT / "docs" / name).read_bytes()
     files["licenses/LICENSE-AGPL-3.0.txt"] = (ROOT / "LICENSE").read_bytes()
     files["licenses/THIRD_PARTY.md"] = (ROOT / "THIRD_PARTY.md").read_bytes()
     files["licenses/JUCE-LICENSE.md"] = (ROOT / "build/deps/JUCE/LICENSE.md").read_bytes()

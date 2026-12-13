@@ -1,13 +1,22 @@
 # SamplOS development
 
-The latest MPC release is **v0.1.0-beta.157-instruments.24**.
+The latest MPC release is **v0.1.0-beta.157-instruments.25**.
 
-- [Changelog](CHANGELOG.md)
+- [Changelog](CHANGELOG.md) · [USB MIDI and Arranger routing](docs/OPENSAMPL-MANUAL.md#external-midi)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
 - [AI sample generation](docs/OPENSAMPL-MANUAL.md#ai-sample-generation) · [Browser matching](docs/OPENSAMPL-MANUAL.md#search-and-match-samples-by-key-and-tempo)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.25
+
+- **USB MIDI and DAW sync.** Play and record notes or chords from a computer over USB-C. Follow the DAW’s MIDI clock and transport, or send sequenced notes to USB-C or TRS MIDI Out.
+- **Live MIDI Out.** Play DAW instruments from the pads and 16 Levels, including chords, progressions, ratchets, and arpeggios. Pitch mode follows the selected octave, key, and scale.
+- **Arranger MIDI output.** Set a destination and channel per track. Explicitly routed tracks play together as the transport runs. Choose local playback, external playback, or both.
+- **Arranger MIDI input.** Give each sequence track its own input port and channel, turn monitoring on or off, and arm multiple tracks for the same take. Recording follows the armed tracks as you move the cursor.
+- **MIDI Settings.** Expand MIDI in Settings with B2 or an encoder press to find Clock In, Out, Out Channel, and Live MIDI Out together.
+- **Live MIDI sample playback.** Incoming notes use a short fade on abrupt sample starts to reduce clicks.
 
 ## Changes in v0.1.0-beta.157-instruments.24
 

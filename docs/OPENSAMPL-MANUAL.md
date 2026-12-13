@@ -42,6 +42,15 @@ Q controls whether recording is quantized. TC shows whether a time-correction di
 
 ## Changelog
 
+### v0.1.0-beta.157-instruments.25
+
+- **USB MIDI and DAW sync.** Play and record notes or chords from a computer over USB-C. Follow the DAW’s MIDI clock and transport, or send sequenced notes to USB-C or TRS MIDI Out.
+- **Live MIDI Out.** Play DAW instruments from the pads and 16 Levels, including chords, progressions, ratchets, and arpeggios. Pitch mode follows the selected octave, key, and scale.
+- **Arranger MIDI output.** Set a destination and channel per track. Explicitly routed tracks play together as the transport runs. Choose local playback, external playback, or both.
+- **Arranger MIDI input.** Give each sequence track its own input port and channel, turn monitoring on or off, and arm multiple tracks for the same take. Recording follows the armed tracks as you move the cursor.
+- **MIDI Settings.** Expand MIDI in Settings with B2 or an encoder press to find Clock In, Out, Out Channel, and Live MIDI Out together.
+- **Live MIDI sample playback.** Incoming notes use a short fade on abrupt sample starts to reduce clicks.
+
 ### v0.1.0-beta.157-instruments.24
 
 - **Copy Automation.** In the Arranger, press B3 to copy a clip or a multi-clip selection. When the clips overlap mixer or insert automation on their tracks, choose which lanes to copy. The footer shows B3 Copy while a clip and an automation lane are selected.
@@ -1550,7 +1559,7 @@ After recording a complete loop, press STOP, then press SHIFT + B3. Choose **Arr
 ## Settings and SD Card Access
 
 ### Settings
-![Settings groups performance toggles, USB options and this manual.](manual-images/settings.png)
+![The Settings page shows performance toggles, device options and this manual.](manual-images/settings.png)
 
 ### Large Text settings
 ![The Text Size setting shows Large selected, with bigger labels and brighter text.](manual-images/text-size-large.png)
@@ -1594,6 +1603,9 @@ Disconnect screen viewers first. An SD boot update goes in the autorun folder on
 
 ## External MIDI
 
+### Open MIDI Settings
+Hold **SHIFT** and tap **Pad 8**. Highlight **MIDI** and press **B2** or the encoder to expand the group. Turn the encoder to select Clock In, MIDI Out, MIDI Out Channel, or Live MIDI Out. Press **B2** or the encoder on the MIDI heading again to collapse it.
+
 ### Play an external keyboard
 Connect the keyboard’s MIDI Out to the MPC’s MIDI In. From a computer, you can also connect the MPC with a USB-C data cable and send notes to the MPC’s MIDI port from your DAW or MIDI app. Select a sequence with a synth or select a sampled pad. The incoming note sets the audition pitch.
 
@@ -1614,7 +1626,7 @@ In **Settings → MIDI**, choose **MIDI Out** and press **B2** to cycle through 
 Play a sequence to send its notes, or select a track in the Arranger to send the sequence notes on that track. MIDI Out sends sequenced playback at the same time as local playback. The MIDI connection carries notes and timing. Use the receiver's audio path to hear it.
 
 ### Route Arranger tracks to different MIDI instruments
-On the Arranger, press **SHIFT + MUTE** to open the mixer. Select a MIDI-capable track, press **SHIFT + B3** to open Routing, then **B2** for MIDI Routing. Use **K1** to choose playback, **K2** for **USB-C** or **TRS**, and **K3** or the encoder for MIDI channel 1–16.
+On the Arranger, press **SHIFT + MUTE** to open the mixer. Select a MIDI-capable track, press **SHIFT + B3** to open Routing, then **B2** for MIDI Output. Use **K1** to choose playback, **K2** for **USB-C** or **TRS**, and **K3** or the encoder for MIDI channel 1–16.
 
 - **Follow Global** keeps the existing selected-track MIDI Out behavior. The track plays locally.
 - **Local Only** plays SamplOS and blocks sequenced MIDI output for this track.
@@ -1633,10 +1645,15 @@ Use **B2** to hear incoming notes on this track and **B3** to arm it. Return to 
 
 Save the project to keep the input port, channel, fallback sequence and monitor setting. Arm the tracks again after reopening the project. Projects saved with custom MIDI input settings require a build that supports Arranger MIDI Input.
 
+### Route separate FL Studio instruments
+To play FL Studio instruments from the Arranger, enable the MPC in **Options → MIDI Settings → Input** and assign a port number. Set each receiving instrument to that same input port and to its own MIDI channel. For example, route bass to channel 1 and keys to channel 2, and use those same channels in the corresponding SamplOS tracks’ MIDI Output settings.
+
+To send notes from FL Studio to SamplOS, enable the MPC in **Options → MIDI Settings → Output** and assign an output port. In the Channel Rack, add a MIDI Out channel for each destination. Set each to the MPC output port and to the channel selected on the corresponding SamplOS track. Arm the tracks in SamplOS to capture both in one take.
+
 ### Play pads and 16 Levels into a DAW
 In **Settings → MIDI**, set **MIDI Out** to **USB-C**, choose a **MIDI Out Channel**, then turn **Live MIDI Out** on. In the DAW, enable the MPC as a MIDI input and select the instrument you want to play. In FL Studio, choose the MPC in **Options → MIDI Settings → Input**, click **Enable**, and select the instrument in the Channel Rack.
 
-Play the pads directly or open 16 Levels for Pitch, Velocity, Ratchet, Scales, Chords, Progressions, Patterns, or Arpeggiator. Live MIDI Out sends notes even with the SamplOS transport stopped. Chords and progressions send each tone, with the timing of their strums and repeats. Releasing a pad releases the notes it is holding. Live and sequenced notes use the same pitches. For sample sequences, the ordinary pads use MIDI notes 48–63 in the active bank.
+Play the pads directly or open 16 Levels for Pitch, Velocity, Ratchet, Scales, Chords, Progressions, Patterns, or Arpeggiator. Live MIDI Out sends notes even with the SamplOS transport stopped. Chords and progressions send each tone, with the timing of their strums and repeats. Releasing a pad releases the notes it is holding. Pitch mode follows the selected octave, key, and scale. Live and sequenced notes use the same pitches. For sample sequences, the ordinary pads use MIDI notes 48–63 in the active bank.
 
 Live MIDI Out starts **Off** and uses your selected MIDI Out destination and channel. Incoming MIDI is available for playing or recording SamplOS without forwarding it back to the DAW.
 
