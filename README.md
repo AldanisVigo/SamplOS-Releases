@@ -1,6 +1,6 @@
 # SamplOS development
 
-The latest MPC release is **v0.1.0-beta.157-instruments.23**.
+The latest MPC release is **v0.1.0-beta.157-instruments.24**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
@@ -8,6 +8,13 @@ The latest MPC release is **v0.1.0-beta.157-instruments.23**.
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.24
+
+- **Copy Automation.** In the Arranger, press B3 to copy a clip or a multi-clip selection. When the clips overlap mixer or insert automation on their tracks, choose which lanes to copy. The footer shows B3 Copy while a clip and an automation lane are selected.
+- **Triplet Record Quantize.** In the Sequencer, B3 cycles through straight and triplet divisions. Triplets are marked T, from 1/4T through 1/128T. Projects saved with a triplet division require this release or later.
+- **Ratchet recording.** Opening 16 Levels from Main keeps rolls on the selected sequence and source pad when you arm recording, even in a project with an Arranger timeline.
+- **Pad and audition playback.** Sample starts and retriggers use a short smoothing ramp to reduce clicks and pops.
 
 ## Changes in v0.1.0-beta.157-instruments.23
 

@@ -76,5 +76,6 @@ Version {version}
 Source commit {commit}
 On the MPC, open SHIFT + Pad 8 > User Manual for the illustrated guide.
 See the release notes and the notices in licenses/.
-Manual: https://mpcpluginlab.com/samplos#os-manual
+Illustrated manual: https://github.com/AldanisVigo/SamplOS-Releases#readme
+Website manual: https://mpcpluginlab.com/samplos#os-manual
 Release notes: https://github.com/AldanisVigo/SamplOS-Releases/releases/latest
