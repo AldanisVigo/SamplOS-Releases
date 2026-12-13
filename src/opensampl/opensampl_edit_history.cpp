@@ -651,9 +651,11 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
         chopWheelHeld = false;
         manualEdgeGesture = -1;
         chopRequested.reset();
-        if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
-            refreshChopTune(unsigned(chopSource), wasManualChop);
-        if (wasManualChop) leaveManualChopAudition();
+        if (previousPattern == activePattern.load()) {
+            if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
+                refreshChopTune(unsigned(chopSource), wasManualChop);
+            if (wasManualChop) leaveManualChopAudition();
+        }
     }
     if (wasTuningChops && (nextPage != 1 || editTab.load() != 3 || sampleEditToolsOpen.load())) {
         std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});

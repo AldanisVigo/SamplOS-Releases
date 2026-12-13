@@ -694,26 +694,34 @@ void OpenSamplApp::restoreRecordedChopMarkers(int sequence, int source) {
 
 void OpenSamplApp::openSampleEditTool(int tab) {
     if (tab == 1) {
+        const int sequence = activePattern.load();
         const int source = std::clamp(selectedPad.load(), 0, 127);
+        if (manualChopMode.load() && (chopWorkspaceSequence != sequence || manualChopSource.load() != source))
+            leaveManualChopAudition();
         // Snapshot the source sequence before chop audition overwrites
         // any live pad (often pads 1-16 holding the original drums).
         // Do not recapture the whole live kit at B3: it would bake those
         // temporary chops into the original sequence's playback kit.
-        if (!manualChopMode.load(std::memory_order_relaxed))
-            captureSoundKit(activePattern.load(std::memory_order_relaxed));
+        auto& kit = sequenceKits[size_t(sequence)];
+        if (!kit) captureSoundKit(sequence);
         auto& sl = slots[size_t(source)];
-        const auto sample = std::atomic_load(&sl.sample);
-        const bool sameSource = chopWorkspaceSequence == activePattern.load() &&
+        // The live slot can still reflect an audition. The sequence owns the
+        // source sample and trim even when another sequence uses the same pad.
+        const auto& assignment = (*kit)[size_t(source)];
+        const auto sample = assignment.sample;
+        if (sample != std::atomic_load(&sl.sample)) restoreSoundKit(sequence);
+        selectedPad.store(source);
+        const bool sameSource = chopWorkspaceSequence == sequence &&
             manualChopSource.load() == source && manualSourceSample == sample;
         const int mode = sameSource ? chopWorkspaceMode : 0;
         if (!sameSource && chopWorkspaceMode == 0) rememberManualChops();
-        chopWorkspaceSequence = activePattern.load();
+        chopWorkspaceSequence = sequence;
         chopWorkspaceMode = mode;
         manualChopSource.store(source);
         if (!sameSource) {
             manualChopUndo.clear(); manualChopRedo.clear();
             manualSourceSample = sample;
-            manualSourceStart = sl.start.load(); manualSourceEnd = sl.end.load();
+            manualSourceStart = assignment.start; manualSourceEnd = assignment.end;
             manualLastBoundary = manualSourceStart;
             manualChopTunings = {};
             manualSliceCount.store(0); manualChopRunning.store(false);

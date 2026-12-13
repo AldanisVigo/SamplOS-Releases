@@ -8,7 +8,7 @@ TOOLS = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tool
 class ChopSequenceSourceIsolation(unittest.TestCase):
     def test_chop_entry_snapshots_before_audition(self):
         entry = TOOLS.split('void OpenSamplApp::openSampleEditTool(', 1)[1].split('bool OpenSamplApp::sampleEditToolsSurface', 1)[0]
-        self.assertLess(entry.index('captureSoundKit(activePattern.load'), entry.index('manualChopMode.store(mode == 0)'))
+        self.assertLess(entry.index('if (!kit) captureSoundKit(sequence)'), entry.index('manualChopMode.store(mode == 0)'))
     def test_b3_restores_source_instead_of_recapturing_audition_pads(self):
         body = SRC.split('bool OpenSamplApp::assignManualChopsToNewSequence()', 1)[1].split('void OpenSamplApp::chooseSequence(', 1)[0]
         self.assertNotIn('captureSoundKit(current);', body)

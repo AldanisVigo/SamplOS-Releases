@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_app.h"
 #include "surface/controls.h"
+#include "surface/pads.h"
 #include <stdexcept>
 
 int main() {
@@ -139,4 +140,46 @@ int main() {
     app->chooseSequence(0);
     check(app->slots[0].chopCount.load() == 3 && app->slots[0].chopPositions[2].load() == .75f,
           "the merged region must survive a sequence switch");
+
+    check(app->loadProjectFile(legacy), "start the hardware sequence-switch scenario");
+    app->page.store(0);
+    app->chooseSequence(1);
+    const auto nextFile = root.getChildFile("sequence-two.wav");
+    check(file.copyFileTo(nextFile) && app->assignFile(4, nextFile, false),
+          "load a different sample on a non-first pad in sequence two");
+    const auto targetSample = (*app->sequenceKits[1])[4].sample;
+    app->chooseSequence(0);
+    press(SurfaceButton::Chop);
+    app->manualSliceStarts[0].store(0.f);
+    app->manualSliceEnds[0].store(.25f);
+    app->manualSliceCount.store(1);
+    const auto oldSample = app->manualSourceSample;
+
+    const auto pad = [&](int index, bool down) {
+        const MidiEvent midi{0x99, surface_pad_notes[size_t(index)], uint8_t(down ? 127 : 0)};
+        app->surface({midi, {}, index});
+    };
+    send(SurfaceButton::Shift, true);
+    press(SurfaceButton::Seq);
+    send(SurfaceButton::Shift, false);
+    pad(1, true);
+    pad(1, false);
+    check(app->activePattern.load() == 1 && app->page.load() == 2 && !app->manualChopMode.load(),
+          "selecting the new sequence must close the old Chop session");
+    pad(4, true);
+    pad(4, false);
+    check(app->selectedPad.load() == 4, "the pad press must select the source in the new sequence");
+    // Simulate a stale live audition slot at the same pad index.
+    std::atomic_store(&app->slots[4].sample, oldSample);
+    press(SurfaceButton::Chop);
+    check(app->activePattern.load() == 1 && app->chopWorkspaceSequence == 1 &&
+          app->manualChopSource.load() == 4 && app->manualSourceSample == targetSample &&
+          app->manualSliceCount.load() == 0,
+          "Chop must use the pressed pad in the current sequence, independent of the old audition");
+    press(SurfaceButton::Sample);
+    app->chooseSequence(0);
+    press(SurfaceButton::Chop);
+    check(app->manualSourceSample == oldSample && app->manualSliceCount.load() == 1 &&
+          app->manualSliceEnds[0].load() == .25f, "the earlier sequence must keep its own workspace");
+
 }

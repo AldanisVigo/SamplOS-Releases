@@ -6653,10 +6653,13 @@ void OpenSamplApp::leaveManualChopAudition() {
     manualAuditionPad.store(-1, std::memory_order_relaxed);
     manualAuditionSerial.fetch_add(1, std::memory_order_release);
     manualChopRunning.store(false);
-    restoreSoundKit(activePattern.load(std::memory_order_relaxed));
     manualChopMode.store(false, std::memory_order_relaxed);
-    if (manualChopSource.load() >= 0 && manualChopSource.load() < 128)
-        selectedPad.store(manualChopSource.load());
+    // An old audition must never restore its pad selection into a new sequence.
+    if (chopWorkspaceSequence == activePattern.load(std::memory_order_relaxed)) {
+        restoreSoundKit(chopWorkspaceSequence);
+        const int source = manualChopSource.load();
+        if (source >= 0 && source < 128) selectedPad.store(source);
+    }
 }
 
 void OpenSamplApp::chooseSequence(int index, bool stopVoices) {
@@ -9357,10 +9360,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                         page.store(2);
                     }
                 } else if (source == -1) {
-                    chooseSequence(target);
-                    manualArrangerRecordSequence = target;
+                    // Leave the old editor before selecting the new kit. The
+                    // next real pad hit chooses what CHOP should open.
                     sequenceSelector.store(false);
                     page.store(2);
+                    chooseSequence(target);
+                    manualArrangerRecordSequence = target;
+                    shiftedPadConsumed[size_t(event.pad)].store(true);
                 }
             }
             return;
@@ -11523,10 +11529,12 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             sampleEditToolsOpen.store(true);
             return;
         }
-        if (page.load() == 1 && editTab.load() == 1) return;
+        const int sequence = activePattern.load();
         const unsigned pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
+        if (page.load() == 1 && editTab.load() == 1 && chopWorkspaceSequence == sequence &&
+            manualChopSource.load() == int(pad)) return;
         int targetTab = 1;
-        const auto assigned = assignedChopSamples.find({activePattern.load(), pad});
+        const auto assigned = assignedChopSamples.find({sequence, pad});
         if (assigned != assignedChopSamples.end()) {
             const auto slice = assigned->second.lock();
             if (slice && slice == std::atomic_load(&slots[pad].sample)) targetTab = 0;
