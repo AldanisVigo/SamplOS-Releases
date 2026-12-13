@@ -18,6 +18,6 @@ class BankSourceTests(unittest.TestCase):
         self.assertIn('lights.bank(i, int(i) == indicatedBank)', CPP)
     def test_current_format_only(self):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
-        self.assertIn('version < 7 || version > 68', CPP)
+        self.assertIn('version < 7 || version > 69', CPP)
         self.assertNotIn('version != 6', CPP)
 if __name__ == "__main__": unittest.main()

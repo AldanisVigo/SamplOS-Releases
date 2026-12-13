@@ -42,6 +42,7 @@ struct OpenSamplApp::EditSnapshot {
     decltype(historySteps) steps;
     decltype(playbackSoundKits) pads;
     decltype(playbackInsertKits) padInserts;
+    decltype(savedManualChops) manualChops;
     std::array<std::shared_ptr<const InstrumentAssignment>, 128> instruments;
     decltype(insertAutomationPoints) automation;
     decltype(insertAutomationClips) automationClips;
@@ -164,6 +165,13 @@ OpenSamplApp::EditState OpenSamplApp::captureEditState() {
         } else state->instruments[sequence] = instrument;
     }
     state->steps = historySteps;
+    if (manualChopMode.load()) rememberManualChops();
+    for (const auto& [key, workspace] : savedManualChops) {
+        const auto& [sequence, pad] = key;
+        const auto& kit = sequenceKits[size_t(sequence)];
+        const auto sample = workspace.sample.lock();
+        if (kit && sample && (*kit)[pad].sample == sample) state->manualChops.emplace(key, workspace);
+    }
     state->automation = insertAutomationPoints;
     state->automationClips = insertAutomationClips;
     state->markers = arrangerMarkers;
@@ -227,6 +235,7 @@ bool OpenSamplApp::sameEditState(const EditSnapshot& a, const EditSnapshot& b) c
     if (a.midiKey != b.midiKey || a.midiScale != b.midiScale || a.lastDivision != b.lastDivision ||
         a.duckTrackTargets != b.duckTrackTargets || a.integers != b.integers || a.parameters != b.parameters || a.switches != b.switches ||
         a.songRows != b.songRows || a.knobFx != b.knobFx || a.knobFxAssignments != b.knobFxAssignments || a.markers != b.markers ||
+        a.manualChops != b.manualChops ||
         a.flexerSample != b.flexerSample || a.scratchPad != b.scratchPad || a.lyrics != b.lyrics ||
         !equalItems(a.timeline.clips(), b.timeline.clips(), clipFields) ||
         (a.notes != b.notes && !equalItems(*a.notes, *b.notes, noteFields))) return false;
@@ -295,6 +304,8 @@ void OpenSamplApp::recordEdit(EditState before, EditState after, int gesture) {
 
 void OpenSamplApp::restoreEditState(const EditSnapshot& state) {
     const bool resume = playing.load();
+    const bool restoreManualTune = tuningChops() && chopTuneMode == 0;
+    const int selectedSlice = chopTuneSelected;
     const int64_t resumeTick = playlistMode.load() ? midiAbsoluteTick.load() : midiTick.load();
     playing.store(false);
     recording.store(false);
@@ -396,6 +407,22 @@ void OpenSamplApp::restoreEditState(const EditSnapshot& state) {
         recordedNoteId.fill(0);
         publishMidi();
     }
+    savedManualChops = state.manualChops;
+    chopRequested.reset();
+    chopWorkspaceSequence = -1;
+    manualChopMode.store(false);
+    manualChopRunning.store(false);
+    manualEdgeGesture = -1;
+    manualChopTunings = {};
+    clearChopTune();
+    if (page.load() == 1 && (editTab.load() == 1 || restoreManualTune)) {
+        openSampleEditTool(1);
+        if (restoreManualTune) {
+            leaveManualChopAudition();
+            editTab.store(3);
+            chopTuneSelected = std::clamp(selectedSlice, 0, std::max(0, chopTuneCount - 1));
+        }
+    }
     publishPlaylist();
     if (resume) {
         arrangerSeekTick.store(resumeTick, std::memory_order_release);
@@ -444,6 +471,8 @@ void OpenSamplApp::serviceEditHistory() {
 void OpenSamplApp::surface(const SurfaceEvent& event) {
     std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
     displayInputChanged.store(true, std::memory_order_release);
+    if (event.syncing && page.load() == 1 && event.input.kind == SurfaceInput::Kind::Button &&
+        !is_button(event.input, SurfaceButton::Shift)) return;
     if (externalKnobFx.consumeCapturedPadRelease(event)) return;
     if (event.input.pressed && (is_button(event.input, SurfaceButton::TopLeft) ||
         is_button(event.input, SurfaceButton::Stop))) externalKnobFx.clearPerformanceFocus();
@@ -620,6 +649,8 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     if (currentPage == 2 && nextPage != 2) gridSelecting.store(false);
     if (wasChopping && (nextPage != 1 || editTab.load() != 1 || sampleEditToolsOpen.load())) {
         chopWheelHeld = false;
+        manualEdgeGesture = -1;
+        chopRequested.reset();
         if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
             refreshChopTune(unsigned(chopSource), wasManualChop);
         if (wasManualChop) leaveManualChopAudition();
@@ -628,7 +659,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
         std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
         std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
     }
-    if (previousPattern != activePattern.load()) clearChopTune();
+    if (previousPattern != activePattern.load() && chopTuneSequence != activePattern.load()) clearChopTune();
     if (nextPage == 2 && gridMode.load() && (!pianoWasOpen || activePattern.load() != previousPattern))
         focusPianoRoll();
     const bool returnedFromLevels = currentPage == 9 && nextPage == levelsReturnPage;

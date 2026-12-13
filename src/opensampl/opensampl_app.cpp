@@ -1372,6 +1372,31 @@ void OpenSamplApp::refreshThresholdPreview(unsigned pad) {
     }
 }
 
+void OpenSamplApp::serviceChopAssignment() {
+    const auto request = std::exchange(chopRequested, std::nullopt);
+    if (page.load() != 1 || editTab.load() != 1 || sampleEditToolsOpen.load()) return;
+    const bool manual = manualChopMode.load();
+    const int pad = manual ? manualChopSource.load() : selectedPad.load();
+    if (pad < 0 || pad >= int(slots.size())) return;
+    const int mode = manual ? 0 : thresholdChopMode ? 2 : 1;
+    if (mode == 2) refreshThresholdPreview(unsigned(pad));
+    if (!request || recording.load() || request->sequence != activePattern.load() ||
+        request->pad != pad || request->mode != mode) return;
+    const auto sample = request->sample.lock();
+    if (!sample || sample != (manual ? manualSourceSample : std::atomic_load(&slots[size_t(pad)].sample))) return;
+
+    EditHistoryScope history(*this);
+    if (manual) {
+        notice.store(assignManualChopsToNewSequence() ? 4 : 2);
+    } else if (chopSample(unsigned(pad), mode == 2 ? &thresholdBoundaries : nullptr)) {
+        activeBank.store(pad / 16);
+        selectedPad.store((pad / 16) * 16);
+        clearChopTune();
+        page.store(0);
+        notice.store(4);
+    } else notice.store(2);
+}
+
 juce::File OpenSamplApp::sampleStorageRoot() const { return sdRoot(); }
 
 void OpenSamplApp::startTuneAnalysis(unsigned pad) {
@@ -1460,6 +1485,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
         slot.end.store(pitchedSlices[i] ? 1.f : begin < end ? end : sliceEdges[i + 1]);
         slot.gated.store(false);
         slot.mono.store(true);
+        slot.muted.store(false);
         slot.muteGroup.store(chopGroup); slot.linkedPad.store(-1); slot.stretchValues = defaultStretchValues;
         slot.fadeIn.store(0.f); slot.fadeOut.store(0.f);
         slot.articulation.store(0); slot.articulationRate.store(3); slot.articulationHits.store(3);
@@ -6047,6 +6073,7 @@ void OpenSamplApp::editPatternStep(int pattern, int pad, int step, uint8_t value
 OpenSamplApp::ManualChopSnapshot OpenSamplApp::captureManualChopSnapshot() const {
     ManualChopSnapshot result;
     result.count = manualSliceCount.load();
+    result.tunings = manualChopTunings;
     for (int i = 0; i < 16; ++i) {
         result.starts[size_t(i)] = manualSliceStarts[size_t(i)].load();
         result.ends[size_t(i)] = manualSliceEnds[size_t(i)].load();
@@ -6060,6 +6087,8 @@ void OpenSamplApp::restoreManualChopSnapshot(const ManualChopSnapshot& snapshot)
         manualSliceStarts[size_t(i)].store(snapshot.starts[size_t(i)]);
         manualSliceEnds[size_t(i)].store(snapshot.ends[size_t(i)]);
     }
+    manualChopTunings = snapshot.tunings;
+    manualEdgeGesture = -1;
     manualSliceCount.store(count);
     manualLastBoundary = count ? snapshot.starts[size_t(count - 1)] : manualSourceStart;
     manualChopRunning.store(false);
@@ -6077,6 +6106,9 @@ void OpenSamplApp::restoreManualChopSnapshot(const ManualChopSnapshot& snapshot)
         }
     }
     chopMarkerSelected.store(count != 0);
+    std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
+    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+    if (source >= 0 && source < 128) refreshChopTune(unsigned(source), true);
 }
 
 void OpenSamplApp::checkpointManualChop() {
@@ -6510,24 +6542,25 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
     if (!manualSourceSample || manualSliceCount.load() <= 0) return false;
     rememberManualChops();
     const int current=activePattern.load();
+    const auto* sourceKit = sequenceKits[size_t(current)].get();
+    if (!sourceKit) return false;
     int next=-1;
     for (int i=0;i<128;++i) if (!sequenceCreated[size_t(i)].load()) { next=i; break; }
     if (next<0) return false;
     // Manual-chop audition temporarily writes slices into live pads. Those
     // writes are NOT edits to the source sequence. Its authoritative kit was
     // captured on entry to CHOP, before any audition-pad mutation.
-    // Restore it before constructing the destination kit so sequence 1 keeps
-    // its original drums even when the audition pads overlap drum lanes.
-    restoreSoundKit(current);
+    // Use the saved source kit for tuning while preparing the destination.
     const auto sourcePad = unsigned(std::clamp(manualChopSource.load(), 0, 127));
     const int count = std::min(16, manualSliceCount.load());
     std::array<std::shared_ptr<const Sample>, 16> pitchedSlices;
     std::array<bool, 16> reversed {};
     for (int i = 0; i < count; ++i) {
         const auto* tune = stagedChopTune(sourcePad, unsigned(i), 0);
-        const auto& settings = tune ? *tune : slots[sourcePad];
-        reversed[size_t(i)] = settings.reverse.load();
-        const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
+        const auto& saved = (*sourceKit)[sourcePad];
+        reversed[size_t(i)] = tune ? tune->reverse.load() : saved.reverse;
+        const double pitch = tune ? tune->pitch.load() + tune->fineTune.load() / 100.0 :
+            saved.pitch + saved.fineTune / 100.0;
         if (pitch != 0.) {
             const auto first = opensampl_sample_analysis::chopFrame(manualSliceStarts[size_t(i)].load(), manualSourceSample->frames());
             const auto last = opensampl_sample_analysis::chopFrame(manualSliceEnds[size_t(i)].load(), manualSourceSample->frames());
@@ -6535,6 +6568,7 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
             if (!pitchedSlices[size_t(i)]) return false;
         }
     }
+    restoreSoundKit(current);
     // Before splitting a shared legacy pad setup into a new chop sequence,
     // materialize the kit for every already-created sequence that still uses
     // the legacy shared pads. Otherwise Arranger playback of those sequences
@@ -6665,6 +6699,11 @@ void OpenSamplApp::chooseSequence(int index, bool stopVoices) {
     }
     sequenceCreated[size_t(index)].store(true);
     activePattern.store(index);
+    if (previous != index) {
+        chopRequested.reset();
+        if (page.load() == 1 && editTab.load() == 1 && !sampleEditToolsOpen.load())
+            openSampleEditTool(1);
+    }
     if (stopVoices) currentStep.store(0);
     gridCursor.store(0);
     gridSelecting.store(false);
@@ -8808,15 +8847,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     // Manual Chop clear confirmation owns B1/B3 until dismissed.
     if (manualChopClearConfirm.load()) {
         if (is_button(event.input, SurfaceButton::TopLeft) && event.input.pressed) {
-            manualSliceCount.store(0);
-            manualChopRunning.store(false);
-            manualLastBoundary = manualSourceStart;
+            checkpointManualChop();
+            restoreManualChopSnapshot({});
             rememberManualChops(true);
-            const int source = manualChopSource.load();
-            if (source >= 0 && source < 128) {
-                slots[size_t(source)].chopCount.store(0);
-                slots[size_t(source)].chopMarker.store(0);
-            }
             manualChopClearConfirm.store(false);
         } else if (is_button(event.input, SurfaceButton::TopRight) && event.input.pressed) {
             manualChopClearConfirm.store(false);
@@ -9443,7 +9476,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     const float next = sharedEdge && chopZeroSnap && requested != current
                         ? snapChopMarker(manualSourceSample.get(), requested, low, high, 0.f, 1.f, direction)
                         : requested;
-                    setManualChopEdge(marker, startEdge, next, count);
+                    setManualChopEdge(marker, startEdge, next, count, true);
                 }
             }
         } else if (tab == 0 || tab == 1) {
@@ -9628,7 +9661,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     const bool sharedEdge = startEdge ? marker > 0 : marker + 1 < count;
                     const float next = editChopMarker(sharedEdge ? manualSourceSample.get() : nullptr,
                                                       current + delta, low, high, 0.f, 1.f, delta);
-                    setManualChopEdge(marker, startEdge, next, count);
+                    setManualChopEdge(marker, startEdge, next, count, true);
                 }
             } else if (count >= 2) {
                 const int boundary = marker + (leftEdge ? 0 : 1);
@@ -11791,6 +11824,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         if (editTab.load() == 1 && shiftHeld.load()) {
             if (event.syncing || sampleStretchTask.valid()) return;
+            chopRequested.reset();
+            manualEdgeGesture = -1;
             std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
             chopMarkerSelected.store(false);
             if (manualChopMode.load()) {
@@ -11813,12 +11848,15 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 manualSourceStart = sl.start.load();
                 manualSourceEnd = sl.end.load();
                 manualLastBoundary = manualSourceStart;
+                manualChopTunings = {};
+                manualEdgeGesture = -1;
                 manualSliceCount.store(0);
                 sl.chopMarker.store(0);
                 if (!restoreSavedManualChops(activePattern.load(), unsigned(source)))
                     restoreRecordedChopMarkers(activePattern.load(), source);
             }
             chopWorkspaceMode = manualChopMode.load() ? 0 : thresholdChopMode ? 2 : 1;
+            if (manualChopMode.load()) refreshChopTune(unsigned(manualChopSource.load()), true);
         } else if (editTab.load() < 10) {
             const int tab = (editTab.load() + 1) % 10;
             if (tab == 1) openSampleEditTool(tab);
@@ -11850,9 +11888,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         else notice.store(2);
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 1) {
-        if (sampleStretchTask.valid()) return;
+        if (event.syncing || sampleStretchTask.valid() || recording.load()) return;
         if (shiftHeld.load()) {
-            if (thresholdChopMode) return;
+            if (manualChopMode.load() || thresholdChopMode) return;
             auto& sl = slots[size_t(selectedPad.load())];
             const int count = sl.chopCount.load();
             const int marker = sl.chopMarker.load();
@@ -11861,8 +11899,15 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     sl.chopPositions[size_t(i)].store(sl.chopPositions[size_t(i+1)].load());
                 sl.chopCount.store(count-1);
                 sl.chopMarker.store(std::clamp(marker-1,1,count-2));
+                publishSampleEditFields(unsigned(selectedPad.load()), 1, 3);
+                if (chopTuneMode == 1) clearChopTune();
             }
-        } else chopRequested.store(selectedPad.load());
+        } else {
+            const int pad = manualChopMode.load() ? manualChopSource.load() : selectedPad.load();
+            if (pad >= 0 && pad < int(slots.size()))
+                chopRequested = ChopAssignmentRequest{activePattern.load(), pad, chopWorkspaceMode,
+                    manualChopMode.load() ? manualSourceSample : std::atomic_load(&slots[size_t(pad)].sample)};
+        }
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 3) {
         const auto pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
@@ -17578,7 +17623,16 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
             return nullptr;
         return &found->second;
     };
-    const bool savesLfoTiming = portable || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
+    const bool savesManualTuning = std::any_of(savedManualChops.begin(), savedManualChops.end(),
+        [&](const auto& entry) {
+            const auto [sequence, pad] = entry.first;
+            const auto& kit = sequenceKits[size_t(sequence)];
+            const auto* workspace = kit ? manualChopsForPad(sequence, pad, (*kit)[pad]) : nullptr;
+            return workspace && std::any_of(workspace->markers.tunings.begin(),
+                workspace->markers.tunings.begin() + workspace->markers.count,
+                [](const auto& tune) { return tune.has_value(); });
+        });
+    const bool savesLfoTiming = portable || savesManualTuning || std::any_of(sequenceKits.begin(), sequenceKits.end(), [](const auto& kit) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
             return pad.modDivision || pad.modFree || pad.modTarget == opensampl_sample_lfo::Cutoff;
         });
@@ -17658,7 +17712,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (portable) out << "OPENSAMPL 68\n";
+    if (savesManualTuning) out << "OPENSAMPL 69\n";
+    else if (portable) out << "OPENSAMPL 68\n";
     else if (savesLfoTiming) out << "OPENSAMPL 67\n";
     else if (savesSampleLfo) out << "OPENSAMPL 66\n";
     else if (savesManualChops) out << "OPENSAMPL 65\n";
@@ -17855,8 +17910,15 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
                 out << ' ' << (workspace ? workspace->markers.count : -1);
                 if (workspace) {
                     out << ' ' << workspace->sourceStart << ' ' << workspace->sourceEnd;
-                    for (int i = 0; i < workspace->markers.count; ++i)
-                        out << ' ' << workspace->markers.starts[size_t(i)] << ' ' << workspace->markers.ends[size_t(i)];
+                    for (int i = 0; i < workspace->markers.count; ++i) {
+                        const auto index = size_t(i);
+                        out << ' ' << workspace->markers.starts[index] << ' ' << workspace->markers.ends[index];
+                        if (savesManualTuning) {
+                            const auto& tune = workspace->markers.tunings[index];
+                            out << ' ' << int(tune.has_value());
+                            if (tune) out << ' ' << tune->pitch << ' ' << tune->fine << ' ' << int(tune->reverse);
+                        }
+                    }
                 }
             }
             if (savesSampleLfo) out << ' ' << pad.modShape << ' ' << pad.modTarget;
@@ -18184,6 +18246,8 @@ bool OpenSamplApp::resetEmptyProject() {
     provisionalTakePreviousSequence = -1;
     clearChopTune();
     chopWorkspaceSequence = -1;
+    chopRequested.reset();
+    manualChopTunings = {};
     manualChopMode.store(false);
     manualChopRunning.store(false);
     manualChopClearConfirm.store(false);
@@ -18284,7 +18348,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 68 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 69 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -18713,6 +18777,20 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                             auto& end = workspace.markers.ends[size_t(i)];
                             if (!(in >> start >> end) || !validRange(start, end) ||
                                 (i > 0 && start <= workspace.markers.starts[size_t(i - 1)])) return false;
+                            if (version >= 69) {
+                                int hasTune = 0;
+                                if (!(in >> hasTune) || (hasTune != 0 && hasTune != 1)) return false;
+                                if (hasTune) {
+                                    ChopTuning tune{};
+                                    int reverse = 0;
+                                    if (!(in >> tune.pitch >> tune.fine >> reverse) ||
+                                        tune.pitch < -24 || tune.pitch > 24 ||
+                                        !std::isfinite(tune.fine) || std::abs(tune.fine) > 100.f ||
+                                        (reverse != 0 && reverse != 1)) return false;
+                                    tune.reverse = reverse != 0;
+                                    workspace.markers.tunings[size_t(i)] = tune;
+                                }
+                            }
                         }
                         loadedManualChops.emplace(key, std::move(workspace));
                     }
@@ -19442,6 +19520,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     provisionalTakePreviousSequence = -1;
     clearChopTune();
     chopWorkspaceSequence = -1;
+    chopRequested.reset();
+    manualChopTunings = {};
     manualChopMode.store(false);
     manualChopRunning.store(false);
     manualChopClearConfirm.store(false);
@@ -20718,7 +20798,6 @@ void OpenSamplApp::service(Hardware& hardware) {
             }
         }
     }
-    const int chop = chopRequested.exchange(-1);
     {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
         serviceStemSeparation();
@@ -20735,22 +20814,7 @@ void OpenSamplApp::service(Hardware& hardware) {
                 analyzedTune = {};
             }
         }
-        if (thresholdChopMode && page.load() == 1 && editTab.load() == 1)
-            refreshThresholdPreview(unsigned(chop >= 0 ? chop : std::clamp(selectedPad.load(), 0, 127)));
-        if (chop >= 0) {
-            EditHistoryScope history(*this);
-            if (manualChopMode.load()) {
-                notice.store(assignManualChopsToNewSequence() ? 4 : 2);
-            } else if (chopSample(unsigned(chop), thresholdChopMode ? &thresholdBoundaries : nullptr)) {
-                // After assigning, show the destination bank so the slices can be
-                // triggered directly with physical pads 1..N.
-                activeBank.store(chop / 16);
-                selectedPad.store((chop / 16) * 16);
-                clearChopTune();
-                page.store(0);
-                notice.store(4);
-            } else notice.store(2);
-        }
+        serviceChopAssignment();
     }
     if (captureState.load(std::memory_order_acquire) == 3) {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);

@@ -524,7 +524,9 @@ private:
     void snapChopRegions(unsigned pad);
     void snapThresholdMarkers();
     void toggleChopZeroSnap();
-    void setManualChopEdge(int marker, bool startEdge, float position, int count);
+    void setManualChopEdge(int marker, bool startEdge, float position, int count, bool gesture = false);
+    int manualEdgeGesture = -1;
+    Clock::time_point manualEdgeTime{};
     int thresholdSensitivity = 55;
     int previewSensitivity = -1;
     std::shared_ptr<const Sample> thresholdSource;
@@ -670,14 +672,34 @@ private:
     std::shared_ptr<const Sample> manualSourceSample;
     float manualSourceStart = 0.0f, manualSourceEnd = 1.0f;
     float manualLastBoundary = 0.0f;
+    struct ChopTuning {
+        int pitch;
+        float fine;
+        bool reverse;
+        bool operator==(const ChopTuning& other) const {
+            return pitch == other.pitch && fine == other.fine && reverse == other.reverse;
+        }
+    };
+    std::array<std::optional<ChopTuning>, 16> manualChopTunings {};
     struct ManualChopSnapshot {
         int count = 0;
         std::array<float, 16> starts{}, ends{};
+        std::array<std::optional<ChopTuning>, 16> tunings{};
+        bool operator==(const ManualChopSnapshot& other) const {
+            return count == other.count &&
+                std::equal(starts.begin(), starts.begin() + count, other.starts.begin()) &&
+                std::equal(ends.begin(), ends.begin() + count, other.ends.begin()) &&
+                std::equal(tunings.begin(), tunings.begin() + count, other.tunings.begin());
+        }
     };
     struct SavedManualChops {
         std::weak_ptr<const Sample> sample;
         ManualChopSnapshot markers;
         float sourceStart = 0.f, sourceEnd = 1.f;
+        bool operator==(const SavedManualChops& other) const {
+            return !sample.owner_before(other.sample) && !other.sample.owner_before(sample) &&
+                sourceStart == other.sourceStart && sourceEnd == other.sourceEnd && markers == other.markers;
+        }
     };
     std::map<std::pair<int, unsigned>, SavedManualChops> savedManualChops;
     void rememberManualChops(bool keepEmpty = false);
@@ -1862,7 +1884,12 @@ private:
     std::optional<AudioClipImportRequest> audioClipImportRequest; // guarded by insertAutomationMutex
     const char* audioClipImportError = nullptr;
     bool importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport = false);
-    std::atomic<int> chopRequested {-1};
+    struct ChopAssignmentRequest {
+        int sequence, pad, mode;
+        std::weak_ptr<const Sample> sample;
+    };
+    std::optional<ChopAssignmentRequest> chopRequested; // guarded by insertAutomationMutex
+    void serviceChopAssignment();
     // 0 idle, 1 recording, 2 stop requested, 3 stopped and ready to write.
     // Only audio thread transitions 2 -> 3, preventing capture buffer write races.
     std::atomic<int> captureState {0};

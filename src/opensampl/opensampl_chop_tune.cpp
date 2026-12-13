@@ -26,7 +26,7 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
     chopTuneSequence = activePattern.load();
     chopTuneMode = mode;
     if (count <= 0) {
-        if (!same) clearChopTune();
+        clearChopTune();
         return;
     }
     chopTuneSample = sample;
@@ -42,7 +42,7 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
         auto& tune = chopTuneSlots[size_t(i)];
         const float begin = manual ? manualSliceStarts[size_t(i)].load() : edge(i);
         const float end = manual ? manualSliceEnds[size_t(i)].load() : edge(i + 1);
-        if (i >= priorCount) {
+        if (manual || i >= priorCount || tune.start.load() != begin || tune.end.load() != end) {
             const auto* kit = manual ? sequenceKits[size_t(activePattern.load())].get() : nullptr;
             tune.pitch.store(kit ? (*kit)[source].pitch : slot.pitch.load());
             tune.fineTune.store(kit ? (*kit)[source].fineTune : slot.fineTune.load());
@@ -64,6 +64,12 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
                 }
             }
         }
+        if (manual && manualChopTunings[size_t(i)]) {
+            const auto& value = *manualChopTunings[size_t(i)];
+            tune.pitch.store(value.pitch);
+            tune.fineTune.store(value.fine);
+            tune.reverse.store(value.reverse);
+        }
         std::atomic_store(&tune.sample, sample);
         tune.start.store(begin);
         tune.end.store(end);
@@ -76,6 +82,10 @@ void OpenSamplApp::publishRecordedChopTune(const Slot& tune, int control) {
     const auto first = chopFrame(tune.start.load(), frames), last = chopFrame(tune.end.load(), frames);
     const float pitch = tune.pitch.load() + tune.fineTune.load() / 100.f;
     const bool reverse = tune.reverse.load();
+    if (chopTuneMode == 0) {
+        manualChopTunings[size_t(chopTuneSelected)] = ChopTuning{tune.pitch.load(), tune.fineTune.load(), reverse};
+        rememberManualChops();
+    }
     std::lock_guard<std::mutex> lock(editMutex);
     bool changed = false;
     for (auto& note : midiEditor.notes) {

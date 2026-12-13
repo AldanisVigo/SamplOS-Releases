@@ -662,6 +662,7 @@ bool OpenSamplApp::restoreSavedManualChops(int sequence, unsigned pad) {
         manualSliceEnds[size_t(i)].store(saved.markers.ends[size_t(i)]);
     }
     manualLastBoundary = saved.markers.count ? saved.markers.starts[size_t(saved.markers.count - 1)] : manualSourceStart;
+    manualChopTunings = saved.markers.tunings;
     manualSliceCount.store(saved.markers.count);
     return true;
 }
@@ -714,6 +715,7 @@ void OpenSamplApp::openSampleEditTool(int tab) {
             manualSourceSample = sample;
             manualSourceStart = sl.start.load(); manualSourceEnd = sl.end.load();
             manualLastBoundary = manualSourceStart;
+            manualChopTunings = {};
             manualSliceCount.store(0); manualChopRunning.store(false);
             sl.chopMarker.store(0);
             if (!restoreSavedManualChops(chopWorkspaceSequence, unsigned(source)))
@@ -725,6 +727,7 @@ void OpenSamplApp::openSampleEditTool(int tab) {
         chopFocusRight.store(false);
         chopFollowMarker.store(true);
         chopMarkerSelected.store(false);
+        if (mode == 0) refreshChopTune(unsigned(source), true);
     }
     page.store(1);
     sampleToolEdited = false;

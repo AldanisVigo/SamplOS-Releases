@@ -57,7 +57,17 @@ void OpenSamplApp::snapThresholdMarkers() {
     }
 }
 
-void OpenSamplApp::setManualChopEdge(int marker, bool startEdge, float position, int count) {
+void OpenSamplApp::setManualChopEdge(int marker, bool startEdge, float position, int count, bool gesture) {
+    const auto index = size_t(marker);
+    if ((startEdge ? manualSliceStarts : manualSliceEnds)[index].load() == position) return;
+    if (gesture) {
+        const int edge = marker * 2 + int(startEdge);
+        const auto now = Clock::now();
+        if (manualEdgeGesture != edge || now - manualEdgeTime > std::chrono::milliseconds(300))
+            checkpointManualChop();
+        manualEdgeGesture = edge;
+        manualEdgeTime = now;
+    }
     if (startEdge) {
         const float previous = manualSliceStarts[size_t(marker)].exchange(position);
         if (marker > 0 && manualSliceEnds[size_t(marker - 1)].load() == previous)

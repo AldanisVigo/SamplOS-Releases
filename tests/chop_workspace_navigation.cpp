@@ -7,11 +7,22 @@ int main() {
     const auto check = [](bool condition, const char* message) {
         if (!condition) throw std::runtime_error(message);
     };
-    auto app = std::make_unique<OpenSamplApp>();
-    auto sample = std::make_shared<OpenSamplApp::Sample>();
-    sample->rate = 48000;
-    sample->stereo.resize(96000);
-    std::atomic_store(&app->slots[0].sample, std::shared_ptr<const OpenSamplApp::Sample>(sample));
+    juce::ScopedJuceInitialiser_GUI gui;
+    const auto root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("samplos-chop-audit", "");
+    check(bool(root.createDirectory()), "create test card");
+    struct RemoveTestCard {
+        juce::File root;
+        ~RemoveTestCard() { root.deleteRecursively(); }
+    } cleanup{root};
+    const auto file = root.getChildFile("source.wav");
+    const std::vector<float> stereo(96000);
+    check(OpenSamplApp::writeFloatWav(file, stereo.data(), stereo.size() / 2, 48000), "write source WAV");
+    auto app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->assignFile(0, file, false), "load source WAV");
+    app->projectNameDraft = "Unedited";
+    check(app->saveProject(), "save an unedited legacy-format project");
+    const auto legacy = app->projectCurrentFile;
 
     const auto send = [&](SurfaceButton key, bool down, bool syncing = false) {
         const MidiEvent midi{0x90, surface_buttons[unsigned(key)].number, uint8_t(down ? 127 : 0)};
@@ -28,6 +39,15 @@ int main() {
     app->manualSliceStarts[1].store(.5f);
     app->manualSliceEnds[1].store(1.f);
     app->manualSliceCount.store(2);
+    check(app->projectHasUnsavedChanges(), "new markers must mark the project dirty");
+    app->setManualChopEdge(1, true, .6f, 2, true);
+    app->setManualChopEdge(1, true, .7f, 2, true);
+    app->undoManualChop(false);
+    check(app->manualSliceStarts[1].load() == .5f && app->manualSliceEnds[0].load() == .5f,
+          "one undo must revert the whole shared-edge gesture");
+    app->undoManualChop(true);
+    check(app->manualSliceStarts[1].load() == .7f, "redo must restore the edited edge");
+    app->undoManualChop(false);
     app->slots[0].chopMarker.store(1);
     app->chopMarkerSelected.store(true);
     const int note = app->midiEditor.add(0, 60, 0, 16, 100, 0);
@@ -67,4 +87,56 @@ int main() {
     press(SurfaceButton::TopLeft);
     press(SurfaceButton::TopMiddle);
     check(app->thresholdChopMode, "tab navigation must restore the selected mode");
+
+    // Queue assignment, then switch away before the periodic service processes it.
+    press(SurfaceButton::TopRight);
+    check(app->chopRequested.has_value(), "assignment should be queued");
+    press(SurfaceButton::Sample);
+    app->chooseSequence(1);
+    app->serviceChopAssignment();
+    check(!app->chopRequested && app->activePattern.load() == 1 &&
+          !std::atomic_load(&app->slots[0].sample), "a delayed assignment must not affect a new sequence");
+    app->chooseSequence(0);
+    press(SurfaceButton::Chop);
+    if (app->thresholdChopMode) {
+        send(SurfaceButton::Shift, true);
+        press(SurfaceButton::TopMiddle);
+        send(SurfaceButton::Shift, false);
+    }
+    check(app->manualChopMode.load() && app->manualSliceCount.load() == 2,
+          "returning to the source must restore manual slices");
+    press(SurfaceButton::TopMiddle);
+    press(SurfaceButton::TopMiddle);
+    app->chopTuneSelected = 0;
+    app->midiEditor.notes.clear();
+    app->publishMidi();
+    app->surface({fader, surface_input(fader)});
+    check(app->projectHasUnsavedChanges(), "unrecorded tuning must mark the project dirty");
+    app->projectNameDraft = "Tuned";
+    check(app->saveProject(), "save unrecorded tune");
+    const auto tuned = app->projectCurrentFile;
+    check(tuned.loadFileAsString().startsWith("OPENSAMPL 69"), "write manual tuning format");
+    app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->loadProjectFile(tuned), "a fresh app must open tuned project");
+    app->page.store(0);
+    press(SurfaceButton::Chop);
+    const auto* restored = app->stagedChopTune(0, 0, 0);
+    check(app->manualSliceCount.load() == 2 && restored && restored->pitch.load() == 12,
+          "unrecorded manual slice tuning and markers must survive project reopen");
+    check(app->loadProjectFile(legacy) && app->savedManualChops.empty(),
+          "older projects must still open without tune data from the previous project");
+    app->page.store(0);
+    press(SurfaceButton::Chop);
+    send(SurfaceButton::Shift, true);
+    press(SurfaceButton::TopMiddle);
+    app->slots[0].chopCount.store(4);
+    app->slots[0].chopMarker.store(2);
+    for (int i = 0; i <= 4; ++i) app->slots[0].chopPositions[size_t(i)].store(float(i) / 4);
+    press(SurfaceButton::TopRight);
+    send(SurfaceButton::Shift, false);
+    check(app->slots[0].chopCount.load() == 3, "merge must remove one region");
+    app->chooseSequence(1);
+    app->chooseSequence(0);
+    check(app->slots[0].chopCount.load() == 3 && app->slots[0].chopPositions[2].load() == .75f,
+          "the merged region must survive a sequence switch");
 }
