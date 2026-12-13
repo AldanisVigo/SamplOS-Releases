@@ -102,6 +102,15 @@ build/external-midi-recording: build/obj/tests/external_midi_recording.o $(filte
 
 -include build/obj/tests/external_midi_recording.d
 
+build/obj/tests/midi_sync_output.o: tests/midi_sync_output.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/midi-sync-output: build/obj/tests/midi_sync_output.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/midi_sync_output.d
+
 build/obj/tests/levels_ratchet_recording.o: tests/levels_ratchet_recording.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@

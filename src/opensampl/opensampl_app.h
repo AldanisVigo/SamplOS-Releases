@@ -21,6 +21,7 @@
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
+#include "opensampl/midi_link.h"
 #include "opensampl/rolling_audio.h"
 #include "opensampl/arranger_routing.h"
 #include "opensampl/playlist.h"
@@ -52,6 +53,7 @@ public:
     // Keep 128-frame render blocks, with enough queued audio for a burst
     // of expensive note onsets or a brief delay waking the PCM thread.
     AudioFormat audio_format() const override { return {audio_rate, audio_max_periods}; }
+    void audio_opened(const AudioFormat& format) override { midiOutLatencyFrames = format.latency_frames(); }
     const UsbStems* stems() const override { return usbTracksActive ? &usbTracks : nullptr; }
     ScreenMirrorMode screen_mirror() const override;
     void offer_display_frame(const juce::Image&) override;
@@ -60,6 +62,7 @@ public:
     void midi(const MidiPortInfo&, const MidiPacket&) override;
     void midi_output(MidiOutput&, Clock::time_point) override;
     void midi_lost() override;
+    void midi_closing(MidiOutput&) override;
     void surface(const SurfaceEvent& event) override;
     void lights(SurfaceLights& lights, Clock::time_point now) override;
     void draw(juce::Graphics& g) override;
@@ -1088,9 +1091,11 @@ private:
     static constexpr int settingsCardRow = 4, settingsRemoteRow = 5, settingsManualRow = 6, settingsGenerateRow = 7;
     static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10;
     static constexpr int settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
+    static constexpr int settingsMidiClockRow = 13, settingsMidiOutRow = 14, settingsMidiChannelRow = 15;
     // Direct USB controls stay out of the release menu until the hardware connection is verified.
     static constexpr std::array settingsRows {0, 1, 2, 3, settingsCardRow, settingsRemoteRow, settingsManualRow,
-                                               settingsGenerateRow, settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
+                                               settingsGenerateRow, settingsMidiClockRow, settingsMidiOutRow, settingsMidiChannelRow,
+                                               settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
     void serviceDisplayTextPreference();
@@ -1196,7 +1201,7 @@ private:
         bool synthReleased = false;
         int synthRecordOnset = -1, synthRecordPattern = -1, levelRecordPitch = 60;
         uint64_t synthRecordClip = 0;
-        double synthRecordAge = 0.;
+        double synthRecordAge = 0., synthRecordTempo = 120.;
         double position = 0.0;
         double increment = 1.0;
         double glideTarget = 1.0, glideFactor = 1.0;
@@ -1320,6 +1325,30 @@ private:
     std::atomic<bool> externalMidiPanic {false};
     void receiveExternalMidi(const MidiPortInfo&, const MidiPacket&);
     void renderExternalMidi(bool discard);
+    enum class MidiRoute : uint8_t { Off, Usb, Din };
+    std::atomic<bool> midiClockEnabled {false}, midiClockRunning {false};
+    std::atomic<MidiRoute> midiOutRoute {MidiRoute::Off};
+    std::atomic<unsigned> midiOutChannel {1}, midiOutReadyConfig {0};
+    opensampl_midi_link::ClockInput midiClock;
+    opensampl_midi_link::NoteOutput midiNoteOutput;
+    // MIDI-thread transport and output state.
+    std::string midiClockAddress, midiOutAddress;
+    int64_t midiClockResumeTick = 0;
+    int midiClockResumeSong = 0;
+    enum class MidiClockCommand { None, Start, Continue };
+    MidiClockCommand midiClockPending = MidiClockCommand::None;
+    unsigned midiOutGeneration = 0, midiOutHardwareChannel = 1;
+    std::array<bool, 128> midiOutHeld {};
+    bool midiOutNeedsFlush = false;
+    // Audio-thread output state.
+    MidiRoute midiOutRenderRoute = MidiRoute::Off;
+    unsigned midiOutRenderChannel = 1, midiOutLatencyFrames = audio_frames * audio_max_periods;
+    int midiOutRenderTrack = -2;
+    bool midiOutRenderPlaying = false;
+    void receiveMidiClock(const MidiPortInfo&, const MidiPacket&, Clock::time_point);
+    void serviceMidiLink(MidiOutput&, Clock::time_point);
+    void stopMidiClock();
+    void stopSequencerTransport();
     // Single producer (surface) / single consumer (audio) fixed-size gesture queue.
     // The producer writes payload before publishing the write index (release).
     struct LevelGesture { int mode = 0, key = 0, velocity = 100, strum = 0; };

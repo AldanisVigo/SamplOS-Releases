@@ -160,6 +160,7 @@ void Controller::run_midi(Session& session) {
             auto until = std::min({lights_due, output.wake, release, scan});
             midi.wait(std::chrono::duration_cast<std::chrono::nanoseconds>(until - Clock::now()).count());
         }
+        app.midi_closing(output);
         // Leave the surface dark for the next app rather than frozen mid-frame.
         lights.release();
         lights.update(send_surface, 64);

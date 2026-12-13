@@ -1603,6 +1603,16 @@ On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when th
 
 To play chords from a single sample pad, send notes on channel 1 and select that pad. Open **Sample Edit → Pad → Voice Mode** and choose **Poly**. If notes still cut each other off, turn Glide off and check that the pad is outside a mute group.
 
+### Follow the computer's MIDI clock
+Connect the MPC directly to the computer using USB-C. Open Settings with **SHIFT + Pad 8**, select **MIDI Clock In**, and press **B2** to choose **USB-C**. In the DAW, enable MIDI clock and transport messages on the MPC's MIDI output port. In FL Studio, select the MPC output in **Options → MIDI Settings**, enable **Send master sync**, and select **MIDI Clock** if the sync type is shown.
+
+In SamplOS, open the Sequencer or Arranger. To capture notes, arm **SEQ REC** on the MPC, then start FL Studio. SamplOS takes its tempo from the incoming clock and starts on the first pulse after MIDI Start. MIDI Stop ends the take. MIDI Continue resumes from the stopped position. Start a new pass from the beginning when following a DAW. Local PLAY waits for the external transport while MIDI Clock In is enabled. Switch it back to **Off** to use the MPC's own tempo and Play button.
+
+### Send sequenced notes to another instrument
+In Settings, choose **MIDI Out** and press **B2** to cycle through **Off**, **USB-C**, and **TRS**. Set **MIDI Out Channel** to match the receiving instrument. B2 steps up and SHIFT + B2 steps down. Use USB-C for the computer or the MPC's MIDI Out jack for hardware.
+
+Play a sequence to send its notes, or select a track in the Arranger to send the sequence notes on that track. MIDI Out sends sequenced playback at the same time as local playback. Live pads and incoming MIDI notes are available for playing and recording without being forwarded to the output. The MIDI connection carries notes and timing. Use the receiver's audio path to hear it.
+
 ## SamplOS Remote
 
 ### Connect in Chrome or Edge

@@ -133,6 +133,9 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
         voice->synthRecordPattern = pattern;
         voice->synthRecordClip = clip;
         voice->synthRecordAge = voice->age;
+        const double syncTempo = midiClockRunning.load(std::memory_order_acquire) ? midiClock.read().tempo() : 0.;
+        voice->synthRecordTempo = syncTempo > 0. ? syncTempo :
+            arranger ? bpm.load(std::memory_order_relaxed) : tempoForSequence(pattern);
         levelRecordWrite.store(output + 1, std::memory_order_release);
     }
     externalNoteRead.store(read, std::memory_order_release);

@@ -536,6 +536,10 @@ void OpenSamplApp::midi(const MidiPortInfo& port, const MidiPacket& packet) {
         }
         return;
     }
+    if (packet.size == 1 && packet.bytes[0] >= 0xf8) {
+        receiveMidiClock(port, packet, Clock::now());
+        return;
+    }
     // USB-C carries normal MIDI channel messages alongside Remote SysEx.
     if (packet.size == 3 && packet.bytes[0] < 0xf0) {
         receiveExternalMidi(port, packet);
@@ -582,6 +586,7 @@ void OpenSamplApp::midi(const MidiPortInfo& port, const MidiPacket& packet) {
 }
 
 void OpenSamplApp::midi_output(MidiOutput& out, Clock::time_point now) {
+    serviceMidiLink(out, now);
     using opensampl_controller::Op;
     if (studioMode.load() || studioExitPending) {
         if (studioConnected.load() && now >= studioDeadline) {

@@ -136,6 +136,8 @@ public:
     // MIDI thread, every pass of the MIDI loop (see MidiOutput): send
     // external MIDI and drive the sync line, each at its time.
     virtual void midi_output(MidiOutput&, Clock::time_point) {}
+    // MIDI thread, before the final output flush on a normal shutdown.
+    virtual void midi_closing(MidiOutput&) {}
     // MIDI thread, every 5 ms: request surface lights. Only changes are sent,
     // so asking for the same colour again costs nothing.
     virtual void lights(SurfaceLights&, Clock::time_point) {}
