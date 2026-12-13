@@ -43,6 +43,7 @@ int main() {
     app->publishPlaylist();
     app->page.store(7);
     app->playlistSelected.store(parent);
+    app->selectedInsertAutomationClip = 1;
     app->playlistCursorBar.store(4);
     press(SurfaceButton::TopRight);
     check(app->arrangerAutomationCopy && app->arrangerAutomationCopy->lanes.size() == 2 &&

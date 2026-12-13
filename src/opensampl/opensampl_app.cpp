@@ -14233,7 +14233,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[0] = "K1 MOVE"; shifted[0].clear();
             controls[1] = "K2 POINT"; shifted[1] = "S: DELETE PT";
             controls[2] = "K3 TRIM END";
-            controls[3] = "B1 -"; controls[4] = "B2 -"; controls[5] = "B3 -";
+            // Automation focus changes the knobs and Shift+B2. A selected
+            // parent clip still owns the unshifted Move and Copy buttons.
+            controls[3] = allowsPattern(arrangerTrackType(playlistTrack.load())) ? "B1 ADD" : "B1 -";
+            controls[4] = activeClip ? (playlistMoving.load() ? "B2 DROP" : "B2 MOVE") : "B2 -";
+            controls[5] = activeClip ? "B3 COPY" : "B3 -";
             shifted[4] = "S: NEXT AUTO";
         } else if (playlistTrack.load() >= arrangerTrackCount && !knobFxLaneSelected && !flexerLaneSelected) {
             controls[0] = "K1 -"; shifted[0].clear();
@@ -14331,6 +14335,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 hint = key + (shortcut ? " SHIFT" : " " + hint);
             }
             if (hint.isEmpty()) hint = action.isNotEmpty() && action != "-" ? key : "";
+            if (pg == 7 && i >= 3 && !shiftedAction && !noteRepeatActive() &&
+                action.isNotEmpty() && action != "-") hint = key;
             if (pg == 5 && !noteRepeatActive()) {
                 if (i == 0 || i == 2) hint = key; // The action row conveys preview state.
                 if (i == 1) hint = browserForAudioTrack.load() ? "PAD 8 ROOT" : "S+PAD PITCH";
