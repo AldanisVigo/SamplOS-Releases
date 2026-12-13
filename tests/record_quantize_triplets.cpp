@@ -61,4 +61,13 @@ int main() {
     app = std::make_unique<OpenSamplApp>(nullptr, root);
     check(app->loadProjectFile(file) && app->recordGridTicks.load() == eighthTriplet &&
           app->lastRecordGridTicks == eighthTriplet, "restore the selection and last division");
+    check(app->levelsPitchScale.load() == 14, "legacy projects default to the Chromatic Pitch layout");
+    app->levelsPitchScale.store(1);
+    app->projectNameDraft = "Pitch Scale";
+    check(app->saveProject(), "save the Pitch scale with triplet timing");
+    const auto scaleProject = app->projectCurrentFile;
+    check(scaleProject.loadFileAsString().startsWith("OPENSAMPL 71"), "identify a saved Pitch scale");
+    app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->loadProjectFile(scaleProject) && app->levelsPitchScale.load() == 1 &&
+          app->recordGridTicks.load() == eighthTriplet, "restore the Pitch scale and keep triplet timing");
 }

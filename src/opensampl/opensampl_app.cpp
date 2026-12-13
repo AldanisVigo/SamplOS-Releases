@@ -299,6 +299,12 @@ int levelScaleSemitone(int scaleIndex, int padIndex) {
     const int degree = std::clamp(padIndex, 0, 15);
     return (degree / scale.count) * 12 + scale.semitones[degree % scale.count];
 }
+int levelPitchOffset(const opensampl_scales::LevelScale& scale, int pad) {
+    // Pitch is centered on Pad 4. Negative degrees come from the octave below.
+    const int degree = pad - 3;
+    const int index = (degree % scale.count + scale.count) % scale.count;
+    return (degree - index) / scale.count * 12 + scale.semitones[index];
+}
 namespace harmony = opensampl_harmony;
 constexpr int legacyProgressionCount = 192;
 constexpr int harmonyGenreCount = int(std::size(harmony::genres));
@@ -2945,8 +2951,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             {0,7,12,-1},{0,3,7,12},{0,4,7,12},{0,5,9,-1},
             {0,3,6,9},{0,4,7,10},{0,3,7,11},{0,5,7,10}
         };
-        if (mode == 0) schedule(0, 60 + 12 * levelsOctave.load(std::memory_order_relaxed) + key - 3,
-                                fullLevelEnabled.load(std::memory_order_relaxed) ? 127 : velocity, -1);
+        if (mode == 0) {
+            const auto& scale = levelScales[levelsPitchScale.load(std::memory_order_relaxed)];
+            schedule(0, 60 + root + 12 * levelsOctave.load(std::memory_order_relaxed) + levelPitchOffset(scale, key),
+                     fullLevelEnabled.load(std::memory_order_relaxed) ? 127 : velocity, -1);
+        }
         else if (mode == 1) schedule(0, 60, 8 + key * 119 / 15, -1);
         else if (mode == 2) {
             // Ratchet is a momentary roll. The per-frame audio scheduler below
@@ -10459,17 +10468,20 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         swingPercent.store(midi_grid::straight_swing + (int(event.input.value) * range + 63) / 127);
         return;
     }
-    // 16 Levels: K1 selects root; K2 selects the scale on the Scales page.
+    // 16 Levels: K1 selects root; K2 selects the scale in Pitch, Scales and Arpeggiator.
     // Controls are consumed here so no unrelated page parameter changes.
     if (page.load() == 9 && !event.syncing && is_control(event.input, SurfaceControl::K1)) {
         levelsRoot.store(std::clamp(int(event.input.value) * 12 / 128, 0, 11));
         return;
     }
     if (page.load() == 9 && !event.syncing && is_control(event.input, SurfaceControl::K2)) {
-        if (levelsMode.load() == 3 || levelsMode.load() == levelsArpMode)
-            levelsScale.store(selectableLevelScales[size_t(std::clamp(
+        const int mode = levelsMode.load();
+        if (mode == 0 || mode == 3 || mode == levelsArpMode) {
+            auto& scale = mode == 0 ? levelsPitchScale : levelsScale;
+            scale.store(selectableLevelScales[size_t(std::clamp(
                 int(event.input.value) * int(selectableLevelScales.size()) / 128,
                 0, int(selectableLevelScales.size()) - 1))]);
+        }
         else if (levelsMode.load() == 5) {
             const int previous = progressionGenre.load();
             const int genre = int(event.input.value) * harmonyGenreCount / 128;
@@ -11323,17 +11335,18 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     if (is_control(event.input, SurfaceControl::Wheel) && !event.syncing) {
         if (sequenceSelector.load()) sequenceSelectorBank.store((sequenceSelectorBank.load() + event.input.delta % 8 + 8) % 8);
-        else if (page.load() == 9 && levelsMode.load() == 3) {
+        else if (page.load() == 9 && (levelsMode.load() == 0 || levelsMode.load() == 3)) {
+            auto& scale = levelsMode.load() == 0 ? levelsPitchScale : levelsScale;
             const int delta = event.input.delta;
             if (shiftHeld.load()) {
                 levelsRoot.store((levelsRoot.load() + delta % 12 + 12) % 12);
             } else if (delta != 0) {
                 const auto current = std::find(selectableLevelScales.begin(), selectableLevelScales.end(),
-                                               levelsScale.load());
+                                               scale.load());
                 const int index = current == selectableLevelScales.end() ?
                     (delta > 0 ? -1 : int(selectableLevelScales.size())) :
                     int(current - selectableLevelScales.begin());
-                levelsScale.store(selectableLevelScales[size_t(std::clamp(
+                scale.store(selectableLevelScales[size_t(std::clamp(
                     index + delta, 0, int(selectableLevelScales.size()) - 1))]);
             }
         }
@@ -14417,13 +14430,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         // Advertise the actual knob mappings for the selected mode.
         controls[0] = "K1 ROOT";
         const bool arpScreen = levelsMode.load() == levelsArpMode;
-        controls[1] = (levelsMode.load(std::memory_order_relaxed) == 3 || arpScreen) ? "K2 SCALE" : (levelsMode.load() == 5 ? "K2 GENRE" : "K2 MAJ/MIN");
+        const bool scaleControls = levelsMode.load() == 0 || levelsMode.load() == 3 || arpScreen;
+        controls[1] = scaleControls ? "K2 SCALE" : (levelsMode.load() == 5 ? "K2 GENRE" : "K2 MAJ/MIN");
         controls[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5 || arpScreen) ? "K3 OCTAVE" : "K3 -";
         controls[3] = levelsMode.load() == 5 ? "B1 STRUM" : "B1 BACK";
         controls[4] = "B2 -";
         controls[5] = "B3 -";
         shifted[0] = "KEY";
-        shifted[1] = (levelsMode.load(std::memory_order_relaxed) == 3 || arpScreen) ? "19 SCALES" : (levelsMode.load() == 5 ? "16 GENRES" : "TONALITY");
+        shifted[1] = scaleControls ? "19 SCALES" : (levelsMode.load() == 5 ? "16 GENRES" : "TONALITY");
         shifted[2] = (levelsMode.load(std::memory_order_relaxed) == 0 || levelsMode.load(std::memory_order_relaxed) == 3 || levelsMode.load(std::memory_order_relaxed) == 4 || levelsMode.load(std::memory_order_relaxed) == 5 || arpScreen) ? "OCT " + juce::String(levelsOctave.load() >= 0 ? "+" : "") + juce::String(levelsOctave.load()) : "UNASSIGNED";
         shifted[3] = levelsMode.load() == 5 ? "S: BACK" : "";
         shifted[4] = "";
@@ -14589,7 +14603,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const int source = std::clamp(levelsSourcePad.load(), 0, 127);
         const int root = std::clamp(levelsRoot.load(),0,11);
         const bool isMinor = levelsMinor.load();
-        const auto& selectedScale = levelScales[std::clamp(levelsScale.load(),0,levelScaleCount-1)];
+        const auto& selectedScale = levelScales[mode == 0 ? levelsPitchScale.load() : levelsScale.load()];
         const auto instrument = std::atomic_load(&sequenceInstruments[size_t(activePattern.load())]);
         text("16 LEVELS / " + juce::String(modes[mode]), 9, 68, 302, 15, 12, accent);
         const int genre = progressionGenre.load(), progressionEntry = progressionIndex.load();
@@ -14599,7 +14613,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                  ? juce::String(progression.name) + "  |  " + category.name + "  " +
                    juce::String(progressionEntry + 1) + "/" + juce::String(category.count) +
                    "  KEY " + roots[root]
-                 : (mode == 3 || arpScreen)
+                 : (mode == 0 || mode == 3 || arpScreen)
                     ? juce::String(roots[root]) + "  /  " + selectedScale.name
                  : instrument
                     ? instrumentDisplayName(*instrument) + "   /   SEQ " + juce::String(activePattern.load() + 1)
@@ -14619,7 +14633,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 hasChord ? panel : juce::Colour(0xff1b2027));
             juce::String value;
             if (mode == 0) {
-                const int offset = i - 3;
+                const int offset = levelPitchOffset(selectedScale, i);
                 value = offset == 0 ? "ROOT" : (offset > 0 ? "+" : "") + juce::String(offset) + " ST";
             } else if (mode == 1) value = juce::String(8 + i * 119 / 15);
             else if (mode == 2) value = juce::String(ratchets[i]) + " HITS";
@@ -17877,7 +17891,9 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return &found->second;
     };
     const bool savesTripletGrid = recordGridTicks.load() < 0 || lastRecordGridTicks < 0;
-    const bool savesManualTuning = savesTripletGrid || std::any_of(savedManualChops.begin(), savedManualChops.end(),
+    const int savedPitchScale = levelsPitchScale.load();
+    const bool savesPitchScale = savedPitchScale != selectableLevelScales.front();
+    const bool savesManualTuning = savesTripletGrid || savesPitchScale || std::any_of(savedManualChops.begin(), savedManualChops.end(),
         [&](const auto& entry) {
             const auto [sequence, pad] = entry.first;
             const auto& kit = sequenceKits[size_t(sequence)];
@@ -17966,7 +17982,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesTripletGrid) out << "OPENSAMPL 70\n";
+    if (savesPitchScale) out << "OPENSAMPL 71\n";
+    else if (savesTripletGrid) out << "OPENSAMPL 70\n";
     else if (savesManualTuning) out << "OPENSAMPL 69\n";
     else if (portable) out << "OPENSAMPL 68\n";
     else if (savesLfoTiming) out << "OPENSAMPL 67\n";
@@ -18229,6 +18246,7 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         << levelsRoot.load() << ' ' << int(levelsMinor.load()) << ' ' << levelsScale.load() << ' '
         << levelsOctave.load() << ' ' << savedGenre << ' ' << savedProgression.id << ' '
         << int(progressionStrumDown.load()) << ' ' << progressionStrum.load() << '\n';
+    if (savesPitchScale) out << "LEVELS_PITCH_SCALE " << savedPitchScale << '\n';
     out << "PAD_SOLO_V1";
     for (const auto& padSolo : solo) out << ' ' << int(padSolo.load());
     out << '\n';
@@ -18454,6 +18472,7 @@ bool OpenSamplApp::resetEmptyProject() {
     activePattern.store(0);
     activeBank.store(0);
     selectedPad.store(0);
+    levelsPitchScale.store(selectableLevelScales.front());
     classicSong.clear();
     classicSongOpen.store(false);
     classicSongRow = 0;
@@ -18603,7 +18622,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 70 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 71 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -19139,6 +19158,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     }
     int loadedMetronome = 0, loadedCountIn = 0, loadedFullLevel = 0, loadedRepeat = 0, loadedInputSource = -1;
     int loadedLevelsMode = 0, loadedLevelsPad = 0, loadedRoot = 0, loadedMinor = 0, loadedLevelsScale = 0;
+    int loadedPitchScale = selectableLevelScales.front();
     int loadedOctave = 0, loadedGenre = 0, loadedProgression = 0, loadedStrumDown = 0, loadedStrum = 0;
     std::array<int, 128> loadedPadSolo {};
     if (version >= 37) {
@@ -19165,6 +19185,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             loadedProgression = progressionIndexForId(loadedGenre, loadedProgression);
             if (loadedProgression < 0) return false;
         }
+        if (version >= 71 && (!(in >> marker >> loadedPitchScale) || marker != "LEVELS_PITCH_SCALE" ||
+            std::find(selectableLevelScales.begin(), selectableLevelScales.end(), loadedPitchScale) ==
+                selectableLevelScales.end())) return false;
         if (!(in >> marker) || marker != "PAD_SOLO_V1") return false;
         for (auto& setting : loadedPadSolo)
             if (!(in >> setting) || !isFlag(setting)) return false;
@@ -19503,6 +19526,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     levelsRoot.store(loadedRoot);
     levelsMinor.store(loadedMinor != 0);
     levelsScale.store(loadedLevelsScale);
+    levelsPitchScale.store(loadedPitchScale);
     levelsOctave.store(loadedOctave);
     progressionGenre.store(loadedGenre);
     progressionIndex.store(loadedProgression);

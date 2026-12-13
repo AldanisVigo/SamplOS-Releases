@@ -11,7 +11,7 @@ class LevelsTests(unittest.TestCase):
     def test_source_pad_captured(self):
         self.assertIn('levelsSourcePad.store(selectedPad.load())',CPP)
     def test_pitch_and_velocity_event(self):
-        self.assertIn('60 + 12 * levelsOctave.load(std::memory_order_relaxed) + key - 3',CPP)
+        self.assertIn('60 + root + 12 * levelsOctave.load(std::memory_order_relaxed) + levelPitchOffset(scale, key)',CPP)
         self.assertIn('8 + key * 119 / 15',CPP)
         self.assertIn('levelGestureWrite.store(write + 1, std::memory_order_release)',CPP)
     def test_all_modes_schedule_real_audio(self):

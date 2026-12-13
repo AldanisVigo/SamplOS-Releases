@@ -1378,6 +1378,7 @@ private:
     std::atomic<int> levelsRoot {0}; // 0-11 chromatic root, adjusted by K1
     std::atomic<bool> levelsMinor {false}; // legacy major/minor choice for other modes
     std::atomic<int> levelsScale {0}; // K2 in Scales mode: shared scale library index
+    std::atomic<int> levelsPitchScale {14}; // Chromatic keeps the original Pitch layout.
     void browseProgressions(int delta);
     std::atomic<int> progressionGenre {0};
     std::atomic<int> progressionIndex {0}; // index within the active genre

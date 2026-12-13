@@ -98,6 +98,33 @@ void exerciseLiveOutput() {
         check(ports.sent.size() == total, "released pads must stop their generated notes");
     }
 
+    const auto knob = [&](SurfaceControl control, uint8_t value) {
+        const MidiEvent event{0xb0, surface_controls[size_t(control)].number, value};
+        app->surface({event, surface_input(event)});
+    };
+    const auto pitch = [&](int key) {
+        ports.sent.clear();
+        pad(key, true);
+        advance(1);
+        const auto sent = noteOns();
+        pad(key, false);
+        advance(1);
+        return sent;
+    };
+    app->levelsMode.store(0);
+    advance(1);
+    check(pitch(5) == std::vector<int>{50}, "Chromatic should retain the original Pitch layout");
+    knob(SurfaceControl::K1, 22); // D
+    knob(SurfaceControl::K2, 7);  // Major
+    check(pitch(3) == std::vector<int>{50} && pitch(5) == std::vector<int>{54},
+          "Pitch must send the selected key and major scale");
+    knob(SurfaceControl::K2, 14); // Natural Minor
+    check(pitch(5) == std::vector<int>{53} && pitch(2) == std::vector<int>{48},
+          "Pitch must send minor scale degrees above and below the root");
+    knob(SurfaceControl::K3, 75); // +1 octave
+    check(pitch(5) == std::vector<int>{65}, "Pitch must retain octave transposition");
+    knob(SurfaceControl::K1, 0);
+    knob(SurfaceControl::K3, 60);
     app->levelsMode.store(4);
     advance(1);
     ports.sent.clear();
