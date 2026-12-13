@@ -1394,6 +1394,21 @@ private:
     bool arrangerMultiCopySurface(const SurfaceEvent&);
     void closeArrangerMultiCopy();
     std::vector<uint64_t> arrangerMultiCopyCandidates() const;
+    using AutomationLaneKey = std::array<int, 3>; // Track, insert slot, parameter.
+    struct ArrangerAutomationCopy {
+        struct Lane { AutomationLaneKey key; bool selected = false; };
+        std::vector<uint64_t> clips;
+        int64_t destination = 0;
+        bool group = false;
+        int focus = 0;
+        std::vector<Lane> lanes;
+        juce::String error;
+    };
+    std::optional<ArrangerAutomationCopy> arrangerAutomationCopy;
+    void requestArrangerCopy(const std::vector<uint64_t>& clips, int64_t destination, bool group);
+    bool finishArrangerCopy(ArrangerAutomationCopy&);
+    bool arrangerAutomationCopySurface(const SurfaceEvent&);
+    void drawArrangerAutomationCopy(juce::Graphics&);
     int manualArrangerRecordSequence = -1;
     void selectArrangerClip(uint64_t id);
     std::atomic<int> editStep {0};

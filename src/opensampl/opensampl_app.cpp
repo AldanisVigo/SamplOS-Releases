@@ -8086,6 +8086,7 @@ void OpenSamplApp::recordPadNote(unsigned pad, int pitch, unsigned velocity, ope
 }
 
 void OpenSamplApp::closeArrangerMultiCopy() {
+    arrangerAutomationCopy.reset();
     arrangerMultiCopyOpen = false;
     arrangerMultiCopyFocus = 0;
     arrangerMultiCopyClips.clear();
@@ -8168,14 +8169,7 @@ bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
     } else if (is_button(event.input, SurfaceButton::TopRight)) {
         if (arrangerMultiCopyClips.empty()) { arrangerMultiCopyStatus = "PUSH TO SELECT CLIPS"; return true; }
         const auto destination = int64_t(playlistCursorBar.load()) * projectBarTicks();
-        auto copies = playlist.duplicateGroup(arrangerMultiCopyClips, destination);
-        if (copies.empty()) arrangerMultiCopyStatus = "DESTINATION OCCUPIED";
-        else {
-            arrangerMultiCopyClips = std::move(copies);
-            arrangerMultiCopyFocus = 0;
-            arrangerMultiCopyStatus = "COPIED " + juce::String(int(arrangerMultiCopyClips.size())) + " CLIPS";
-            publishPlaylist();
-        }
+        requestArrangerCopy(arrangerMultiCopyClips, destination, true);
     }
     return true;
 }
@@ -8189,6 +8183,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             recoveryAction = RecoveryAction::Discard;
         return;
     }
+    if (arrangerAutomationCopySurface(event)) return;
     if (exportOptionsOpen.load()) {
         if (is_button(event.input, SurfaceButton::Shift)) shiftHeld.store(event.input.pressed);
         if (!event.input.pressed) return;
@@ -12076,10 +12071,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             }
         } else {
             if (shiftHeld.load()) playlistMode.store(true); // Arranger playback is automatic; no manual mode toggle.
-            else if (selected) {
-                const auto id = playlist.duplicate(selected, at);
-                if (id) { playlistSelected.store(id); publishPlaylist(); }
-            }
+            else if (selected) requestArrangerCopy({selected}, at, false);
         }
     }
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 3) {
@@ -13019,6 +13011,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawDrumIconPicker(g);
         return;
     }
+    if (arrangerAutomationCopy && page.load() == 7) { drawArrangerAutomationCopy(g); return; }
     if (sectionEditorOpen) { drawSectionEditor(g); return; }
     if (timingEditor != TimingEditor::Closed) {
         drawTimingMarkerEditor(g);

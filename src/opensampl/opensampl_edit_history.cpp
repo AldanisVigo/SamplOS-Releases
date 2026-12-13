@@ -607,7 +607,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
                levelRecordRead.load() == levelRecordWrite.load();
     };
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
-    if (historyScreen && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && normalizeConfirmPad < 0 && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
+    if (historyScreen && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && normalizeConfirmPad < 0 && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
         generateStage == GenerateStage::Closed &&
         !settingsOpen && rollingStage == RollingStage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
         event.input.pressed && (undo || redo) && !isInsertReorderGesture(event)) {

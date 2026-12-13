@@ -19,7 +19,7 @@ bool OpenSamplApp::canMouseEditArranger() const {
     return page.load() == 7 && !studioMode.load() && displayLayout.load() == DisplayLayout::Page &&
         canDeleteArrangerTrack() && !shutdownInProgress && !recoveryPrompt.load() &&
         deviceDialog == DeviceDialog::None && !sdDiskPaused.load() && !sectionEditorOpen &&
-        !pendingArrangerPlacement && !automationEditorOpen && !arrangerMultiCopyOpen &&
+        !pendingArrangerPlacement && !automationEditorOpen && !arrangerMultiCopyOpen && !arrangerAutomationCopy &&
         !arrangerCutTool && !playlistTrackTypeEditing.load() && !arrangerLoopEditing.load() &&
         !playlistLoopEditing.load() && !playlistMoving.load() && !knobFxOpen.load() && !flexerOpen.load() &&
         !classicSongOpen.load() && !projectOperationVisible.load() && !exportOptionsOpen.load();

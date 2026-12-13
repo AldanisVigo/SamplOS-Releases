@@ -102,6 +102,15 @@ build/levels-ratchet-recording: build/obj/tests/levels_ratchet_recording.o $(fil
 
 -include build/obj/tests/levels_ratchet_recording.d
 
+build/obj/tests/arranger_automation_copy.o: tests/arranger_automation_copy.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/arranger-automation-copy: build/obj/tests/arranger_automation_copy.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/arranger_automation_copy.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

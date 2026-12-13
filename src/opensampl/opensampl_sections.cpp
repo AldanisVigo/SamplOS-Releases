@@ -2,7 +2,9 @@
 #include "opensampl/display_type.h"
 #include "opensampl/opensampl_app.h"
 #include "opensampl/popup_style.h"
+#include "opensampl/shared_arranger_fx_parameters.h"
 #include <tuple>
+#include <set>
 
 namespace {
 using Tick = int64_t;
@@ -305,4 +307,206 @@ void OpenSamplApp::drawSectionEditor(juce::Graphics& g) {
          166, 12.f, ink);
     text(sectionEditConfirm ? "B1 CANCEL                               B3 CONFIRM" :
          "B1 BACK           B2 FIELD           B3 REVIEW", 202, 12.f, accent);
+}
+
+namespace {
+template <typename Item>
+auto automationKey(const Item& item) {
+    return std::array<int, 3>{item.channel, item.slot, item.parameter};
+}
+}
+
+void OpenSamplApp::requestArrangerCopy(const std::vector<uint64_t>& clips, int64_t destination, bool group) {
+    ArrangerAutomationCopy copy;
+    copy.clips = clips;
+    copy.destination = destination;
+    copy.group = group;
+    std::set<AutomationLaneKey> keys;
+    for (const auto id : clips) {
+        const auto* parent = playlist.find(id);
+        if (!parent) continue;
+        for (const auto& region : insertAutomationClips) {
+            if (region.channel == parent->track && parent->position < region.end &&
+                region.start < parent->position + parent->length) keys.insert(automationKey(region));
+        }
+    }
+    for (const auto& key : keys) copy.lanes.push_back({key});
+    if (!copy.lanes.empty()) arrangerAutomationCopy = std::move(copy);
+    else if (!finishArrangerCopy(copy) && group) arrangerMultiCopyStatus = copy.error;
+}
+
+bool OpenSamplApp::finishArrangerCopy(ArrangerAutomationCopy& copy) {
+    const auto fail = [&](const char* error) {
+        copy.error = error;
+        return false;
+    };
+    Tick origin = INT64_MAX;
+    std::map<int, std::vector<std::pair<Tick, Tick>>> ranges;
+    for (const auto id : copy.clips) {
+        const auto* parent = playlist.find(id);
+        if (!parent) return fail("SOURCE CLIP CHANGED");
+        origin = std::min(origin, parent->position);
+        if (parent->length > INT64_MAX - parent->position) return fail("CLIP OUT OF RANGE");
+        ranges[parent->track].emplace_back(parent->position, parent->position + parent->length);
+    }
+    if (copy.clips.empty() || copy.destination < 0) return fail("NO COPY DESTINATION");
+    const auto shift = copy.destination - origin;
+    for (auto& entry : ranges) {
+        auto& spans = entry.second;
+        std::sort(spans.begin(), spans.end());
+        size_t used = 0;
+        for (size_t index = 0; index < spans.size(); ++index) {
+            const auto span = spans[index];
+            if (used && span.first <= spans[used - 1].second)
+                spans[used - 1].second = std::max(spans[used - 1].second, span.second);
+            else spans[used++] = span;
+        }
+        spans.resize(used);
+    }
+    std::vector<InsertAutomationClip> regions;
+    std::map<std::pair<AutomationLaneKey, Tick>, InsertAutomationPoint> points;
+    auto nextId = nextInsertAutomationClipId;
+    const auto pointTick = [](const auto& point) { return point.tick; };
+    for (const auto& lane : copy.lanes) {
+        if (!lane.selected) continue;
+        const auto track = ranges.find(lane.key[0]);
+        if (track == ranges.end()) return fail("SOURCE CLIP CHANGED");
+        std::vector<InsertAutomationPoint> source;
+        for (const auto& point : insertAutomationPoints)
+            if (automationKey(point) == lane.key) source.push_back(point);
+        std::stable_sort(source.begin(), source.end(), [&](const auto& a, const auto& b) { return a.tick < b.tick; });
+        for (const auto& region : insertAutomationClips) {
+            if (automationKey(region) != lane.key) continue;
+            const auto [sourceBegin, sourceEnd] = pointRange(source, region.start, region.end, pointTick);
+            const bool interpolate = region.slot == mixerAutomationSlot ? region.parameter < Mute :
+                !(region.parameter == 3 && arrangerChannelFxType[size_t(region.channel)][region.slot].load() ==
+                    opensampl_fx::arrangerPitchEffect);
+            for (const auto& span : track->second) {
+                const Tick begin = std::max(span.first, region.start);
+                const Tick end = std::min(span.second, region.end);
+                if (begin >= end || sourceBegin == sourceEnd) continue;
+                if ((shift > 0 && end > INT64_MAX - shift) || nextId == UINT64_MAX)
+                    return fail("AUTOMATION OUT OF RANGE");
+                const auto [first, last] = pointRange(source, begin, end, pointTick);
+                if (first == last && first == sourceBegin) continue;
+                auto dest = region;
+                dest.id = nextId++;
+                dest.start = begin + shift;
+                dest.end = end + shift;
+                const auto occupied = [&](const auto& existing) {
+                    return automationKey(existing) == lane.key && dest.start < existing.end && existing.start < dest.end;
+                };
+                if (std::any_of(insertAutomationClips.begin(), insertAutomationClips.end(), occupied))
+                    return fail("AUTOMATION DESTINATION OCCUPIED");
+                regions.push_back(dest);
+                const auto add = [&](InsertAutomationPoint point) {
+                    point.tick += shift;
+                    points.insert_or_assign({lane.key, point.tick}, point);
+                };
+                const auto boundary = [&](Tick tick, auto after) {
+                    if (after == sourceBegin) return;
+                    auto point = *std::prev(after);
+                    if (interpolate && after != sourceEnd)
+                        point.value += (after->value - point.value) * float(tick - point.tick) /
+                            float(after->tick - point.tick);
+                    point.tick = tick;
+                    add(point);
+                };
+                if (begin > region.start && (first == last || first->tick != begin)) boundary(begin, first);
+                for (auto it = first; it != last; ++it) add(*it);
+                if (end < region.end && interpolate && end - 1 > begin &&
+                    (last == first || std::prev(last)->tick != end - 1)) boundary(end - 1, last);
+                if (insertAutomationClips.size() + regions.size() > maxEvents ||
+                    insertAutomationPoints.size() + points.size() > maxEvents)
+                    return fail("AUTOMATION LIMIT REACHED");
+            }
+        }
+    }
+
+    if (copy.group) {
+        auto copies = playlist.duplicateGroup(copy.clips, copy.destination);
+        if (copies.empty()) return fail("DESTINATION OCCUPIED");
+        arrangerMultiCopyClips = std::move(copies);
+        arrangerMultiCopyFocus = 0;
+        arrangerMultiCopyStatus = "COPIED " + juce::String(int(arrangerMultiCopyClips.size())) + " CLIPS";
+    } else {
+        const auto id = playlist.duplicate(copy.clips.front(), copy.destination);
+        if (!id) return fail("CANNOT COPY CLIP");
+        playlistSelected.store(id);
+    }
+    insertAutomationClips.insert(insertAutomationClips.end(), regions.begin(), regions.end());
+    for (const auto& point : points) insertAutomationPoints.push_back(point.second);
+    nextInsertAutomationClipId = nextId;
+    publishPlaylist();
+    return true;
+}
+
+bool OpenSamplApp::arrangerAutomationCopySurface(const SurfaceEvent& event) {
+    if (!arrangerAutomationCopy || page.load() != 7) return false;
+    if (is_button(event.input, SurfaceButton::Shift)) {
+        shiftHeld.store(event.input.pressed);
+        return true;
+    }
+    if (is_button(event.input, SurfaceButton::Stop)) {
+        if (event.input.pressed) arrangerAutomationCopy.reset();
+        return false;
+    }
+    const auto kind = event.midi.status & 0xf0;
+    if (event.pad >= 0 && (kind == 0x80 || (kind == 0x90 && !event.midi.value))) return false;
+    if (is_control(event.input, SurfaceControl::MainVolume)) return false;
+    auto& copy = *arrangerAutomationCopy;
+    if (is_control(event.input, SurfaceControl::Wheel) && !event.syncing) {
+        copy.focus = std::clamp(copy.focus + event.input.delta, 0, int(copy.lanes.size()) - 1);
+    } else if (event.input.pressed) {
+        if (is_button(event.input, SurfaceButton::TopLeft)) arrangerAutomationCopy.reset();
+        else if (is_button(event.input, SurfaceButton::WheelPush)) {
+            auto& lane = copy.lanes[size_t(copy.focus)];
+            lane.selected = !lane.selected;
+            copy.error.clear();
+        } else if (is_button(event.input, SurfaceButton::TopMiddle)) {
+            const bool select = std::any_of(copy.lanes.begin(), copy.lanes.end(), [](const auto& lane) { return !lane.selected; });
+            for (auto& lane : copy.lanes) lane.selected = select;
+            copy.error.clear();
+        } else if (is_button(event.input, SurfaceButton::TopRight) && finishArrangerCopy(copy)) {
+            arrangerAutomationCopy.reset();
+        }
+    }
+    return true;
+}
+
+void OpenSamplApp::drawArrangerAutomationCopy(juce::Graphics& g) {
+    const auto& copy = *arrangerAutomationCopy;
+    const auto text = [&](const juce::String& label, int y, float size, juce::Colour color) {
+        g.setColour(color);
+        g.setFont(juce::Font(opensampl_display::type(size)));
+        g.drawFittedText(label, 18, y, 284, 20, juce::Justification::centredLeft, 1);
+    };
+    opensampl_popup::screen(g);
+    opensampl_popup::card(g, {7.f, 8.f, 306.f, 224.f});
+    const auto ink = opensampl_popup::ink, accent = opensampl_popup::accent;
+    text("Copy Automation", 15, 19.f, ink);
+    text("Choose lanes to include with the clip copy", 40, 12.f, ink);
+    constexpr int rows = 5;
+    const int count = int(copy.lanes.size());
+    const int first = std::clamp(copy.focus - rows + 1, 0, std::max(0, count - rows));
+    constexpr const char* mixerLabels[] = {"Volume", "Pan", "Mute", "Solo"};
+    for (int i = first; i < std::min(count, first + rows); ++i) {
+        const auto& lane = copy.lanes[size_t(i)];
+        const auto [track, slot, parameter] = lane.key;
+        juce::String label;
+        if (slot == mixerAutomationSlot) label = mixerLabels[parameter];
+        else {
+            const auto effect = opensampl_fx::normalizeArrangerEffect(arrangerChannelFxType[size_t(track)][size_t(slot)].load());
+            const auto parameterLabel = parameter < opensampl_fx::arrangerParameterCount(effect)
+                ? juce::String(opensampl_fx::arrangerAutomationParameterName(effect, parameter))
+                : "Parameter " + juce::String(parameter + 1);
+            label = "FX " + juce::String(slot + 1) + " " + opensampl_fx::arrangerEffectName(effect) +
+                " / " + parameterLabel;
+        }
+        text(juce::String(lane.selected ? "[x] " : "[ ] ") + "Track " + juce::String(track + 1) + "  " + label,
+             62 + (i - first) * 21, 13.f, i == copy.focus ? accent : ink);
+    }
+    text(copy.error.isNotEmpty() ? copy.error :
+         "PUSH TO TOGGLE   " + juce::String(copy.focus + 1) + "/" + juce::String(count), 174, 12.f, ink);
+    text("B1 CANCEL     B2 ALL / NONE     B3 COPY", 202, 12.f, accent);
 }

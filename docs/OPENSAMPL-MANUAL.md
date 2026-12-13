@@ -859,7 +859,7 @@ Move the cursor to the track and bar you want to edit, then push the encoder to 
 ### Move, nudge, copy and delete clips
 Push over a clip to select it. Press B2 to grab it, then turn the encoder to change bars or hold SHIFT and turn to move to a compatible track. Press B2 or push to drop. Minus and Plus nudge in smaller steps using TC, or 1/16 when TC is off.
 
-To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
+To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). When automation on the same track overlaps the clip, B3 opens **Copy Automation**. Turn the encoder to highlight a lane, then push it to toggle that lane. **B2** selects or clears all lanes. **B3** copies the clip with the checked lanes, or the clip alone if none are checked. **B1** cancels. The copy includes the portion of each selected lane that falls within the source clip. If a checked lane already has automation at the destination, uncheck that lane or cancel and choose another destination. This also works in Multi Copy. Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
 
 ### Arranger Multi Copy screen
 ![Multi Copy highlights selected clips across tracks.](manual-images/arranger-multicopy.png)
