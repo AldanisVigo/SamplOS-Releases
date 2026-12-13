@@ -130,11 +130,16 @@ int main() {
     app->arrangerTrackMidiArmed[0].store(true);
     app->arrangerTrackMidiArmed[1].store(true);
     check(app->hasArmedMidiInputs(), "MIDI inputs should arm independently of the cursor track");
-    app->playing.store(true);
-    app->recording.store(true);
-    app->routedInputTake.store(1);
+    const auto press = [&](SurfaceButton button) {
+        app->surface(SurfaceEvent{{}, {SurfaceInput::Kind::Button, uint8_t(button), true}});
+    };
+    press(SurfaceButton::SeqRecord);
+    check(app->playing.load() && app->recording.load() && app->routedInputTake.load() != 0,
+          "SEQ REC must start a routed take from the Arranger with armed tracks");
     app->midiAbsoluteTick.store(48);
     send(usb, 0x90, 61, 100);
+    app->playlistTrack.store(5);
+    send(usb, 0x90, 64, 95);
     send(usb, 0x91, 65, 80);
     send(usb, 0x92, 69, 75);
     const auto routedVoice = [&](int note, int track) {
@@ -145,11 +150,15 @@ int main() {
     };
     check(routedVoice(61, 0), "the monitored MIDI channel must play its routed track");
     check(!routedVoice(65, 1), "the armed channel with monitoring off must be silent");
-    check(app->routedInputWrite.load() == 2, "exactly the two armed channels should record");
+    check(app->routedInputWrite.load() == 3, "only the three notes on armed channels should record");
     app->midiRenderTick.fetch_add(96);
     send(usb, 0x80, 61, 0);
     send(usb, 0x81, 65, 0);
-    check(!routedVoice(61, 0), "the routed note-off must release the monitored voice");
+    check(!routedVoice(61, 0) && routedVoice(64, 0),
+          "releasing one chord tone must leave the other monitored tone held");
+    press(SurfaceButton::Stop);
+    check(!app->recording.load() && app->routedInputTake.load() == 0, "STOP must close the routed take");
+    app->renderExternalMidi(false);
     app->serviceRoutedMidiInput();
     std::array<int, 2> recordedPatterns{{-1, -1}};
     for (const auto& clip : app->playlist.clips())
@@ -165,7 +174,12 @@ int main() {
               midi_grid::sampler_pitch_for_note(0, note->pitch) == (track ? 65 : 61),
               "each recorded clip must store the correct pitch and duration");
     }
-    check(app->playlistTrack.load() == 4, "recording multiple tracks must preserve arranger focus");
+    const auto heldTone = std::find_if(app->midiEditor.notes.begin(), app->midiEditor.notes.end(), [&](const auto& n) {
+        return n.pattern == recordedPatterns[0] && midi_grid::sampler_pitch_for_note(0, n.pitch) == 64;
+    });
+    check(heldTone != app->midiEditor.notes.end() && heldTone->durationMicro == 96,
+          "stopping the take must finalize a still-held chord tone on its original track");
+    check(app->playlistTrack.load() == 5, "recording multiple tracks must preserve arranger focus");
 
     app->playing.store(false);
     app->recording.store(false);

@@ -40,4 +40,33 @@ int main() {
     std::atomic_store(&app->previewPublished, std::shared_ptr<const OpenSamplApp::PreviewVoice>{});
     app->mixBrowserPreview(output.data(), audio_frames);
     check(output[0] > 500000000 && output[32] == 0, "canceling a preview must ramp to silence");
+
+    const auto checkLiveTrigger = [&](bool external) {
+        auto player = std::make_unique<OpenSamplApp>();
+        player->master.store(1.f);
+        player->slots[0].attack.store(0.f);
+        std::atomic_store(&player->slots[0].sample, std::shared_ptr<const OpenSamplApp::Sample>(sample));
+        if (external) {
+            const MidiPortInfo usb{"hw:4,0,0", "MPC Sample", "MPC Sample MIDI", "MIDI Gadget", true, true, false};
+            MidiPacket note;
+            note.size = 3;
+            note.bytes[0] = 0x90;
+            note.bytes[1] = 60;
+            note.bytes[2] = 127;
+            player->midi(usb, note);
+        } else {
+            player->surface(SurfaceEvent{{0x99, 36, 127}, {}, 0});
+        }
+
+        AudioBlock silence{}, played{};
+        player->render(silence, played);
+        const auto first = std::find_if(played.begin(), played.end(), [](int32_t frame) { return frame != 0; });
+        check(first != played.end(), "the live note must reach the audio output");
+        check(played[0] == 0 && std::abs(int64_t(*first)) < 100000000,
+              "a live note must ramp into a sample with a nonzero first frame");
+        check(std::any_of(first, played.end(), [](int32_t frame) { return frame > 150000000; }),
+              "the onset ramp must reach the audible sample level");
+    };
+    checkLiveTrigger(false);
+    checkLiveTrigger(true);
 }

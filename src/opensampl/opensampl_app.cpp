@@ -4745,8 +4745,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const float env = voice.nativeKeygroup ? keygroupAmplitude : opensampl_sample_pad::envelopeLevel(
                     ageSeconds, attack, sound ? sound->decay : control.decay,
                     sound ? sound->sustain : control.sustain);
-                const float onset = voice.nativeKeygroup || voice.sequenced ? 1.f :
-                    opensampl_sample_pad::liveOnsetGain(ageSeconds, attack);
+                const bool liveOnset = !voice.sequenced || voice.externalNote >= 0;
+                const float onset = liveOnset && !voice.nativeKeygroup ?
+                    opensampl_sample_pad::liveOnsetGain(ageSeconds, attack) : 1.f;
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
                 const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
                 const float release = sound ? sound->release : control.release;
