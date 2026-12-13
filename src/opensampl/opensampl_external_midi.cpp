@@ -119,8 +119,9 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
         if (arranger && arrangerLoopEnabled.load(std::memory_order_relaxed) &&
             levelsRecordClipStart.load(std::memory_order_relaxed) + timing.tick >= arrangerLoopEndTick())
             timing = {int(position), 0};
-        const int recordedPitch = instrument ? event.note :
-            event.channel == 9 && event.note >= 36 && event.note <= 51 ? midi_grid::drum_key_for_pad(pad) : pitch;
+        // Sample strikes use the same pitch relative to middle C as
+        // 16 Levels. The recording queue applies the lane's drum key.
+        const int recordedPitch = pitch;
         levelRecorded[output % levelRecordCapacity] = {
             pad, recordedPitch, event.velocity, timing.tick, pattern, 256, clip, false,
             midiRenderTick.load(std::memory_order_relaxed) + uint64_t(timing.forward),

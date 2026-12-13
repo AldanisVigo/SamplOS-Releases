@@ -93,6 +93,15 @@ build/record-quantize-triplets: build/obj/tests/record_quantize_triplets.o $(fil
 
 -include build/obj/tests/record_quantize_triplets.d
 
+build/obj/tests/external_midi_recording.o: tests/external_midi_recording.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/external-midi-recording: build/obj/tests/external_midi_recording.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/external_midi_recording.d
+
 build/obj/tests/levels_ratchet_recording.o: tests/levels_ratchet_recording.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@

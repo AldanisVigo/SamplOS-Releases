@@ -1723,9 +1723,10 @@ void OpenSamplApp::finishVoiceRecording(Voice& voice) {
     if (voice.synthRecordOnset < 0) return;
     const unsigned write = levelRecordWrite.load(std::memory_order_relaxed);
     if (write - levelRecordRead.load(std::memory_order_acquire) < levelRecordCapacity) {
+        const int tempo = voice.synthRecordClip ? bpm.load(std::memory_order_relaxed) :
+            tempoForSequence(voice.synthRecordPattern);
         const int duration = std::max(1, int((voice.age - voice.synthRecordAge) *
-            (double(std::max(30, bpm.load(std::memory_order_relaxed))) * 1024.0 /
-            (60.0 * double(audio_rate)))));
+            (double(std::max(30, tempo)) * 1024.0 / (60.0 * double(audio_rate)))));
         levelRecorded[write % levelRecordCapacity] = {int(voice.pad), voice.instrument ? voice.synthNote : voice.levelRecordPitch, 0,
             voice.synthRecordOnset, voice.synthRecordPattern, duration, voice.synthRecordClip, true};
         levelRecordWrite.store(write + 1, std::memory_order_release);

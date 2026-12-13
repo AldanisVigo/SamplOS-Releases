@@ -1595,9 +1595,11 @@ Disconnect screen viewers first. An SD boot update goes in the autorun folder on
 ## External MIDI
 
 ### Play an external keyboard
-Connect the keyboard’s MIDI Out to the MPC’s MIDI In. Select a sequence with a synth or select a sampled pad. Play the keyboard to audition it at the incoming note pitch.
+Connect the keyboard’s MIDI Out to the MPC’s MIDI In. From a computer, you can also connect the MPC with a USB-C data cable and send notes to the MPC’s MIDI port from your DAW or MIDI app. Select a sequence with a synth or select a sampled pad. The incoming note sets the audition pitch.
 
-On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when the sequence uses samples. To record, use the sequencer or arm a MIDI track in Arranger and press SEQ REC. Incoming notes follow record quantization.
+To record a sequence directly, open the Sequencer, press SEQ REC, then press PLAY. To record into the timeline, select a MIDI-capable Arranger track and press SEQ REC. Incoming notes use the active Record Quantize division.
+
+On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when the sequence uses samples. Each hit plays and records at the pad’s original pitch.
 
 ## SamplOS Remote
 

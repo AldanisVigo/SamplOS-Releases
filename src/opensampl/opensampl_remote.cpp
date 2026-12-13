@@ -536,6 +536,11 @@ void OpenSamplApp::midi(const MidiPortInfo& port, const MidiPacket& packet) {
         }
         return;
     }
+    // USB-C carries normal MIDI channel messages alongside Remote SysEx.
+    if (packet.size == 3 && packet.bytes[0] < 0xf0) {
+        receiveExternalMidi(port, packet);
+        return;
+    }
     if (legacyRemoteUnavailable() || !remoteMode.load()) return;
     Message message {};
     if (!decode(packet, message)) return;
