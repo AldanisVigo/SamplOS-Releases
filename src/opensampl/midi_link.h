@@ -99,6 +99,24 @@ private:
     std::atomic<uint64_t> pulseIndex {0}, renderOrigin {0};
 };
 
+// Save the UI choices together so the renderer never sees a partial routing edit.
+struct TrackRoute {
+    enum Mode { Global, Local, External, Both };
+    Mode mode = Global;
+    bool din = false;
+    unsigned channel = 1;
+
+    constexpr TrackRoute() = default;
+    constexpr explicit TrackRoute(unsigned packed)
+        : mode(Mode(packed & 3u)), din((packed & 4u) != 0), channel((packed >> 3) + 1) {}
+    constexpr unsigned packed() const { return unsigned(mode) + (din ? 4u : 0u) + (channel - 1) * 8u; }
+    constexpr unsigned destination() const {
+        return mode >= External ? channel + (din ? 16u : 0u) : 0u;
+    }
+    constexpr bool local() const { return mode != External; }
+    static constexpr unsigned maxPacked = 127;
+};
+
 struct NoteMessage {
     int64_t when = 0;
     unsigned generation = 0;

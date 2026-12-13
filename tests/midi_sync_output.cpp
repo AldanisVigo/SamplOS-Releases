@@ -140,6 +140,146 @@ void exerciseLiveOutput() {
     check(noteCount(false) == 4, "disabling live output must release every remaining pitch");
 }
 
+
+void exerciseArrangerRouting() {
+    using TrackRoute = opensampl_midi_link::TrackRoute;
+    juce::File root = juce::File::getSpecialLocation(juce::File::tempDirectory)
+        .getNonexistentChildFile("samplos-track-midi", "");
+    check(root.createDirectory().wasOk(), "create isolated project storage");
+    struct RemoveTestCard {
+        juce::File path;
+        ~RemoveTestCard() { path.deleteRecursively(); }
+    } cleanup{root};
+    auto app = std::make_unique<OpenSamplApp>(nullptr, root);
+    Ports ports;
+    AudioBlock in{}, out{};
+    const auto progress = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i) app->render(in, out);
+        app->midi_output(ports, App::Clock::now() + std::chrono::seconds(1));
+    };
+    const auto route = [&](int track, TrackRoute::Mode mode, bool din, unsigned channel) {
+        TrackRoute choice;
+        choice.mode = mode;
+        choice.din = din;
+        choice.channel = channel;
+        app->arrangerTrackMidi[size_t(track)].store(int(choice.packed()));
+    };
+    const auto hasPacket = [&](const std::string& address, unsigned channel, int pitch, bool down) {
+        return std::any_of(ports.sent.begin(), ports.sent.end(), [&](const auto& entry) {
+            return entry.first == address && entry.second.bytes[0] == ((down ? 0x90u : 0x80u) | (channel - 1)) &&
+                entry.second.bytes[1] == pitch;
+        });
+    };
+    const auto hasLocalVoice = [&](int track) {
+        return std::any_of(app->voices.begin(), app->voices.end(), [&](const auto& voice) {
+            return voice.active && voice.arrangerTrack == track;
+        });
+    };
+
+    app->page.store(3);
+    app->arrangerMixerOpen.store(true);
+    app->arrangerMixerChannel.store(0);
+    const auto button = [&](SurfaceButton button) {
+        const MidiEvent msg{0x90, surface_buttons[size_t(button)].number, 127};
+        return app->arrangerRoutingSurface({msg, surface_input(msg)});
+    };
+    const auto knob = [&](SurfaceControl control, uint8_t value) {
+        const MidiEvent msg{0xb0, surface_controls[size_t(control)].number, value};
+        return app->arrangerRoutingSurface({msg, surface_input(msg)});
+    };
+    app->shiftHeld.store(true);
+    check(button(SurfaceButton::TopRight), "open track Routing");
+    app->shiftHeld.store(false);
+    check(button(SurfaceButton::TopMiddle) && app->arrangerMidiRoutingOpen, "open the MIDI Routing page");
+    check(knob(SurfaceControl::K1, 64) && knob(SurfaceControl::K2, 0) && knob(SurfaceControl::K3, 8),
+          "edit playback mode, destination, and channel with the three knobs");
+    const TrackRoute edited(unsigned(app->arrangerTrackMidi[0].load()));
+    check(edited.mode == TrackRoute::External && !edited.din && edited.channel == 2, "set External Only on USB-C channel 2");
+    check(button(SurfaceButton::TopLeft) && !app->arrangerMidiRoutingOpen && button(SurfaceButton::TopLeft),
+          "return from MIDI Routing to the mixer");
+    app->page.store(7);
+    app->arrangerMixerOpen.store(false);
+    app->playlistMode.store(true);
+    app->playlistTrack.store(2);
+    app->bpm.store(120);
+    route(1,TrackRoute::Both,true,5);
+    route(2,TrackRoute::Local,false,1);
+    auto sample = std::make_shared<OpenSamplApp::Sample>();
+    sample->stereo.assign(audio_rate * 2, .15f);
+    for (int track = 0; track < 3; ++track) {
+        std::atomic_store(&app->slots[0].sample, std::shared_ptr<const OpenSamplApp::Sample>(sample));
+        app->captureSoundKit(track);
+        app->midiEditor.add(0, 60 + track, 0, 24 + track * 12, 100, track);
+        opensampl_playlist::Clip clip;
+        clip.track = track;
+        clip.source = std::to_string(track + 1);
+        check(app->playlist.add(clip) != 0, "add simultaneous Arranger clips");
+    }
+    app->publishMidi();
+    app->publishPlaylist();
+    app->midiOutRoute.store(OpenSamplApp::MidiRoute::Usb);
+    app->midiOutChannel.store(10);
+    app->playing.store(true);
+    progress(2);
+    check(hasPacket("usb", 2, 60, true) && hasPacket("din", 5, 61, true) && ports.sent.size() == 2,
+          "explicit routes must play independently and the selected Local Only track must block global output");
+    check(!hasLocalVoice(0) && hasLocalVoice(1) && hasLocalVoice(2),
+          "External Only suppresses the local voice while Both and Local Only keep theirs");
+
+    app->arrangerMuted[0].store(true);
+    ports.sent.clear();
+    progress(1);
+    check(ports.sent.size() == 1 && hasPacket("usb", 2, 60, false),
+          "muting one MIDI track must release its note without cutting the other route");
+    app->playing.store(false);
+    progress(1);
+    check(hasPacket("din", 5, 61, false), "transport stop releases remaining track notes");
+
+    app->arrangerMuted[0].store(false);
+    app->arrangerSolo[1].store(true);
+    app->arrangerSeekTick.store(0);
+    app->playing.store(true);
+    ports.sent.clear();
+    progress(2);
+    check(ports.sent.size() == 1 && hasPacket("din", 5, 61, true), "solo must filter external tracks just as it filters local tracks");
+
+    app->playing.store(false);
+    progress(1);
+    app->arrangerSolo[1].store(false);
+    route(1,TrackRoute::Both,false,2);
+    app->midiEditor.notes[1].pitch = 60;
+    app->publishMidi();
+    app->arrangerSeekTick.store(0);
+    app->playing.store(true);
+    ports.sent.clear();
+    progress(2);
+    check(ports.sent.size() == 1 && hasPacket("usb", 2, 60, true), "overlapping tracks on the same MIDI pitch must share its gate");
+    app->arrangerMuted[0].store(true);
+    progress(1);
+    check(ports.sent.size() == 1, "muting one member of a shared gate must leave the other note held");
+    app->playing.store(false);
+    progress(1);
+    check(ports.sent.size() == 2 && hasPacket("usb", 2, 60, false), "release the shared pitch when its last owner stops");
+
+    app->arrangerMuted[0].store(false);
+    check(app->moveArrangerTrack(1, 3), "reorder stopped tracks");
+    check(TrackRoute(unsigned(app->arrangerTrackMidi[3].load())).destination() == 2,
+          "a moved track must retain its MIDI route");
+    check(app->resetEmptyProject(), "reset fixture before checking project serialization");
+    check(app->arrangerTrackMidi[3].load() == 0, "a new project resets track MIDI routes");
+    route(0,TrackRoute::External,false,2);
+    route(3,TrackRoute::Both,true,5);
+    app->projectNameDraft = "Track Routing";
+    check(app->saveProject(), "save per-track MIDI routes");
+    const auto file = app->projectCurrentFile;
+    check(file.loadFileAsString().startsWith("OPENSAMPL 72"), "identify the saved track routing format");
+    app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->loadProjectFile(file) &&
+          TrackRoute(unsigned(app->arrangerTrackMidi[0].load())).destination() == 2 &&
+          TrackRoute(unsigned(app->arrangerTrackMidi[3].load())).destination() == 21 &&
+          app->arrangerTrackMidi[2].load() == 0, "project reopening must restore each route independently");
+}
+
 }
 
 int main() {
@@ -225,4 +365,5 @@ int main() {
           ports.sent[7].second.bytes[0] == 0x83, "stopping must release held external voices");
 
     exerciseLiveOutput();
+    exerciseArrangerRouting();
 }

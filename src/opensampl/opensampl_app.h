@@ -1333,14 +1333,21 @@ private:
     opensampl_midi_link::ClockInput midiClock;
     opensampl_midi_link::NoteOutput midiNoteOutput;
     // MIDI-thread transport and output state.
-    std::string midiClockAddress, midiOutAddress;
+    std::string midiClockAddress;
     int64_t midiClockResumeTick = 0;
     int midiClockResumeSong = 0;
     enum class MidiClockCommand { None, Start, Continue };
     MidiClockCommand midiClockPending = MidiClockCommand::None;
-    unsigned midiOutGeneration = 0, midiOutHardwareChannel = 1;
-    std::array<bool, 128> midiOutHeld {};
-    bool midiOutNeedsFlush = false;
+    static constexpr int arrangerTrackCount = 32;
+    struct MidiDelivery {
+        std::string address;
+        unsigned channel = 1, generation = 0;
+        std::array<bool, 128> held {};
+    };
+    std::array<MidiDelivery, arrangerTrackCount + 1> midiDelivery {};
+    std::array<opensampl_midi_link::NoteOutput, arrangerTrackCount> arrangerMidiNotes {};
+    std::array<std::atomic<unsigned>, arrangerTrackCount> arrangerMidiReady {};
+    std::array<unsigned, arrangerTrackCount> arrangerMidiRenderRoute {};
     // Audio-thread output state.
     MidiRoute midiOutRenderRoute = MidiRoute::Off;
     unsigned midiOutRenderChannel = 1, midiOutLatencyFrames = audio_frames * audio_max_periods;
@@ -1350,6 +1357,7 @@ private:
     uint64_t midiOutLiveFrame = 0;
     void receiveMidiClock(const MidiPortInfo&, const MidiPacket&, Clock::time_point);
     void serviceMidiLink(MidiOutput&, Clock::time_point);
+    bool deliverMidiNote(MidiOutput&, MidiDelivery&, unsigned note, unsigned velocity);
     void stopMidiClock();
     void stopSequencerTransport();
     // Single producer (surface) / single consumer (audio) fixed-size gesture queue.
@@ -1996,7 +2004,6 @@ private:
     std::atomic<int> playlistPixelsPerBar {33}; // SHIFT+fader: horizontal arranger zoom
     std::atomic<int> playlistVisibleTracks {4}; // fader: 2, 4, 6 or 8 arranger lanes
     // Song editor track designations (not yet persisted or rendered by arrangement engine).
-    static constexpr int arrangerTrackCount = 32;
     static constexpr int timelineTrackCount = arrangerTrackCount + 2;
     static constexpr int flexibleTrack = 3;
     static constexpr int mixerAutomationSlot = 20;
@@ -2024,7 +2031,8 @@ private:
                arrangerTrackCount + opensampl_routing::subs> arrangerSends {};
     std::array<std::atomic<float>, opensampl_routing::buses> arrangerBusGain {}, arrangerBusPan {}, arrangerBusPeakL {}, arrangerBusPeakR {};
     std::array<std::atomic<bool>, opensampl_routing::buses> arrangerBusMute {}, arrangerBusSolo {};
-    bool arrangerRoutingOpen = false;
+    bool arrangerRoutingOpen = false, arrangerMidiRoutingOpen = false;
+    std::array<std::atomic<int>, arrangerTrackCount> arrangerTrackMidi {};
     opensampl_input_fx::Chain::SidechainFrame arrangerSidechainFrame {};
     uint32_t arrangerSidechainSources = 0;
     opensampl_routing::Routing typedRouting; // audio thread snapshot for typed playback

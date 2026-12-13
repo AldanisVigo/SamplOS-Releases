@@ -100,6 +100,7 @@ void OpenSamplApp::visitEditControls(const std::function<void(std::atomic<int>&)
     visitAtoms(playlistTrackColors, integer);
     integer(motherDuckySource);
     visitAtoms(arrangerTrackOutput, integer);
+    visitAtoms(arrangerTrackMidi, integer);
     visitAtoms(arrangerSends, parameter);
     visitAtoms(arrangerBusGain, parameter);
     visitAtoms(arrangerBusPan, parameter);

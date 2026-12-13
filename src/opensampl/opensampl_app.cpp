@@ -3080,8 +3080,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         idleRepeatPhase = 0.0;
         idleRepeatTick = 0;
     }
+    const bool trackMidiActive = !exportForBlock && playlistMode.load(std::memory_order_relaxed) &&
+        playing.load(std::memory_order_relaxed) &&
+        std::any_of(arrangerTrackMidi.begin(), arrangerTrackMidi.end(), [](const auto& route) {
+            return opensampl_midi_link::TrackRoute(unsigned(route.load(std::memory_order_relaxed))).destination() != 0;
+        });
     const bool mixHasActivity = survivingVoices || startingVocal || exportForBlock || idleRepeat ||
-        (readyOut && playing.load(std::memory_order_relaxed)) || levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
+        trackMidiActive || (readyOut && playing.load(std::memory_order_relaxed)) || levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
         (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderActive));
     if (startingLooperArrangement || (mixFxStopped && !stoppedThisBlock && mixHasActivity))
         mixFxStopped = false;
@@ -3426,9 +3431,30 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool playlistModeForBlock = exportForBlock || looperArrangement || (!songClips && playlistMode.load(std::memory_order_relaxed));
     const auto midiNotesForBlock = std::atomic_load(&midiPlayback);
     const int sequenceOutTrack = playlistModeForBlock ? playlistTrack.load(std::memory_order_relaxed) : -1;
+    std::array<opensampl_midi_link::TrackRoute, arrangerTrackCount> trackMidi {};
+    uint32_t activeMidiTracks = 0;
+    const bool arrangerMidiPlaying = playlistModeForBlock && !exportForBlock && playing.load(std::memory_order_relaxed);
+    const bool anyMidiSolo = arrangerMidiPlaying && std::any_of(arrangerSolo.begin(), arrangerSolo.end(),
+        [](const auto& soloed) { return soloed.load(std::memory_order_relaxed); });
+    for (size_t track = 0; track < trackMidi.size(); ++track) {
+        auto& config = trackMidi[track];
+        config = opensampl_midi_link::TrackRoute(unsigned(arrangerTrackMidi[track].load(std::memory_order_relaxed)));
+        const bool audible = arrangerMidiPlaying && allowsPattern(arrangerTrackType(int(track))) &&
+            !arrangerMuted[track].load(std::memory_order_relaxed) &&
+            (!anyMidiSolo || arrangerSolo[track].load(std::memory_order_relaxed));
+        const unsigned destination = audible ? config.destination() : 0;
+        if (destination != arrangerMidiRenderRoute[track] || midiOutputStopped || position >= 0)
+            arrangerMidiNotes[track].reset();
+        arrangerMidiRenderRoute[track] = destination;
+        arrangerMidiReady[track].store(destination, std::memory_order_release);
+        if (destination) activeMidiTracks |= uint32_t(1) << track;
+    }
+    const auto trackPlaysLocally = [&](int track) { return track < 0 || trackMidi[size_t(track)].local(); };
     const bool sequenceOut = outRoute != MidiRoute::Off && !exportForBlock &&
         sequenceOutTrack < arrangerTrackCount && playing.load(std::memory_order_relaxed) &&
-        (sequenceOutTrack < 0 || !arrangerMuted[size_t(sequenceOutTrack)].load(std::memory_order_relaxed));
+        (sequenceOutTrack < 0 || (trackMidi[size_t(sequenceOutTrack)].mode == opensampl_midi_link::TrackRoute::Global &&
+         !arrangerMuted[size_t(sequenceOutTrack)].load(std::memory_order_relaxed) &&
+         (!anyMidiSolo || arrangerSolo[size_t(sequenceOutTrack)].load(std::memory_order_relaxed))));
     if (midiOutRenderPlaying && (!sequenceOut || sequenceOutTrack != midiOutRenderTrack))
         midiNoteOutput.releaseSequence(liveWhen);
     midiOutRenderPlaying = sequenceOut;
@@ -3437,10 +3463,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     uint64_t midiOutTick = 0;
     int midiOutDurationLimit = midi_grid::max_record_microticks;
     const auto sendSequencedNote = [&](int track, int pitch, int velocity, int duration) {
-        if (!sequenceOut || track != sequenceOutTrack ||
-            (track >= 0 && arrangerMuted[size_t(track)].load(std::memory_order_relaxed))) return;
-        midiNoteOutput.strike(pitch, velocity, midiOutTick +
-            uint64_t(std::clamp(duration, 1, midiOutDurationLimit)), midiOutWhen);
+        const auto end = midiOutTick + uint64_t(std::clamp(duration, 1, midiOutDurationLimit));
+        if (track >= 0 && (activeMidiTracks & (uint32_t(1) << track)))
+            arrangerMidiNotes[size_t(track)].strike(pitch, velocity, end, midiOutWhen);
+        else if (sequenceOut && track == sequenceOutTrack)
+            midiNoteOutput.strike(pitch, velocity, end, midiOutWhen);
     };
     const int swing = swingPercent.load(std::memory_order_relaxed);
     const bool straight = swing == midi_grid::straight_swing;
@@ -3473,9 +3500,10 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (renderedTick == repeatRenderTick && pattern == repeatedPattern && clipId == repeatClipId &&
                 !note.chop.active() && repeatedPitches[size_t(note.lane)] == note.pitch) continue;
             if (noteAtTick(note, tick, renderedTick, requestedStop)) {
-                startVoice(unsigned(note.lane), unsigned(note.velocity), true,
-                           midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length,
-                           note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop);
+                if (trackPlaysLocally(track))
+                    startVoice(unsigned(note.lane), unsigned(note.velocity), true,
+                               midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length,
+                               note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop);
                 sendSequencedNote(track, note.pitch, note.velocity,
                                   note.durationMicro > 0 ? note.durationMicro : note.length * 16);
             }
@@ -4306,11 +4334,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (midiPhase <= 0.0) {
                 const uint64_t renderedTick = midiRenderTick.fetch_add(1, std::memory_order_relaxed) + 1;
                 const int tick = midiTick.load(std::memory_order_relaxed);
-                if (sequenceOut) {
+                if (sequenceOut || activeMidiTracks) {
                     midiOutTick = renderedTick;
                     midiOutWhen = outputTime(unsigned(frame));
                     midiOutDurationLimit = std::max(1, transportLength - tick);
-                    midiNoteOutput.releaseDue(midiOutTick, midiOutWhen);
+                    if (sequenceOut) midiNoteOutput.releaseDue(midiOutTick, midiOutWhen);
+                    for (auto pending = activeMidiTracks; pending; pending &= pending - 1)
+                        arrangerMidiNotes[size_t(__builtin_ctz(pending))].releaseDue(midiOutTick, midiOutWhen);
                 }
                 if ((normalPadRepeat || syncedRatchet || arpHeld) && !exportForBlock) {
                     const int64_t absolute = midiAbsoluteTick.load(std::memory_order_relaxed);
@@ -4400,7 +4430,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         // Audio and automation tracks must never trigger drum voices;
                         // their renderers will be connected through the typed engine.
                         if (clip.track < 0 || clip.track >= int(playlistTrackTypes.size()) ||
-                            !trackNeedsSignal(clip.track)) return;
+                            (!trackNeedsSignal(clip.track) && !(activeMidiTracks & (uint32_t(1) << clip.track)))) return;
                         const int type = playlistTrackTypes[size_t(clip.track)].load(std::memory_order_relaxed);
                         if (!allowsPattern(type)) return;
                         const int64_t local = absolute - clip.position;
@@ -4415,7 +4445,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                             clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
                             clickTick = patternTick;
                         }
-                        if (sequenceOut && clip.track == sequenceOutTrack) {
+                        if ((activeMidiTracks & (uint32_t(1) << clip.track)) || (sequenceOut && clip.track == sequenceOutTrack)) {
                             int64_t remaining = clip.length - local;
                             if (arrangerLoopEnabled.load(std::memory_order_relaxed))
                                 remaining = std::min(remaining, arrangerLoopEndTick() - absolute);
@@ -4427,7 +4457,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                 const auto velocity = patterns[size_t(pattern)][pad][step].load(std::memory_order_relaxed);
                                 if (velocity) {
                                     const int pitch = midi_grid::drum_key_for_pad(int(pad));
-                                    startVoice(pad, velocity, true, 60, 16, 0, clip.track, pattern, clip.id, false, pitch);
+                                    if (trackPlaysLocally(clip.track))
+                                        startVoice(pad, velocity, true, 60, 16, 0, clip.track, pattern, clip.id, false, pitch);
                                     sendSequencedNote(clip.track, pitch, velocity, 256);
                                 }
                             }
@@ -17893,7 +17924,12 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     const bool savesTripletGrid = recordGridTicks.load() < 0 || lastRecordGridTicks < 0;
     const int savedPitchScale = levelsPitchScale.load();
     const bool savesPitchScale = savedPitchScale != selectableLevelScales.front();
-    const bool savesManualTuning = savesTripletGrid || savesPitchScale || std::any_of(savedManualChops.begin(), savedManualChops.end(),
+    std::array<int, arrangerTrackCount> savedMidiRoutes {};
+    for (size_t track = 0; track < savedMidiRoutes.size(); ++track)
+        savedMidiRoutes[track] = arrangerTrackMidi[track].load();
+    const bool savesTrackMidi = std::any_of(savedMidiRoutes.begin(), savedMidiRoutes.end(),
+        [](int route) { return route != 0; });
+    const bool savesManualTuning = savesTripletGrid || savesPitchScale || savesTrackMidi || std::any_of(savedManualChops.begin(), savedManualChops.end(),
         [&](const auto& entry) {
             const auto [sequence, pad] = entry.first;
             const auto& kit = sequenceKits[size_t(sequence)];
@@ -17982,7 +18018,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesPitchScale) out << "OPENSAMPL 71\n";
+    if (savesTrackMidi) out << "OPENSAMPL 72\n";
+    else if (savesPitchScale) out << "OPENSAMPL 71\n";
     else if (savesTripletGrid) out << "OPENSAMPL 70\n";
     else if (savesManualTuning) out << "OPENSAMPL 69\n";
     else if (portable) out << "OPENSAMPL 68\n";
@@ -18246,7 +18283,12 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         << levelsRoot.load() << ' ' << int(levelsMinor.load()) << ' ' << levelsScale.load() << ' '
         << levelsOctave.load() << ' ' << savedGenre << ' ' << savedProgression.id << ' '
         << int(progressionStrumDown.load()) << ' ' << progressionStrum.load() << '\n';
-    if (savesPitchScale) out << "LEVELS_PITCH_SCALE " << savedPitchScale << '\n';
+    if (savesPitchScale || savesTrackMidi) out << "LEVELS_PITCH_SCALE " << savedPitchScale << '\n';
+    if (savesTrackMidi) {
+        out << "TRACK_MIDI_V1";
+        for (const int route : savedMidiRoutes) out << ' ' << route;
+        out << '\n';
+    }
     out << "PAD_SOLO_V1";
     for (const auto& padSolo : solo) out << ' ' << int(padSolo.load());
     out << '\n';
@@ -18547,6 +18589,7 @@ bool OpenSamplApp::resetEmptyProject() {
     for (auto& type : playlistTrackTypes) type.store(flexibleTrack);
     mixerAutomationTake = false;
     for (auto& mute : arrangerMuted) mute.store(false);
+    for (auto& route : arrangerTrackMidi) route.store(0);
     for (auto& solo : arrangerSolo) solo.store(false);
     publishPlaylist();
     clearEditHistory();
@@ -18622,7 +18665,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 71 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 72 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -19159,6 +19202,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     int loadedMetronome = 0, loadedCountIn = 0, loadedFullLevel = 0, loadedRepeat = 0, loadedInputSource = -1;
     int loadedLevelsMode = 0, loadedLevelsPad = 0, loadedRoot = 0, loadedMinor = 0, loadedLevelsScale = 0;
     int loadedPitchScale = selectableLevelScales.front();
+    std::array<int, arrangerTrackCount> loadedMidiRoutes {};
     int loadedOctave = 0, loadedGenre = 0, loadedProgression = 0, loadedStrumDown = 0, loadedStrum = 0;
     std::array<int, 128> loadedPadSolo {};
     if (version >= 37) {
@@ -19188,6 +19232,11 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         if (version >= 71 && (!(in >> marker >> loadedPitchScale) || marker != "LEVELS_PITCH_SCALE" ||
             std::find(selectableLevelScales.begin(), selectableLevelScales.end(), loadedPitchScale) ==
                 selectableLevelScales.end())) return false;
+        if (version >= 72) {
+            if (!(in >> marker) || marker != "TRACK_MIDI_V1") return false;
+            for (auto& route : loadedMidiRoutes)
+                if (!(in >> route) || route < 0 || route > int(opensampl_midi_link::TrackRoute::maxPacked)) return false;
+        }
         if (!(in >> marker) || marker != "PAD_SOLO_V1") return false;
         for (auto& setting : loadedPadSolo)
             if (!(in >> setting) || !isFlag(setting)) return false;
@@ -19814,6 +19863,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         arrangerGain[i].store(loadedMixer[i].gain);
         arrangerPan[i].store(loadedMixer[i].pan);
         arrangerMuted[i].store(loadedMixer[i].mute!=0);
+        arrangerTrackMidi[i].store(loadedMidiRoutes[i]);
         arrangerSolo[i].store(loadedMixer[i].solo!=0);
     }
     playlistTrackTypeEditing.store(false);
@@ -20086,6 +20136,7 @@ bool OpenSamplApp::unusedArrangerTrack(int track) const {
     if ((type != flexibleTrack && type != 0) || playlistTrackColors[index].load() != 0 ||
         arrangerGain[index].load() != 1.f || arrangerPan[index].load() != 0.f ||
         arrangerMuted[index].load() || arrangerSolo[index].load() || arrangerTrackOutput[index].load() != 0 ||
+        arrangerTrackMidi[index].load() != 0 ||
         std::any_of(arrangerSends[index].begin(), arrangerSends[index].end(),
                     [](const auto& value) { return value.load() != 0.f; })) return false;
     if (std::any_of(arrangerChannelFxType[index].begin(), arrangerChannelFxType[index].end(),
@@ -20136,6 +20187,7 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
         arrangerMuted[to].store(arrangerMuted[from].load());
         arrangerSolo[to].store(arrangerSolo[from].load());
         arrangerTrackOutput[to].store(arrangerTrackOutput[from].load());
+        arrangerTrackMidi[to].store(arrangerTrackMidi[from].load());
         copyValues(arrangerSends, to, from);
         copyValues(arrangerChannelFxType, to, from);
         copyValues(arrangerChannelFxAmount, to, from);
@@ -20177,6 +20229,7 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
         arrangerMuted[original].store(true);
     }
     arrangerTrackOutput[target].store(arrangerTrackOutput[original].load());
+    arrangerTrackMidi[target].store(0);
     copyValues(arrangerSends, target, original);
     if (!replace)
         for (auto& bypass : arrangerChannelFxBypass[original]) bypass.store(true);

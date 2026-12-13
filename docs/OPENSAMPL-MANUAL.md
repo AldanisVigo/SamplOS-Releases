@@ -1613,6 +1613,16 @@ In Settings, choose **MIDI Out** and press **B2** to cycle through **Off**, **US
 
 Play a sequence to send its notes, or select a track in the Arranger to send the sequence notes on that track. MIDI Out sends sequenced playback at the same time as local playback. The MIDI connection carries notes and timing. Use the receiver's audio path to hear it.
 
+### Route Arranger tracks to different MIDI instruments
+On the Arranger, press **SHIFT + MUTE** to open the mixer. Select a MIDI-capable track, press **SHIFT + B3** to open Routing, then **B2** for MIDI Routing. Use **K1** to choose playback, **K2** for **USB-C** or **TRS**, and **K3** or the encoder for MIDI channel 1–16.
+
+- **Follow Global** keeps the existing selected-track MIDI Out behavior. The track plays locally.
+- **Local Only** plays SamplOS and blocks sequenced MIDI output for this track.
+- **External Only** sends its sequenced notes to the chosen device and channel.
+- **Local + External** plays SamplOS while sending the same sequence to the chosen device and channel.
+
+Tracks with explicit destinations send notes together even when another track is selected. For example, send bass on USB-C channel 1 and keys on USB-C channel 2, then route those channels to separate instruments in the DAW. Mute and solo also affect MIDI playback. Audio clips and live pad routing keep their own settings. Save the project to keep the track routes. Projects saved with custom track MIDI routing need a build that supports it.
+
 ### Play pads and 16 Levels into a DAW
 In Settings, set **MIDI Out** to **USB-C**, choose a **MIDI Out Channel**, then turn **Live MIDI Out** on. In the DAW, enable the MPC as a MIDI input and select the instrument you want to play. In FL Studio, choose the MPC in **Options → MIDI Settings → Input**, click **Enable**, and select the instrument in the Channel Rack.
 

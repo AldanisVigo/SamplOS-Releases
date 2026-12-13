@@ -76,6 +76,7 @@ opensampl_routing::Routing OpenSamplApp::captureArrangerRouting() const {
 bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
     if (page.load() != 3 || !arrangerMixerOpen.load() || arrangerInputInsertsOpen.load()) {
         arrangerRoutingOpen = false;
+        arrangerMidiRoutingOpen = false;
         return false;
     }
     const int channel = arrangerMixerChannel.load();
@@ -83,6 +84,7 @@ bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
     if (!arrangerRoutingOpen) {
         if (event.input.pressed && shiftHeld.load() && is_button(event.input, SurfaceButton::TopRight)) {
             arrangerRoutingOpen = true;
+            arrangerMidiRoutingOpen = false;
             return true;
         }
         return false;
@@ -91,7 +93,27 @@ bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
         is_button(event.input, SurfaceButton::Stop) || is_button(event.input, SurfaceButton::SeqRecord) ||
         is_control(event.input, SurfaceControl::MainVolume)) return false;
     if (event.input.pressed && is_button(event.input, SurfaceButton::TopLeft)) {
-        arrangerRoutingOpen = false;
+        if (arrangerMidiRoutingOpen) arrangerMidiRoutingOpen = false;
+        else arrangerRoutingOpen = false;
+        return true;
+    }
+    const bool midiTrack = channel >= 0 && channel < arrangerTrackCount && allowsPattern(arrangerTrackType(channel));
+    if (midiTrack && event.input.pressed && is_button(event.input, SurfaceButton::TopMiddle)) {
+        arrangerMidiRoutingOpen = !arrangerMidiRoutingOpen;
+        return true;
+    }
+    if (arrangerMidiRoutingOpen && midiTrack) {
+        if (!event.syncing && event.input.kind == SurfaceInput::Kind::Control) {
+            using Mode = opensampl_midi_link::TrackRoute::Mode;
+            auto& packed = arrangerTrackMidi[size_t(channel)];
+            auto route = opensampl_midi_link::TrackRoute(unsigned(packed.load()));
+            if (is_control(event.input, SurfaceControl::K1)) route.mode = Mode(event.input.value / 32);
+            else if (is_control(event.input, SurfaceControl::K2)) route.din = event.input.value >= 64;
+            else if (is_control(event.input, SurfaceControl::K3)) route.channel = event.input.value / 8 + 1;
+            else if (is_control(event.input, SurfaceControl::Wheel))
+                route.channel = unsigned(std::clamp(int(route.channel) + event.input.delta, 1, 16));
+            packed.store(int(route.packed()));
+        }
         return true;
     }
     if (!event.syncing && event.input.kind == SurfaceInput::Kind::Control) {
@@ -125,9 +147,31 @@ void OpenSamplApp::drawArrangerRouting(juce::Graphics& g) {
     opensampl_popup::screen(g);
     const int channel = arrangerMixerChannel.load();
     if (!routing::hasSends(channel)) return;
+    const bool midiTrack = channel >= 0 && channel < arrangerTrackCount && allowsPattern(arrangerTrackType(channel));
+    if (arrangerMidiRoutingOpen && midiTrack) {
+        const auto route = opensampl_midi_link::TrackRoute(unsigned(arrangerTrackMidi[size_t(channel)].load()));
+        constexpr const char* modes[] = {"Follow Global", "Local Only", "External Only", "Local + External"};
+        text(sourceLabel(channel) + " MIDI ROUTING", 12, 8, 296, 26, 20, ink);
+        text("B1 BACK", 12, 36, 140, 15, 10, dim);
+        text("B2 AUDIO ROUTING", 174, 36, 134, 15, 10, dim, juce::Justification::centredRight);
+        const auto row = [&](const char* control, const juce::String& value, int y) {
+            g.setColour(panel);
+            g.fillRoundedRectangle(12.f, float(y), 296.f, 45.f, 5.f);
+            text(control, 22, y + 3, 276, 15, 10, dim);
+            text(value, 22, y + 19, 276, 21, 17, accent);
+        };
+        row("K1 PLAYBACK", modes[route.mode], 57);
+        row("K2 DESTINATION", route.din ? "TRS MIDI Out" : "USB-C MIDI", 109);
+        row("K3 CHANNEL  /  WHEEL FINE ADJUST", juce::String(route.channel), 161);
+        text(route.mode == opensampl_midi_link::TrackRoute::Global ? "Uses the main MIDI Out settings" :
+             route.mode == opensampl_midi_link::TrackRoute::Local ? "Plays SamplOS on this track" :
+             "Applies to sequenced notes on this track", 14, 213, 292, 17, 10, dim);
+        return;
+    }
     const int destination = channel < routing::tracks ? arrangerTrackOutput[size_t(channel)].load() : 0;
     text(sourceLabel(channel) + " ROUTING", 12, 8, 296, 26, 20, ink);
     text("B1 BACK", 12, 36, 94, 15, 10, dim);
+    if (midiTrack) text("B2 MIDI ROUTING", 174, 36, 134, 15, 10, dim, juce::Justification::centredRight);
     g.setColour(panel);
     g.fillRoundedRectangle(12.f, 58.f, 296.f, 44.f, 5.f);
     text("OUTPUT", 22, 61, 88, 16, 10, dim);

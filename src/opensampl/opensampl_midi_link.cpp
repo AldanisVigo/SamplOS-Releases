@@ -83,65 +83,114 @@ void OpenSamplApp::serviceMidiLink(MidiOutput& out, Clock::time_point now) {
         midiClockRunning.store(false, std::memory_order_release);
     }
 
-    const auto route = midiOutRoute.load(std::memory_order_acquire);
-    const auto channel = midiOutChannel.load(std::memory_order_acquire);
-    const auto generation = midiNoteOutput.generation();
+    const bool running = playing.load();
+    const bool enabled = !studioMode.load() && !typedArrangementEnabled.load() && !mixExportActive.load();
     const auto& ports = out.ports();
-    const auto port = std::find_if(ports.begin(), ports.end(), [&](const auto& item) {
-        return item.output && !item.surface &&
-            ((route == MidiRoute::Usb && item.driver == "MIDI Gadget") ||
-             (route == MidiRoute::Din && item.driver == "SerialMIDI"));
-    });
-    const bool enabled = port != ports.end() && (playing.load() || liveMidiOutEnabled.load()) &&
-        !studioMode.load() && !typedArrangementEnabled.load() && !mixExportActive.load() &&
-        midiOutReadyConfig.load(std::memory_order_acquire) == unsigned(route) * 32 + channel;
-    const bool sameDestination = enabled && midiOutAddress == port->address && midiOutHardwareChannel == channel;
-    if (!sameDestination || generation != midiOutGeneration || midiOutNeedsFlush) {
-        if (!midiOutAddress.empty()) {
-            const bool available = std::any_of(ports.begin(), ports.end(), [&](const auto& item) {
-                return item.output && item.address == midiOutAddress;
-            });
-            bool retry = false;
-            for (size_t note = 0; note < midiOutHeld.size(); ++note) {
-                if (!midiOutHeld[note]) continue;
-                if (available && !sendNote(out, midiOutAddress, midiOutHardwareChannel, unsigned(note), 0)) retry = true;
-                else midiOutHeld[note] = false;
-            }
-            if (retry) {
-                midiOutNeedsFlush = true;
-                return;
-            }
-        }
-        midiOutNeedsFlush = false;
-        midiOutAddress = enabled ? port->address : std::string{};
-        midiOutHardwareChannel = channel;
-        midiOutGeneration = generation;
+    const auto* usb = static_cast<const MidiPortInfo*>(nullptr);
+    const auto* din = static_cast<const MidiPortInfo*>(nullptr);
+    for (const auto& port : ports) {
+        if (!port.output || port.surface) continue;
+        if (!usb && port.driver == "MIDI Gadget") usb = &port;
+        if (!din && port.driver == "SerialMIDI") din = &port;
     }
-    opensampl_midi_link::NoteMessage event;
-    while (midiNoteOutput.peek(event)) {
-        if (!enabled || event.generation != midiOutGeneration) {
-            midiNoteOutput.pop();
+    const auto globalRoute = midiOutRoute.load(std::memory_order_acquire);
+    const auto globalChannel = midiOutChannel.load(std::memory_order_acquire);
+    const bool globalEnabled = enabled && (running || liveMidiOutEnabled.load()) &&
+        midiOutReadyConfig.load(std::memory_order_acquire) == unsigned(globalRoute) * 32 + globalChannel;
+    const auto globalDestination = globalEnabled && globalRoute != MidiRoute::Off
+        ? globalChannel + (globalRoute == MidiRoute::Din ? 16 : 0) : 0;
+    std::array<opensampl_midi_link::NoteOutput*, arrangerTrackCount + 1> queues {};
+    std::array<bool, arrangerTrackCount + 1> blocked {};
+    queues[0] = &midiNoteOutput;
+    for (size_t i = 1; i < queues.size(); ++i) queues[i] = &arrangerMidiNotes[i - 1];
+    for (size_t i = 0; i < queues.size(); ++i) {
+        auto& state = midiDelivery[i];
+        unsigned destination = globalDestination;
+        if (i) {
+            const auto track = i - 1;
+            destination = enabled && running ? arrangerMidiReady[track].load(std::memory_order_acquire) : 0u;
+            if (destination != opensampl_midi_link::TrackRoute(unsigned(arrangerTrackMidi[track].load())).destination() ||
+                arrangerMuted[track].load(std::memory_order_relaxed)) destination = 0;
+        }
+        const auto* port = !destination ? nullptr : destination <= 16 ? usb : din;
+        const unsigned channel = destination > 16 ? destination - 16 : destination;
+        const auto generation = queues[i]->generation();
+        if (port && state.address == port->address && state.channel == channel && state.generation == generation)
             continue;
+        if (!state.address.empty()) {
+            const bool available = std::any_of(ports.begin(), ports.end(), [&](const auto& item) {
+                return item.output && item.address == state.address;
+            });
+            if (!available) {
+                state.held.fill(false);
+            } else {
+                for (unsigned note = 0; note < state.held.size(); ++note) {
+                    if (state.held[note] && !deliverMidiNote(out, state, note, 0)) {
+                        blocked[i] = true;
+                        break;
+                    }
+                }
+                if (blocked[i]) continue;
+            }
         }
-        if (event.when > when) {
-            out.wake_at(Clock::time_point(std::chrono::nanoseconds(event.when)));
+        state.address = port ? port->address : std::string{};
+        state.channel = channel;
+        state.generation = generation;
+    }
+
+    // Merge the tracks by timestamp. Work is bounded even when a reconnect
+    // leaves several queues full of obsolete messages.
+    for (unsigned pass = 0; pass < 256; ++pass) {
+        size_t selected = queues.size();
+        opensampl_midi_link::NoteMessage earliest;
+        bool discarded = false;
+        for (size_t i = 0; i < queues.size(); ++i) {
+            if (blocked[i]) continue;
+            opensampl_midi_link::NoteMessage event;
+            if (!queues[i]->peek(event)) continue;
+            const auto& state = midiDelivery[i];
+            if (state.address.empty() || event.generation != state.generation) {
+                queues[i]->pop();
+                discarded = true;
+            } else if (selected == queues.size() || event.when < earliest.when) {
+                selected = i;
+                earliest = event;
+            }
+        }
+        if (discarded) continue;
+        if (selected == queues.size()) break;
+        if (earliest.when > when) {
+            out.wake_at(Clock::time_point(std::chrono::nanoseconds(earliest.when)));
             break;
         }
-        if (!sendNote(out, midiOutAddress, channel, event.note, event.velocity)) {
-            // Leave the failed event queued, with note-offs retried in order.
-            break;
-        }
-        midiOutHeld[event.note] = event.velocity != 0;
-        midiNoteOutput.pop();
+        auto& state = midiDelivery[selected];
+        if (deliverMidiNote(out, state, earliest.note, earliest.velocity)) queues[selected]->pop();
+        else blocked[selected] = true;
     }
 }
 
+bool OpenSamplApp::deliverMidiNote(MidiOutput& out, MidiDelivery& state, unsigned note, unsigned velocity) {
+    const bool down = velocity != 0;
+    if (state.held[note] == down) return true;
+    const bool shared = std::any_of(midiDelivery.begin(), midiDelivery.end(), [&](const auto& other) {
+        return &other != &state && other.held[note] && other.channel == state.channel &&
+            other.address == state.address;
+    });
+    if (!shared && !sendNote(out, state.address, state.channel, note, velocity)) return false;
+    state.held[note] = down;
+    return true;
+}
+
 void OpenSamplApp::midi_closing(MidiOutput& out) {
-    if (midiOutAddress.empty() || std::none_of(midiOutHeld.begin(), midiOutHeld.end(), [](bool held) { return held; }))
-        return;
-    MidiPacket packet;
-    packet.size = 3;
-    packet.bytes[0] = uint8_t(0xb0 | (midiOutHardwareChannel - 1));
-    packet.bytes[1] = 123; // All Notes Off, only on the opt-in output channel.
-    out.send(midiOutAddress, packet);
+    for (auto& state : midiDelivery) {
+        if (state.address.empty() || std::none_of(state.held.begin(), state.held.end(), [](bool held) { return held; }))
+            continue;
+        MidiPacket packet;
+        packet.size = 3;
+        packet.bytes[0] = uint8_t(0xb0 | (state.channel - 1));
+        packet.bytes[1] = 123; // All Notes Off on a channel that SamplOS used.
+        out.send(state.address, packet);
+        for (auto& other : midiDelivery)
+            if (other.address == state.address && other.channel == state.channel) other.held.fill(false);
+    }
 }
