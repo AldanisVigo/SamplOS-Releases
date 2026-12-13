@@ -618,23 +618,15 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     syncInstrumentInsertEditor();
     const int nextPage = page.load();
     if (currentPage == 2 && nextPage != 2) gridSelecting.store(false);
-    if (wasChopping && (nextPage != 1 || editTab.load() != 1 || sampleEditToolsOpen.load()))
+    if (wasChopping && (nextPage != 1 || editTab.load() != 1 || sampleEditToolsOpen.load())) {
         chopWheelHeld = false;
-    if (wasChopping && nextPage == 1 && (editTab.load() != 1 || sampleEditToolsOpen.load()) && chopSource >= 0 && chopSource < 128) {
-        refreshChopTune(unsigned(chopSource), wasManualChop);
-        if (wasManualChop && manualChopMode.load()) {
-            leaveManualChopAudition();
-            manualChopMode.store(true);
-            slots[size_t(chopSource)].chopMarker.store(chopTuneSelected);
-        }
+        if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
+            refreshChopTune(unsigned(chopSource), wasManualChop);
+        if (wasManualChop) leaveManualChopAudition();
     }
     if (wasTuningChops && (nextPage != 1 || editTab.load() != 3 || sampleEditToolsOpen.load())) {
         std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
         std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
-    }
-    if (nextPage == 1 && editTab.load() == 1 && !sampleEditToolsOpen.load()) {
-        chopWorkspaceSequence = activePattern.load();
-        chopWorkspaceMode = manualChopMode.load() ? 0 : thresholdChopMode ? 2 : 1;
     }
     if (previousPattern != activePattern.load()) clearChopTune();
     if (nextPage == 2 && gridMode.load() && (!pianoWasOpen || activePattern.load() != previousPattern))

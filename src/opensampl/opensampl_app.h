@@ -812,6 +812,7 @@ private:
     std::array<bool, 16> chopTunePadConsumed {};
     void refreshChopTune(unsigned source, bool manual);
     void clearChopTune();
+    void publishRecordedChopTune(const Slot&, int control);
     void requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
                             double pitch, bool reverse, bool direct = false, float gain = 1.f);
     std::shared_ptr<const Sample> renderChopPitch(const Sample& source, size_t first, size_t last,

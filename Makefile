@@ -56,6 +56,16 @@ build/native-session-smoke: build/obj/desktop/native-session-smoke.o $(filter-ou
 
 -include build/obj/desktop/native-session-smoke.d
 
+# Exercises chop workspace transitions and recorded pitch through surface events.
+build/obj/tests/chop_workspace_navigation.o: tests/chop_workspace_navigation.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/chop-workspace-navigation: build/obj/tests/chop_workspace_navigation.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/chop_workspace_navigation.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

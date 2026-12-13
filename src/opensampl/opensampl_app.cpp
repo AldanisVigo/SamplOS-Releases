@@ -5772,7 +5772,9 @@ void OpenSamplApp::changeParameter(int delta) {
             } else if (sampleStretchMode == SampleStretchMode::TempoKey) setSampleStretchValue(unsigned(pad), c, sl.stretchValues[size_t(c)] + delta);
         }
         else if (tab == 8) { if(c==0) sl.loop.store(delta>0); }
-        if (!tuningChops()) publishSampleEditFields(unsigned(pad), tab, c);
+        if (tuningChops()) {
+            if (c == 0 || c == 1 || c == 2) publishRecordedChopTune(sl, c);
+        } else publishSampleEditFields(unsigned(pad), tab, c);
     } else if (pg == 2) {
         if (gridDrawNoteId) { resizeDrawnNote(delta); return; }
         const bool piano = gridMode.load();
@@ -9545,7 +9547,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             }
         }
         else if (tab == 8 && c == 0) sl.loop.store(switched(sl.loop.load()));
-        if (!tuningChops()) publishSampleEditFields(unsigned(pad), tab, c);
+        if (tuningChops()) {
+            if (c == 0 || c == 1 || c == 2) publishRecordedChopTune(sl, c);
+        } else publishSampleEditFields(unsigned(pad), tab, c);
         return;
     }
     if (page.load() == 1 && editTab.load() == 7 && sampleStretchMode == SampleStretchMode::Encoder &&
@@ -11481,9 +11485,6 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::Chop)) {
         if (shiftHeld.load()) {
             sampleEditToolsReturnPage = page.load();
-            if (page.load() == 1) {
-                leaveManualChopAudition();
-            }
             arrangerMixerOpen.store(false);
             page.store(1);
             sampleEditToolsOpen.store(true);
@@ -11773,8 +11774,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 1) {
         if (editTab.load() >= 10) { sampleEditToolsReturnPage = 0; sampleEditToolsOpen.store(true); }
-        else
-            editTab.store((editTab.load()+9)%10);
+        else {
+            const int tab = (editTab.load() + 9) % 10;
+            if (tab == 1) openSampleEditTool(tab);
+            else editTab.store(tab);
+        }
     }
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 1) {
         if (editTab.load() == 7 && shiftHeld.load()) {
@@ -11786,7 +11790,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             return;
         }
         if (editTab.load() == 1 && shiftHeld.load()) {
-            if (sampleStretchTask.valid()) return;
+            if (event.syncing || sampleStretchTask.valid()) return;
             std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
             chopMarkerSelected.store(false);
             if (manualChopMode.load()) {
@@ -11814,9 +11818,12 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 if (!restoreSavedManualChops(activePattern.load(), unsigned(source)))
                     restoreRecordedChopMarkers(activePattern.load(), source);
             }
-
-        } else if (editTab.load() < 10)
-            editTab.store((editTab.load()+1)%10);
+            chopWorkspaceMode = manualChopMode.load() ? 0 : thresholdChopMode ? 2 : 1;
+        } else if (editTab.load() < 10) {
+            const int tab = (editTab.load() + 1) % 10;
+            if (tab == 1) openSampleEditTool(tab);
+            else editTab.store(tab);
+        }
     }
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 &&
              (editTab.load() == 10 || editTab.load() == 11)) {

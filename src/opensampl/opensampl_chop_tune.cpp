@@ -2,6 +2,13 @@
 #include "opensampl/sample_time_stretch.h"
 #include <utility>
 
+namespace {
+bool matchesChopRange(const opensampl::ChopSlice& chop, size_t first, size_t last, size_t frames) {
+    using opensampl_sample_analysis::chopFrame;
+    return chop.active() && chopFrame(chop.start, frames) == first && chopFrame(chop.end, frames) == last;
+}
+}
+
 void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
     const auto& slot = slots[source];
     const auto sample = manual ? manualSourceSample : std::atomic_load(&slot.sample);
@@ -24,7 +31,9 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
     }
     chopTuneSample = sample;
     chopTuneCount = std::clamp(count, 0, int(chopTuneSlots.size()));
-    chopTuneSelected = chopMarkerSelected.load() ? std::clamp(slot.chopMarker.load(), 0, chopTuneCount - 1) : 0;
+    const int marker = chopMarkerSelected.load() ? slot.chopMarker.load() : same ? chopTuneSelected : 0;
+    chopTuneSelected = std::clamp(marker, 0, chopTuneCount - 1);
+    const auto notes = std::atomic_load(&midiPlayback);
     const auto edge = [&](int i) {
         const float relative = thresholdChopMode ? thresholdBoundaries[size_t(i)] : slot.chopPositions[size_t(i)].load();
         return first + (last - first) * relative;
@@ -38,11 +47,49 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
             tune.pitch.store(kit ? (*kit)[source].pitch : slot.pitch.load());
             tune.fineTune.store(kit ? (*kit)[source].fineTune : slot.fineTune.load());
             tune.reverse.store(kit ? (*kit)[source].reverse : slot.reverse.load());
+            // Recorded slices carry their own pitch, independent of the source pad.
+            if (notes) {
+                using opensampl_sample_analysis::chopFrame;
+                const auto frames = sample->frames();
+                const auto firstFrame = chopFrame(begin, frames), lastFrame = chopFrame(end, frames);
+                const auto note = std::find_if(notes->notes.begin(), notes->notes.end(), [&](const auto& n) {
+                    return n.pattern == chopTuneSequence && n.lane == int(source) &&
+                           matchesChopRange(n.chop, firstFrame, lastFrame, frames);
+                });
+                if (note != notes->notes.end()) {
+                    const int pitch = std::clamp(int(std::round(note->chop.semitones)), -24, 24);
+                    tune.pitch.store(pitch);
+                    tune.fineTune.store((note->chop.semitones - pitch) * 100.f);
+                    tune.reverse.store(note->chop.reverse);
+                }
+            }
         }
         std::atomic_store(&tune.sample, sample);
         tune.start.store(begin);
         tune.end.store(end);
     }
+}
+
+void OpenSamplApp::publishRecordedChopTune(const Slot& tune, int control) {
+    const auto frames = chopTuneSample->frames();
+    using opensampl_sample_analysis::chopFrame;
+    const auto first = chopFrame(tune.start.load(), frames), last = chopFrame(tune.end.load(), frames);
+    const float pitch = tune.pitch.load() + tune.fineTune.load() / 100.f;
+    const bool reverse = tune.reverse.load();
+    std::lock_guard<std::mutex> lock(editMutex);
+    bool changed = false;
+    for (auto& note : midiEditor.notes) {
+        if (note.pattern != chopTuneSequence || note.lane != chopTuneSource ||
+            !matchesChopRange(note.chop, first, last, frames)) continue;
+        if (control == 1) {
+            changed |= note.chop.reverse != reverse;
+            note.chop.reverse = reverse;
+        } else {
+            changed |= note.chop.semitones != pitch;
+            note.chop.semitones = pitch;
+        }
+    }
+    if (changed) publishMidi();
 }
 
 void OpenSamplApp::clearChopTune() {
