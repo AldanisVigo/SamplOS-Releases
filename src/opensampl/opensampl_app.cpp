@@ -7740,9 +7740,23 @@ void OpenSamplApp::serviceDisplayTextPreference() {
         temporary.overwriteTargetFileWithTemporary();
 }
 
+int OpenSamplApp::settingsRowCount() const {
+    return int(settingsRows.size()) + (settingsMidiExpanded ? int(settingsMidiRows.size()) : 0);
+}
+
+int OpenSamplApp::settingsRowAt(int index) const {
+    static_assert(settingsRows[settingsMidiGroupIndex] == settingsMidiGroupRow);
+    if (settingsMidiExpanded && index > settingsMidiGroupIndex) {
+        const int child = index - settingsMidiGroupIndex - 1;
+        if (child < int(settingsMidiRows.size())) return settingsMidiRows[size_t(child)];
+        index -= int(settingsMidiRows.size());
+    }
+    return settingsRows[size_t(index)];
+}
+
 int OpenSamplApp::settingsFirstRow() const {
     return std::clamp(settingsSelection - settingsVisibleRows + 1, 0,
-                      int(settingsRows.size()) - settingsVisibleRows);
+                      settingsRowCount() - settingsVisibleRows);
 }
 
 bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
@@ -7810,7 +7824,7 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         return true;
     }
     const auto move = [&](int offset) {
-        settingsSelection = std::clamp(settingsSelection + offset, 0, int(settingsRows.size()) - 1);
+        settingsSelection = std::clamp(settingsSelection + offset, 0, settingsRowCount() - 1);
     };
     if (!event.syncing && is_control(event.input, SurfaceControl::Wheel)) {
         move(event.input.delta);
@@ -7824,8 +7838,11 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
         else if (is_button(event.input, SurfaceButton::Plus)) move(1);
         else if (is_button(event.input, SurfaceButton::Minus)) move(-1);
         else if (is_button(event.input, SurfaceButton::TopMiddle) || is_button(event.input, SurfaceButton::WheelPush)) {
-            const int row = settingsRows[size_t(settingsSelection)];
-            if (row == settingsUsbHostRow ||
+            const int row = settingsRowAt(settingsSelection);
+            if (row == settingsMidiGroupRow) {
+                settingsMidiExpanded = !settingsMidiExpanded;
+                settingsDisplayRefresh.store(true);
+            } else if (row == settingsUsbHostRow ||
                 (usbHost.busy() && (row == settingsCardRow ||
                  row == settingsRemoteRow ||
                  row == settingsStudioRow))) {
@@ -8002,12 +8019,25 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
     const auto values = settingsValues();
     const int first = settingsFirstRow();
     for (int index = first; index < first + settingsVisibleRows; ++index) {
-        const int i = settingsRows[size_t(index)];
+        const int i = settingsRowAt(index);
         const int y = 54 + (index - first) * 30;
         const bool selected = index == settingsSelection;
         g.setColour(selected ? opensampl_popup::selected : panel);
         g.fillRoundedRectangle(12.f, float(y), 296.f, 27.f, 5.f);
-        if (i == settingsUsbOutputRow) {
+        const bool midiChild = std::find(settingsMidiRows.begin(), settingsMidiRows.end(), i) != settingsMidiRows.end();
+        if (midiChild) {
+            g.setColour(muted.withAlpha(.55f));
+            g.drawVerticalLine(24, float(y), float(y + (i == settingsLiveMidiRow ? 14 : 30)));
+            g.drawHorizontalLine(y + 13, 24.f, 32.f);
+        }
+        if (i == settingsMidiGroupRow) {
+            text(settingsMidiExpanded ? "-" : "+", 16, y + 1, 14, 24, 14, accent,
+                 juce::Justification::centred);
+            text("MIDI", 35, y + 1, 210, 15, 14, selected ? accent : ink);
+            text("Clock, output and live playing", 35, y + 15, 210, 11, 9, muted);
+            text(settingsMidiExpanded ? "COLLAPSE" : "EXPAND", 236, y + 1, 64, 24, 10,
+                 muted, juce::Justification::centred);
+        } else if (i == settingsUsbOutputRow) {
             const bool enabled = usbInterfaceOutputEnabled.load();
             const auto state = usbInterfaceOutputStatus.load();
             text("USB Interface Playback", 22, y + 1, 222, 15, 14, selected ? accent : ink);
@@ -8019,9 +8049,9 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
             text(enabled ? "ON" : "OFF", 255, y + 1, 42, 24, 10, enabled ? accent : muted, juce::Justification::centred);
         } else if (i == settingsLiveMidiRow) {
             const bool enabled = liveMidiOutEnabled.load();
-            text("Live MIDI Out", 22, y + 1, 220, 15, 14, selected ? accent : ink);
+            text("Live MIDI Out", 36, y + 1, 206, 15, 14, selected ? accent : ink);
             text(enabled && midiOutRoute.load() == MidiRoute::Off ? "Choose a MIDI Out destination" :
-                 "Send pads and 16 Levels while you play", 22, y + 15, 225, 11, 9, muted);
+                 "Send pads and 16 Levels while you play", 36, y + 15, 225, 11, 9, muted);
             text(enabled ? "ON" : "OFF", 247, y + 1, 51, 24, 10, accent, juce::Justification::centred);
         } else if (i == settingsMidiClockRow || i == settingsMidiOutRow || i == settingsMidiChannelRow) {
             const bool clock = i == settingsMidiClockRow;
@@ -8030,11 +8060,11 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
             const double tempo = midiClock.incomingTempo();
             const bool enabled = midiClockEnabled.load();
             text(clock ? "MIDI Clock In" : channel ? "MIDI Out Channel" : "MIDI Out",
-                 22, y + 1, 220, 15, 14, selected ? accent : ink);
+                 36, y + 1, 206, 15, 14, selected ? accent : ink);
             text(clock ? (!enabled ? "Follow USB-C clock and transport" :
                 tempo > 0. ? juce::String(tempo, 1) + " BPM  |  USB-C" : "Waiting for USB clock") :
                 channel ? "B2 increases  |  SHIFT + B2 decreases" : "Send sequenced notes to external gear",
-                 22, y + 15, 225, 11, 9, muted);
+                 36, y + 15, 225, 11, 9, muted);
             text(clock ? (enabled ? "USB-C" : "OFF") : channel ? juce::String(midiOutChannel.load()) :
                 route == MidiRoute::Usb ? "USB-C" : route == MidiRoute::Din ? "TRS" : "OFF",
                  247, y + 1, 51, 24, 10, accent, juce::Justification::centred);
@@ -8096,7 +8126,7 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
         }
     }
     g.setColour(muted);
-    constexpr float rowCount = float(settingsRows.size());
+    const float rowCount = float(settingsRowCount());
     g.fillRoundedRectangle(311.f, 54.f + 180.f * float(first) / rowCount, 3.f,
                            180.f * settingsVisibleRows / rowCount, 1.5f);
 }

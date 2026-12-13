@@ -1092,9 +1092,16 @@ private:
     static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10;
     static constexpr int settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
     static constexpr int settingsMidiClockRow = 13, settingsMidiOutRow = 14, settingsMidiChannelRow = 15, settingsLiveMidiRow = 16;
+    static constexpr int settingsMidiGroupRow = 17;
+    static constexpr std::array settingsMidiRows {settingsMidiClockRow, settingsMidiOutRow,
+                                                  settingsMidiChannelRow, settingsLiveMidiRow};
+    static constexpr int settingsMidiGroupIndex = 8;
+    bool settingsMidiExpanded = false;
+    int settingsRowCount() const;
+    int settingsRowAt(int index) const;
     // Direct USB controls stay out of the release menu until the hardware connection is verified.
     static constexpr std::array settingsRows {0, 1, 2, 3, settingsCardRow, settingsRemoteRow, settingsManualRow,
-                                               settingsGenerateRow, settingsMidiClockRow, settingsMidiOutRow, settingsMidiChannelRow, settingsLiveMidiRow,
+                                               settingsGenerateRow, settingsMidiGroupRow,
                                                settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
