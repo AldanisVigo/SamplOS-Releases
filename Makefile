@@ -66,6 +66,15 @@ build/chop-workspace-navigation: build/obj/tests/chop_workspace_navigation.o $(f
 
 -include build/obj/tests/chop_workspace_navigation.d
 
+build/obj/tests/pad_playback_lights.o: tests/pad_playback_lights.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/pad-playback-lights: build/obj/tests/pad_playback_lights.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/pad_playback_lights.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

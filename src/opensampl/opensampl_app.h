@@ -714,7 +714,10 @@ private:
     std::atomic<bool> chopMarkerSelected {true};
     int chopK1Last = -1, chopK3Last = -1, chopFaderLast = -1;
 
-    std::array<std::atomic<int64_t>, 128> padFlashUntilMs {};
+    using PadFlashDeadlines = std::array<std::atomic<int64_t>, 128>;
+    std::array<PadFlashDeadlines, 128> sequencePadFlashUntilMs {};
+    PadFlashDeadlines arrangementPadFlashUntilMs {};
+    void flashPlaybackPad(unsigned pad, int sequence);
 
     struct PadLayer {
         std::shared_ptr<const Sample> sample; // Layer 1 uses the pad's main sample.

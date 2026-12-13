@@ -1814,6 +1814,14 @@ int64_t padLightTimeMs(std::chrono::steady_clock::time_point now) {
 }
 } // namespace
 
+void OpenSamplApp::flashPlaybackPad(unsigned pad, int sequence) {
+    if (sequence < 0 || size_t(sequence) >= sequencePadFlashUntilMs.size() ||
+        mixExportActive.load(std::memory_order_relaxed)) return;
+    const auto deadline = padLightTimeMs(Clock::now()) + 75;
+    sequencePadFlashUntilMs[size_t(sequence)][pad].store(deadline, std::memory_order_relaxed);
+    arrangementPadFlashUntilMs[pad].store(deadline, std::memory_order_relaxed);
+}
+
 int OpenSamplApp::rememberGlidePitch(const GlideLane& lane, int pitch) {
     uint64_t hash = lane.clip;
     for (const uint64_t field : {uint64_t(lane.pad), uint64_t(lane.sequence), uint64_t(lane.track),
@@ -2044,8 +2052,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                     ? previous.noteEndAge / audio_rate : -1.0;
                 previous.notePan = std::clamp(notePan, -100, 100) * .01f + (layer ? layer->pan : 0.f);
                 previous.layerStrike = layerStrike;
-                if (soundSequence >= 0 && !mixExportActive.load(std::memory_order_relaxed))
-                    padFlashUntilMs[pad].store(padLightTimeMs(Clock::now()) + 75, std::memory_order_relaxed);
+                flashPlaybackPad(pad, soundSequence);
                 return &previous;
             }
             previous.articulationHits = 0;
@@ -2331,10 +2338,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         voice.gain *= layer->gain;
     }
     voice.active = voice.gain > 0;
-    if (voice.active && fromSequencer && soundSequence >= 0 &&
-        !mixExportActive.load(std::memory_order_relaxed)) {
-        padFlashUntilMs[pad].store(padLightTimeMs(Clock::now()) + 75, std::memory_order_relaxed);
-    }
+    if (voice.active && fromSequencer) flashPlaybackPad(pad, soundSequence);
     if (voice.active && voice.insertKit) {
         for (size_t fx = 0; fx < padInsertSlots; ++fx) {
             const auto& insert = (*voice.insertKit)[pad][fx];
@@ -12368,7 +12372,11 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     const uint32_t active = session().held.load();
     const unsigned bankStart = unsigned(activeBank.load()) * 16;
     const int screen = page.load();
-    const bool showPlayback = (screen == 0 || screen == 7) && playing.load();
+    const bool showPlayback = (screen == 0 || screen == 2 || screen == 7) && playing.load();
+    // Main can keep the whole timeline audible, but its pad LEDs describe the
+    // selected sequence. Arranger shows hits from all playing sequences.
+    const auto& flashDeadlines = screen == 7 ? arrangementPadFlashUntilMs :
+        sequencePadFlashUntilMs[size_t(activePattern.load())];
     const auto timeMs = padLightTimeMs(now);
     for (unsigned pad = 0; pad < 16; ++pad) {
         const unsigned index = bankStart + pad;
@@ -12376,7 +12384,7 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
         const int colour = slot.padColour.load();
         const Rgb bright = padColours[size_t(colour)].bright;
         const bool flashing = showPlayback &&
-            padFlashUntilMs[index].load(std::memory_order_relaxed) > timeMs;
+            flashDeadlines[index].load(std::memory_order_relaxed) > timeMs;
         Rgb light {};
         if ((active & (1u << pad)) || flashing) light = bright;
         else if (colour) light = {uint8_t(bright.r / 6), uint8_t(bright.g / 6), uint8_t(bright.b / 6)};
