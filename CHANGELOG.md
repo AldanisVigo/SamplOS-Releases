@@ -1,5 +1,12 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.23
+
+- **Chop and Tune.** Chop follows the tapped pad in the selected sequence. Manual markers and unrecorded slice tuning save with the project. Retuning a recorded slice updates matching hits. Marker gestures can be undone in one step.
+- **Arranger time edits.** Ripple Insert and Ripple Delete add or remove bars across all tracks. Duplicate and Insert and Move Section share the same range editor.
+- **Playback pad lights.** Main and the sequence grid show hits from the selected sequence. Arranger shows hits from every playing sequence.
+- **User manual.** Added clearer AI sample generation setup and a Match Samples walkthrough. Updated recording instructions for the USB-C computer connection, rear inputs and built-in mic.
+
 ## v0.1.0-beta.157-instruments.22
 
 - **Clearer setup.** Separate steps cover fresh cards, updates, firmware 1.4.0.8, and SampleBoot. Cards the MPC already reads can keep their current format and volume name.

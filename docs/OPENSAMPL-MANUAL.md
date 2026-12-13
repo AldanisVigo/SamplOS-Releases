@@ -36,9 +36,18 @@ Press SEQ for the grid. Push on empty drum cells to add hits or use SEQ REC and 
 ### Main status
 Press SAMPLE to return to Main. Tap pads to choose and audition sounds. PAD BANK changes the active bank. Main shows the selected waveform, Time Signature, Full Level, Q, TC and the count-in icon.
 
+During playback, Main and the sequence grid flash the pads hit by the selected sequence. Arranger flashes for hits from every playing sequence, including overlapping clips. The physical pads represent the visible bank.
+
 Q controls whether recording is quantized. TC shows whether a time-correction division is set. Full Level plays live pads at full velocity. CPU and MEM report device usage.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.23
+
+- **Chop and Tune.** Chop follows the tapped pad in the selected sequence. Manual markers and unrecorded slice tuning save with the project. Retuning a recorded slice updates matching hits. Marker gestures can be undone in one step.
+- **Arranger time edits.** Ripple Insert and Ripple Delete add or remove bars across all tracks. Duplicate and Insert and Move Section share the same range editor.
+- **Playback pad lights.** Main and the sequence grid show hits from the selected sequence. Arranger shows hits from every playing sequence.
+- **User manual.** Added clearer AI sample generation setup and a Match Samples walkthrough. Updated recording instructions for the USB-C computer connection, rear inputs and built-in mic.
 
 ### v0.1.0-beta.157-instruments.22
 
@@ -74,7 +83,7 @@ Q controls whether recording is quantized. TC shows whether a time-correction di
 
 ### v0.1.0-beta.157-instruments.20.manual
 
-- Added step-by-step setup for the built-in mic, rear mono and stereo inputs, USB-C audio from a computer, and USB audio interfaces. Covers monitoring, wet and dry capture, and recording to pads or the Arranger.
+- Added step-by-step setup for the built-in mic, rear mono and stereo inputs, USB-C audio from a computer. Covers monitoring, wet and dry capture, and recording to pads or the Arranger.
 - Added an Arranger walkthrough from the first beat to a finished mix, including MIDI and audio takes, clip editing, playback and export.
 - Added a dedicated MPC Expansions and Keygroups chapter covering SD card setup, kit audition, program loading, layers and keygroup envelopes.
 - Expanded the mixer and insert FX guides with signal flow, track routing, sends, effect selection, insert order, Mix and bypass.
@@ -146,10 +155,9 @@ For the onboard microphone, choose **Built-in Mic**. Speak or play near the MPC 
 
 For a drum machine, synth or mixer with stereo outputs, connect left and right to the corresponding rear inputs and choose **Rear Line 1/L + 2/R (Stereo)**. Verify that both sides move on the meter. For one mono cable, choose **Rear Line 1/L (Mono)** or **Rear Line 2/R (Mono)** to match the physical jack. SamplOS copies that channel to left and right. For an external microphone, feed the line inputs from a suitable preamp or mixer.
 
-### USB audio from a computer or interface
+### USB-C audio from a computer
 To sample a computer, connect the MPC with a USB-C data cable. In the computer or DAW audio settings, select the MPC as the output device, then play the sound. On the MPC choose **USB-C from Computer** and check its IN meter. If you also route the MPC back into the DAW, turn off monitoring on the DAW return channel to prevent a feedback loop.
 
-For a compatible class-compliant audio interface, connect it to the MPC as a USB host device and plug the source into the interface. Select **USB Audio Interface** on IN. Set the gain on the interface and check the IN meter. Direct USB interface support is experimental in this build.
 
 ### Set levels and monitoring
 Send the loudest part you expect to record. If it clips at the source or interface, lower the output or input gain there. On the IN strip, **K1** adjusts input level and **K2** pans it. **B2** controls IN mute and **B3** switches live monitoring. Listen through headphones and leave some space below the top of the meter. You can capture with monitoring off. Lowering Main Volume only changes what you hear.
@@ -227,9 +235,19 @@ From other screens outside Arranger, SAMPLE REC opens the sample recorder. Push 
 In Arranger, an audio-track browser loads an audio clip to the timeline. Elsewhere the sound browser assigns to a pad. A shared SD card must be returned to the MPC before it can load or write files.
 
 
-### Generate a one-shot
+### Search and match samples by key and tempo
 
-The offline generator requires the separate AI runtime in SamplOS/AI on the SD card.
+In the sample browser, press **SHIFT + B1** for keyword search and enter a name with the pad keypad. Press **SHIFT + B3** to open **Match Samples** from the current folder or keyword results. The target tempo follows the current sequence or the Arranger, depending on where you opened the browser. K1 sets the target note and K2 chooses Major or Minor.
+
+Turn the encoder to browse ranked WAVs. Press **B2** or **PLAY** to audition, use **SHIFT + B2** to toggle automatic audition, and set preview level with **K3**. Choose the destination pad before pressing **B3** or pushing the encoder to load. In the Arranger audio browser, loading places the WAV on the timeline. If a scan reaches its limit, open a narrower folder and try again.
+
+### AI Sample Generation
+
+The optional AI pack includes the offline runtime and model files. If you already have the **Full Install** package, use its supplied AI folder. You can also use a separately obtained SamplOS AI pack.
+
+1. With the card mounted on your computer, copy the pack’s **AI** folder into **SamplOS** at the card root. The runtime and model folder should be at `SamplOS/AI/sat-generate` and `SamplOS/AI/Models/`. Keep the supplied names. Some packs also include an optimized `sat-generate-a55` runner.
+2. Eject the card safely and start SamplOS. If Generate Sample asks you to copy the pack, check the folder layout and that the model files were fully extracted.
+3. Leave space on the card for the generated WAVs.
 With transport stopped, tap the destination pad on the main screen, then press
 **SHIFT + KNOB FX**. You can also open **SHIFT + Pad 8 > Generate Sample**.
 Type a short prompt with the phone keypad. Use **K3** to pick
@@ -413,7 +431,7 @@ Choose Threshold for drum breaks or other samples with clear attacks. Turn K2 to
 
 ### Audition and assign the slices
 
-From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Assign the chops and save the project to keep the edited pads. On an assigned slice pad, CHOP opens Trim so you can adjust that slice. Save the project to keep this behavior when you reopen it. To split it further, choose Chop from the SHIFT + CHOP tool grid.
+From Chop, open Tune and tap a slice pad to edit its Pitch, Fine or Reverse settings. Pitch and Fine preserve the slice duration. Returning through Main keeps the settings while you work on the same source and Chop mode. Save the project to keep Manual Chop tuning even if the slices are unrecorded and unassigned. If a slice has already been recorded, changing its tuning in Tune also changes matching hits in that sequence. Use B3 to turn slices into separate playable pads. On an assigned slice pad, CHOP opens Trim so you can adjust that slice. Save the project to keep this behavior when you reopen it. To split it further, choose Chop from the SHIFT + CHOP tool grid.
 In Regions and Threshold, tap a pad to select and hear its matching slice before assigning it. Pads beyond the last slice stay silent.
 
 Before assigning, open Tune and tap the corresponding pad to audition or tune a slice. Pad 1 is Chop 1 in both views. Return to Chop and press B3 to assign the slices with their Tune settings. B3 puts the assigned pads in one mute group so each new hit cuts off the previous chop. The source WAV stays on the card.
@@ -421,7 +439,7 @@ Before assigning, open Tune and tap the corresponding pad to audition or tune a 
 To record without converting, stay in Chop, press REC and PLAY, then play the slice pads. The sequence records each hit on the source pad’s grid lane, with its slice boundaries, tuning and reverse setting. REC uses the sequence’s count-in and record quantize settings. In Manual mode, place your markers before arming REC. To convert slices to separate pads, use B3 as usual.
 
 ### Manual chopping
-Save the project to keep all Manual Chop markers for each sequence and source pad, including slices you never played into a recording. After reopening, select the sequence and source pad, then press CHOP. Older projects that saved only recorded notes can recover the slices used in those notes. The Arranger keeps playing the original recorded slices.
+Save the project to keep all Manual Chop markers and slice tuning for each sequence and source pad, including slices you never played into a recording. Projects saved with unrecorded Manual Chop tuning require beta .23 or later. To open a different source, choose the sequence, tap the desired pad, then press CHOP. Each sequence keeps its own workspace. After reopening a project, use the same steps. Older projects that saved only recorded notes can recover the slices used in those notes. The Arranger keeps playing the original recorded slices.
 
 Press CHOP with the source pad selected. Start with Pad 1. Tap the next empty pad at each boundary while the sample plays. Tap an assigned pad to audition its slice. Use the wheel and fader controls for marker and viewport edits.
 
@@ -913,7 +931,7 @@ Start on a square occupied by a sequence clip to record into that clip. It exten
 To add eighth-note hi-hats to an eight-bar drum take, select its track and cue a point inside the clip. Press SEQ REC, set Note Repeat to 1/8, and hold the hi-hat pad through the bars you want to fill. The hits go into the existing sequence at the playhead, and your kick and snare stay in place. Press STOP to finish.
 
 ### Set up direct audio recording
-Open the mixer with SHIFT + MUTE and select IN. Press SHIFT + B2 to open Input Source. Turn the encoder to choose a source, then press B3 or push the encoder to apply. Choose Rear Line 1/L + 2/R (Stereo) to keep both channels separate. For a mono instrument, choose Rear Line 1/L (Mono) or Rear Line 2/R (Mono) to copy that jack to both channels for centered recording and monitoring at neutral pan. Built-in Mic, USB-C from Computer, and USB Audio Interface are also available. K3 also changes the source directly. B3 toggles monitoring. SHIFT + B3 chooses REC WET to print the IN inserts or REC DRY to capture without printing them. Press B1 to return to Arranger.
+Open the mixer with SHIFT + MUTE and select IN. Press SHIFT + B2 to open Input Source. Turn the encoder to choose a source, then press B3 or push the encoder to apply. Choose Rear Line 1/L + 2/R (Stereo) to keep both channels separate. For a mono instrument, choose Rear Line 1/L (Mono) or Rear Line 2/R (Mono) to copy that jack to both channels for centered recording and monitoring at neutral pan. Built-in Mic and USB-C from Computer are also available. K3 also changes the source directly. B3 toggles monitoring. SHIFT + B3 chooses REC WET to print the IN inserts or REC DRY to capture without printing them. Press B1 to return to Arranger.
 
 Choose a Mix or Audio track and cue the start bar. With a Drum or Instrument track selected, the recorder uses the first Mix or Audio track, then checks for an empty row if every track has a restricted type. Choose the destination yourself to keep the take on the intended row.
 
@@ -1034,11 +1052,10 @@ Press ERASE to remove the selected point when the take has another point. To rem
 Open Arranger with SHIFT + Pad 12. Press SHIFT + MUTE to open its mixer.
 Turn the encoder to IN. Press SHIFT + B2 for Input Source, or turn K3 on the
 IN strip. Choose the rear line input that matches your cabling, Built-in Mic,
-USB-C from Computer, or USB Audio Interface. See Recording and input setup
+or USB-C from Computer. See Recording and input setup
 for hookup and level checks for each source.
 
-Plug in headphones before monitoring an open mic. For Line or USB, connect
-the microphone through a preamp or interface suited to it.
+Plug in headphones before monitoring an open mic. For rear line input, connect an external microphone through a suitable preamp.
 
 ### The IN channel
 ![The IN strip shows the source and whether recording is wet or dry.](manual-images/input.png)
@@ -1145,7 +1162,7 @@ Keep the recording WAVs with the project when moving or backing it up.
 
 ### If you get no sound or no clip
 In the IN mixer, check K3 source, meter, B2 mute and B3 monitoring. For USB,
-check that the interface is connected and the IN status shows a live input.
+check the selected input and the IN meter.
 
 If the take fails, confirm the SD card is available to the MPC and has
 free space. Use a Mix or Audio track and check for REC before performing. If you
@@ -1538,8 +1555,11 @@ Press SHIFT + Pad 8. Turn the wheel or use minus and plus to move. B2 or push ch
 ### Open the built-in manual
 Press SHIFT + Pad 8, select **User Manual**, then press B2 or push the wheel. Turn the wheel to choose a chapter and push to open it. Turn the wheel or use B2 and B3 to move between pages. Press B1 to go back.
 
+### Open Generate Sample
+Choose **Generate Sample** in Settings to create an offline one-shot. The AI Sample Generation section in Samples and browsing covers the optional AI pack and prompt controls.
+
 ### Find About and the build version
-Scroll to the bottom of Settings, just past Generate Sample. Select About and press B2 or push the encoder to see the SamplOS version, the VigoBeatz logo and the website. Press B1 to return to Settings.
+In Settings, scroll past Generate Sample. Select About and press B2 or push the encoder to see the SamplOS version, the VigoBeatz logo and the website. Press B1 to return to Settings.
 
 ### Power dialog
 ![Use B2 to return to stock or B3 to shut down. B1 closes the dialog.](manual-images/power.png)
@@ -1563,19 +1583,12 @@ Stop playback and recording. In Settings, choose SD Card Access and press B2 to 
 
 Disconnect screen viewers first. An SD boot update goes in the autorun folder on the card. After verified copy and safe eject, exit Card Access and reboot to load the update.
 
-## External MIDI and USB audio
+## External MIDI
 
 ### Play an external keyboard
-Connect a class-compliant keyboard to the MPC's USB host connection, or connect the keyboard's MIDI Out to the MPC MIDI In. Select a sequence with a synth or select a sampled pad. Play the keyboard to audition it at the incoming note pitch.
+Connect the keyboard’s MIDI Out to the MPC’s MIDI In. Select a sequence with a synth or select a sampled pad. Play the keyboard to audition it at the incoming note pitch.
 
 On MIDI channel 10, notes 36–51 trigger pads 1–16 in the active bank when the sequence uses samples. To record, use the sequencer or arm a MIDI track in Arranger and press SEQ REC. Incoming notes follow record quantization.
-
-### Record from a USB audio interface
-Connect a class-compliant USB interface. On the Arranger Mixer IN channel, turn K3 to USB Interface. Enable monitoring if needed, set the input gain at the interface, and record as usual. Wet/Dry controls whether IN inserts are printed to the recording.
-
-### Experimental direct USB peripherals
-
-The USB Host and USB Interface Playback controls are hidden in this build while direct USB peripherals are being verified on hardware.
 
 ## SamplOS Remote
 

@@ -46,6 +46,21 @@ Select View or Control, then open http://192.168.155.1:8080/ on the connected
 computer. Select Full screen to enlarge the native 320 x 240 display without
 smoothing. Press Esc to leave fullscreen. Keep only one viewer open.
 
+Optional AI sample generation
+-----------------------------
+Copy the AI folder from the optional SamplOS AI pack or Full Install to
+SamplOS/AI on the card. Keep the runner and Models folder in that folder.
+On the MPC, stop playback, select a pad and open Settings > Generate Sample.
+Generated WAVs are saved in Generated Samples at the card root.
+
+Current features
+----------------
+Match Samples opens in the browser with SHIFT + B3. In Arranger, the
+Arrange Section editor includes Ripple Insert and Ripple Delete. Manual Chop
+saves markers and slice tuning, and CHOP follows the pad in the selected
+sequence. Pad playback lights show the current sequence on Main and in the
+grid, and all playing sequences in Arranger.
+
 Optional sample separation
 --------------------------
 With the card attached to your computer, run the included helper:
@@ -59,6 +74,7 @@ then B3 (Stock). Confirm with B3 after saving any work.
 
 Version {version}
 Source commit {commit}
-See the release notes, manual, and notices in licenses/.
+On the MPC, open SHIFT + Pad 8 > User Manual for the illustrated guide.
+See the release notes and the notices in licenses/.
 Manual: https://mpcpluginlab.com/samplos#os-manual
 Release notes: https://github.com/AldanisVigo/SamplOS-Releases/releases/latest

@@ -1,12 +1,20 @@
 # SamplOS development
 
-The latest MPC release is **v0.1.0-beta.157-instruments.22**.
+The latest MPC release is **v0.1.0-beta.157-instruments.23**.
 
 - [Changelog](CHANGELOG.md)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
+- [AI sample generation](docs/OPENSAMPL-MANUAL.md#ai-sample-generation) · [Browser matching](docs/OPENSAMPL-MANUAL.md#search-and-match-samples-by-key-and-tempo)
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.23
+
+- **Chop and Tune.** Chop follows the tapped pad in the selected sequence. Manual markers and unrecorded slice tuning save with the project. Retuning a recorded slice updates matching hits. Marker gestures can be undone in one step.
+- **Arranger time edits.** Ripple Insert and Ripple Delete add or remove bars across all tracks. Duplicate and Insert and Move Section share the same range editor.
+- **Playback pad lights.** Main and the sequence grid show hits from the selected sequence. Arranger shows hits from every playing sequence.
+- **User manual.** Added clearer AI sample generation setup and a Match Samples walkthrough. Updated recording instructions for the USB-C computer connection, rear inputs and built-in mic.
 
 ## Changes in v0.1.0-beta.157-instruments.22
 
