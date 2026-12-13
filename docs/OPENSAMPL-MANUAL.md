@@ -616,9 +616,9 @@ Press SHIFT + NOTE REPEAT to turn on triplet timing at the corresponding rate. B
 ### Ratchet screen
 ![The Ratchet screen shows the selected triplet division and the number of hits assigned to each pad.](manual-images/ratchet.png)
 
+### Ratchet with Note Repeat
 When you open 16 Levels from Main, arm SEQ REC to record rolls to the selected sequence and pad. Open 16 Levels from the Arranger to record into the timeline.
 
-### Ratchet with Note Repeat
 In 16 Levels, cycle to Ratchet and enable Note Repeat. With the transport running, Pad 1 uses the selected repeat rate. Higher pads add faster subdivisions. A pad pressed mid-beat joins the shared grid, and rolls follow swing. Release the pad to stop adding hits. Recorded hits keep the same timing.
 
 ### Arpeggiator screen
