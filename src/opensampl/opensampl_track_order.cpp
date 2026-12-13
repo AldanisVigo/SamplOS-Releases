@@ -69,6 +69,9 @@ bool OpenSamplApp::moveArrangerTrack(int from, int to, bool deleteSource) {
         arrangerSolo[track].store(false);
         arrangerTrackOutput[track].store(0);
         arrangerTrackMidi[track].store(0);
+        arrangerTrackMidiInput[track].store(0);
+        arrangerTrackMidiSource[track].store(0);
+        arrangerTrackMidiArmed[track].store(false);
         for (auto& send : arrangerSends[track]) send.store(0.f);
         resetArrangerTrackInserts(track);
         const auto belongsToTrack = [from](const auto& item) { return item.channel == from; };
@@ -92,7 +95,8 @@ bool OpenSamplApp::moveArrangerTrack(int from, int to, bool deleteSource) {
             (exchangeTrackValue(states[size_t(row)], states[size_t(row + direction)]), ...);
         };
         exchange(playlistTrackTypes, playlistTrackColors, arrangerGain, arrangerPan,
-                 arrangerMuted, arrangerSolo, arrangerTrackOutput, arrangerTrackMidi, arrangerSends,
+                 arrangerMuted, arrangerSolo, arrangerTrackOutput, arrangerTrackMidi, arrangerTrackMidiInput, arrangerTrackMidiSource,
+                 arrangerTrackMidiArmed, arrangerSends,
                  arrangerChannelFxType, arrangerChannelFxAmount, arrangerChannelFxMix, arrangerChannelFxBypass,
                  arrangerEq6Params, arrangerCompressorParams, arrangerTimeFxParams,
                  arrangerPitchParams, arrangerAdvancedParams);
@@ -181,6 +185,9 @@ bool OpenSamplApp::insertCondensedTrack(uint32_t sources, int destination, const
         arrangerPan[row].store(0.f);
         arrangerTrackOutput[row].store(0);
         arrangerTrackMidi[row].store(0);
+        arrangerTrackMidiInput[row].store(0);
+        arrangerTrackMidiSource[row].store(0);
+        arrangerTrackMidiArmed[row].store(false);
         for (auto& send : arrangerSends[row]) send.store(0.f);
         resetArrangerTrackInserts(row);
     }
@@ -202,6 +209,9 @@ bool OpenSamplApp::insertCondensedTrack(uint32_t sources, int destination, const
     arrangerSolo[target].store(solo);
     arrangerTrackOutput[target].store(output);
     arrangerTrackMidi[target].store(0);
+    arrangerTrackMidiInput[target].store(0);
+    arrangerTrackMidiSource[target].store(0);
+    arrangerTrackMidiArmed[target].store(false);
     for (size_t i = 0; i < sends.size(); ++i) arrangerSends[target][i].store(sends[i]);
     resetArrangerTrackInserts(target);
 

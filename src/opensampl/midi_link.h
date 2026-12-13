@@ -117,6 +117,22 @@ struct TrackRoute {
     static constexpr unsigned maxPacked = 127;
 };
 
+struct TrackInput {
+    enum Port { Off, Usb, Din };
+    Port port = Off;
+    unsigned channel = 0; // MIDI wire channel, 0–15.
+    bool monitor = false;
+
+    constexpr TrackInput() = default;
+    constexpr explicit TrackInput(unsigned packed)
+        : port(Port(packed & 3u)), channel((packed >> 2) & 15u), monitor((packed & 64u) != 0) {}
+    constexpr int packed() const { return int(port) | int(channel << 2) | (monitor ? 64 : 0); }
+    constexpr bool matches(Port source, int inputChannel) const {
+        return port != Off && port == source && int(channel) == inputChannel;
+    }
+    static constexpr bool valid(int value) { return value >= 0 && value < 128 && (value & 3) != 3; }
+};
+
 struct NoteMessage {
     int64_t when = 0;
     unsigned generation = 0;

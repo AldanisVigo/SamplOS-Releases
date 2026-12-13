@@ -22,5 +22,5 @@ class ProjectMixerDeleteTests(unittest.TestCase):
         self.assertIn('ERASE: DELETE', CPP)
         self.assertIn('target.deleteFile()', CPP)
     def test_legacy_versions(self):
-        self.assertIn('version < 7 || version > 72', CPP)
+        self.assertIn('version < 7 || version > 73', CPP)
 if __name__=='__main__': unittest.main()

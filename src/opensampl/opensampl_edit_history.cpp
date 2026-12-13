@@ -101,6 +101,8 @@ void OpenSamplApp::visitEditControls(const std::function<void(std::atomic<int>&)
     integer(motherDuckySource);
     visitAtoms(arrangerTrackOutput, integer);
     visitAtoms(arrangerTrackMidi, integer);
+    visitAtoms(arrangerTrackMidiInput, integer);
+    visitAtoms(arrangerTrackMidiSource, integer);
     visitAtoms(arrangerSends, parameter);
     visitAtoms(arrangerBusGain, parameter);
     visitAtoms(arrangerBusPan, parameter);
@@ -605,7 +607,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     const bool exporting = mixExportActive.load() || mixExportRequested.load();
     const auto historyReady = [&] {
         return !editTakeActive() && repeatRead.load() == repeatWrite.load() &&
-               levelRecordRead.load() == levelRecordWrite.load();
+               levelRecordRead.load() == levelRecordWrite.load() && routedInputRead.load() == routedInputWrite.load();
     };
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
     if (historyScreen && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && normalizeConfirmPad < 0 && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&

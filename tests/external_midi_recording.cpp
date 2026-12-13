@@ -111,4 +111,74 @@ int main() {
     check(liveNote(60) && liveNote(64) && liveNote(67), "poly must sustain a USB MIDI chord");
     send(usb, 0x80, 64, 0);
     check(liveNote(60) && !liveNote(64) && liveNote(67), "releasing one chord tone must leave the others held");
+
+    app->midi_lost();
+    app->renderExternalMidi(false);
+    std::atomic_store(&app->slots[0].sample, std::shared_ptr<const OpenSamplApp::Sample>(sample));
+    app->captureSoundKit(0);
+    app->playlistMode.store(true);
+    app->page.store(7);
+    app->playlistTrack.store(4);
+    using Input = opensampl_midi_link::TrackInput;
+    Input input;
+    input.port = Input::Usb;
+    input.monitor = true;
+    app->arrangerTrackMidiInput[0].store(input.packed());
+    input.channel = 1;
+    input.monitor = false;
+    app->arrangerTrackMidiInput[1].store(input.packed());
+    app->arrangerTrackMidiArmed[0].store(true);
+    app->arrangerTrackMidiArmed[1].store(true);
+    check(app->hasArmedMidiInputs(), "MIDI inputs should arm independently of the cursor track");
+    app->playing.store(true);
+    app->recording.store(true);
+    app->routedInputTake.store(1);
+    app->midiAbsoluteTick.store(48);
+    send(usb, 0x90, 61, 100);
+    send(usb, 0x91, 65, 80);
+    send(usb, 0x92, 69, 75);
+    const auto routedVoice = [&](int note, int track) {
+        return std::any_of(app->voices.begin(), app->voices.end(), [&](const auto& v) {
+            return v.active && !v.externalGateReleased && v.externalNote == note &&
+                v.externalInputTrack == track;
+        });
+    };
+    check(routedVoice(61, 0), "the monitored MIDI channel must play its routed track");
+    check(!routedVoice(65, 1), "the armed channel with monitoring off must be silent");
+    check(app->routedInputWrite.load() == 2, "exactly the two armed channels should record");
+    app->midiRenderTick.fetch_add(96);
+    send(usb, 0x80, 61, 0);
+    send(usb, 0x81, 65, 0);
+    check(!routedVoice(61, 0), "the routed note-off must release the monitored voice");
+    app->serviceRoutedMidiInput();
+    std::array<int, 2> recordedPatterns{{-1, -1}};
+    for (const auto& clip : app->playlist.clips())
+        if (clip.track == 0 || clip.track == 1)
+            recordedPatterns[size_t(clip.track)] = opensampl_playlist::sequenceIndex(clip.source);
+    check(recordedPatterns[0] >= 0 && recordedPatterns[1] >= 0 && recordedPatterns[0] != recordedPatterns[1],
+          "each armed track must create a clip with its own sequence");
+    for (size_t track = 0; track < recordedPatterns.size(); ++track) {
+        const auto note = std::find_if(app->midiEditor.notes.begin(), app->midiEditor.notes.end(), [&](const auto& n) {
+            return n.pattern == recordedPatterns[track];
+        });
+        check(note != app->midiEditor.notes.end() && note->durationMicro == 96 &&
+              midi_grid::sampler_pitch_for_note(0, note->pitch) == (track ? 65 : 61),
+              "each recorded clip must store the correct pitch and duration");
+    }
+    check(app->playlistTrack.load() == 4, "recording multiple tracks must preserve arranger focus");
+
+    app->playing.store(false);
+    app->recording.store(false);
+    app->arrangerTrackMidiSource[1].store(8);
+    app->projectNameDraft = "Track MIDI Inputs";
+    check(app->saveProject(), "save track MIDI input settings");
+    const auto project = app->projectCurrentFile;
+    check(project.loadFileAsString().startsWith("OPENSAMPL 73"), "identify track MIDI input projects");
+    app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->loadProjectFile(project), "reload track MIDI input settings");
+    check(app->arrangerTrackMidiInput[0].load() == (Input::Usb | 64) &&
+          app->arrangerTrackMidiInput[1].load() == input.packed() &&
+          app->arrangerTrackMidiSource[1].load() == 8 &&
+          !app->arrangerTrackMidiArmed[0].load() && !app->arrangerTrackMidiArmed[1].load(),
+          "save routes and monitoring while clearing session record arms on load");
 }

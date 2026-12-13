@@ -77,6 +77,7 @@ bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
     if (page.load() != 3 || !arrangerMixerOpen.load() || arrangerInputInsertsOpen.load()) {
         arrangerRoutingOpen = false;
         arrangerMidiRoutingOpen = false;
+        arrangerMidiInputOpen = false;
         return false;
     }
     const int channel = arrangerMixerChannel.load();
@@ -85,6 +86,7 @@ bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
         if (event.input.pressed && shiftHeld.load() && is_button(event.input, SurfaceButton::TopRight)) {
             arrangerRoutingOpen = true;
             arrangerMidiRoutingOpen = false;
+            arrangerMidiInputOpen = false;
             return true;
         }
         return false;
@@ -93,11 +95,42 @@ bool OpenSamplApp::arrangerRoutingSurface(const SurfaceEvent& event) {
         is_button(event.input, SurfaceButton::Stop) || is_button(event.input, SurfaceButton::SeqRecord) ||
         is_control(event.input, SurfaceControl::MainVolume)) return false;
     if (event.input.pressed && is_button(event.input, SurfaceButton::TopLeft)) {
-        if (arrangerMidiRoutingOpen) arrangerMidiRoutingOpen = false;
+        if (arrangerMidiInputOpen) arrangerMidiInputOpen = false;
+        else if (arrangerMidiRoutingOpen) arrangerMidiRoutingOpen = false;
         else arrangerRoutingOpen = false;
         return true;
     }
     const bool midiTrack = channel >= 0 && channel < arrangerTrackCount && allowsPattern(arrangerTrackType(channel));
+    if (arrangerMidiInputOpen && midiTrack) {
+        using Input = opensampl_midi_link::TrackInput;
+        const size_t track = size_t(channel);
+        auto route = Input(unsigned(arrangerTrackMidiInput[track].load()));
+        auto& source = arrangerTrackMidiSource[track];
+        auto& armed = arrangerTrackMidiArmed[track];
+        if (event.input.pressed && is_button(event.input, SurfaceButton::TopMiddle)) {
+            route.monitor = !route.monitor;
+        } else if (event.input.pressed && is_button(event.input, SurfaceButton::TopRight)) {
+            if (route.port != Input::Off) armed.store(!armed.load());
+        } else if (!event.syncing && event.input.kind == SurfaceInput::Kind::Control) {
+            if (is_control(event.input, SurfaceControl::K1)) {
+                route.port = Input::Port(int(event.input.value) * 3 / 128);
+                if (route.port == Input::Off) armed.store(false);
+            } else if (is_control(event.input, SurfaceControl::K2)) {
+                route.channel = event.input.value / 8;
+            } else if (is_control(event.input, SurfaceControl::K3)) {
+                source.store((int(event.input.value) * 128 + 63) / 127);
+            } else if (is_control(event.input, SurfaceControl::Wheel)) {
+                source.store(std::clamp(source.load() + event.input.delta, 0, 128));
+            }
+        }
+        arrangerTrackMidiInput[track].store(route.packed());
+        return true;
+    }
+    if (arrangerMidiRoutingOpen && midiTrack && event.input.pressed &&
+        is_button(event.input, SurfaceButton::TopRight)) {
+        arrangerMidiInputOpen = true;
+        return true;
+    }
     if (midiTrack && event.input.pressed && is_button(event.input, SurfaceButton::TopMiddle)) {
         arrangerMidiRoutingOpen = !arrangerMidiRoutingOpen;
         return true;
@@ -151,15 +184,34 @@ void OpenSamplApp::drawArrangerRouting(juce::Graphics& g) {
     if (arrangerMidiRoutingOpen && midiTrack) {
         const auto route = opensampl_midi_link::TrackRoute(unsigned(arrangerTrackMidi[size_t(channel)].load()));
         constexpr const char* modes[] = {"Follow Global", "Local Only", "External Only", "Local + External"};
-        text(sourceLabel(channel) + " MIDI ROUTING", 12, 8, 296, 26, 20, ink);
-        text("B1 BACK", 12, 36, 140, 15, 10, dim);
-        text("B2 AUDIO ROUTING", 174, 36, 134, 15, 10, dim, juce::Justification::centredRight);
+
         const auto row = [&](const char* control, const juce::String& value, int y) {
             g.setColour(panel);
             g.fillRoundedRectangle(12.f, float(y), 296.f, 45.f, 5.f);
             text(control, 22, y + 3, 276, 15, 10, dim);
             text(value, 22, y + 19, 276, 21, 17, accent);
         };
+        if (arrangerMidiInputOpen) {
+            const auto input = opensampl_midi_link::TrackInput(unsigned(arrangerTrackMidiInput[size_t(channel)].load()));
+            const int source = arrangerTrackMidiSource[size_t(channel)].load();
+            constexpr const char* ports[] = {"Off", "USB-C MIDI", "TRS MIDI In"};
+            text(sourceLabel(channel) + " MIDI INPUT", 12, 8, 296, 26, 20, ink);
+            text("B1 BACK", 12, 36, 80, 15, 10, dim);
+            text(input.monitor ? "B2 MONITOR ON" : "B2 MONITOR OFF", 104, 36, 120, 15, 10, dim);
+            text(arrangerTrackMidiArmed[size_t(channel)].load() ? "B3 DISARM" : "B3 ARM",
+                 224, 36, 84, 15, 10, dim, juce::Justification::centredRight);
+            row("K1 INPUT PORT", ports[input.port], 57);
+            row("K2 INPUT CHANNEL", juce::String(input.channel + 1), 109);
+            row("K3 FALLBACK SEQ  /  WHEEL FINE ADJUST",
+                source ? "Sequence " + juce::String(source) : juce::String("Auto"), 161);
+            text(input.port == opensampl_midi_link::TrackInput::Off ? "Choose an input port to arm" :
+                 "SEQ REC records armed tracks in the Arranger", 14, 213, 292, 17, 10, dim);
+            return;
+        }
+        text(sourceLabel(channel) + " MIDI OUTPUT", 12, 8, 296, 26, 20, ink);
+        text("B1 BACK", 12, 36, 80, 15, 10, dim);
+        text("B2 AUDIO ROUTING", 104, 36, 110, 15, 10, dim);
+        text("B3 MIDI INPUT", 214, 36, 94, 15, 10, dim, juce::Justification::centredRight);
         row("K1 PLAYBACK", modes[route.mode], 57);
         row("K2 DESTINATION", route.din ? "TRS MIDI Out" : "USB-C MIDI", 109);
         row("K3 CHANNEL  /  WHEEL FINE ADJUST", juce::String(route.channel), 161);

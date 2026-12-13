@@ -7014,13 +7014,30 @@ void OpenSamplApp::duplicateSequence(int source, int destination) {
     // Capture the currently edited kit before cloning, including when it is
     // the source. Do not accidentally capture it into a different sequence.
     captureSoundKit(activePattern.load());
+    copySequenceContents(source, destination, true);
+    if (activePattern.load() == destination) {
+        // Replacing the active sequence cannot use chooseSequence(): its
+        // same-index fast path deliberately skips restoring the sound kit.
+        // Retire live voices before replacing their pad/sample assignments.
+        stopGeneration.fetch_add(1, std::memory_order_release);
+        for (auto& padHeld : held) padHeld.store(false, std::memory_order_release);
+        restoreSoundKit(destination);
+        currentStep.store(0);
+        gridCursor.store(0);
+        editStep.store(0);
+    } else {
+        chooseSequence(destination);
+    }
+}
+
+void OpenSamplApp::copySequenceContents(int source, int destination, bool copyNotes) {
     // Copy step events and edited MIDI notes. Keep a separate note identity for every copy.
     historySteps[size_t(destination)].reset();
     for (int pad = 0; pad < 128; ++pad)
         for (int step = 0; step < 16; ++step)
             patterns[size_t(destination)][size_t(pad)][size_t(step)].store(
-                patterns[size_t(source)][size_t(pad)][size_t(step)].load());
-    sequenceBars[size_t(destination)].store(sequenceBars[size_t(source)].load());
+                copyNotes ? patterns[size_t(source)][size_t(pad)][size_t(step)].load() : 0);
+    sequenceBars[size_t(destination)].store(copyNotes ? sequenceBars[size_t(source)].load() : 1);
     sequenceTempo[size_t(destination)].store(sequenceTempo[size_t(source)].load());
     sequenceMeter[size_t(destination)].store(sequenceMeter[size_t(source)].load());
     {
@@ -7031,7 +7048,7 @@ void OpenSamplApp::duplicateSequence(int source, int destination) {
             return n.pattern == destination;
         }), notes.end());
         const size_t count = notes.size();
-        for (size_t i = 0; i < count; ++i) {
+        for (size_t i = 0; copyNotes && i < count; ++i) {
             if (notes[i].pattern != source) continue;
             auto copy = notes[i];
             copy.pattern = destination;
@@ -7051,22 +7068,9 @@ void OpenSamplApp::duplicateSequence(int source, int destination) {
     publishMidi();
     sequenceCreated[size_t(destination)].store(true);
     publishSequenceSoundKit(destination);
-    if (activePattern.load() == destination) {
-        // Replacing the active sequence cannot use chooseSequence(): its
-        // same-index fast path deliberately skips restoring the sound kit.
-        // Retire live voices before replacing their pad/sample assignments.
-        stopGeneration.fetch_add(1, std::memory_order_release);
-        for (auto& padHeld : held) padHeld.store(false, std::memory_order_release);
-        restoreSoundKit(destination);
-        currentStep.store(0);
-        gridCursor.store(0);
-        editStep.store(0);
-    } else {
-        chooseSequence(destination);
-    }
 }
 
-int OpenSamplApp::freeArrangerSequence() const {
+int OpenSamplApp::freeArrangerSequence(int excluded) const {
     std::array<bool, 128> referenced {};
     for (const auto& clip : playlist.clips()) {
         if (clip.kind != opensampl_playlist::Kind::Pattern) continue;
@@ -7077,7 +7081,7 @@ int OpenSamplApp::freeArrangerSequence() const {
             referenced[size_t(index)] = true;
     }
     for (int index = 0; index < int(referenced.size()); ++index)
-        if (!sequenceCreated[size_t(index)].load() && !referenced[size_t(index)]) return index;
+        if (index != excluded && !sequenceCreated[size_t(index)].load() && !referenced[size_t(index)]) return index;
     return -1;
 }
 
@@ -8321,6 +8325,7 @@ void OpenSamplApp::stopSequencerTransport() {
     if (arrangerCapture.load() && captureState.load() == 1) captureState.store(2, std::memory_order_release);
     playing.store(false);
     recording.store(false);
+    routedInputTake.store(0, std::memory_order_release);
     insertAutomationArmed = false;
     mixerAutomationTake = false;
     {
@@ -11933,14 +11938,30 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::SeqRecord)) {
         const bool starting = !recording.load();
         const bool arrangerSource = usesArrangerPlayback(page.load());
-        if (!starting) extendMixerAutomationTake(midiAbsoluteTick.load());
-        mixerAutomationTake = starting && page.load() == 7 && playlistTrack.load() >= arrangerTrackCount;
+        const bool routedTake = starting && arrangerSource && hasArmedMidiInputs();
+        if (!starting) {
+            extendMixerAutomationTake(midiAbsoluteTick.load());
+            routedInputTake.store(0, std::memory_order_release);
+        }
+        mixerAutomationTake = starting && !routedTake && page.load() == 7 && playlistTrack.load() >= arrangerTrackCount;
         if (starting) {
+            routedInputTake.store(0, std::memory_order_release);
             levelsRecordClipId.store(0);
             pendingMidiTakeSeek.store(-1);
             for (auto& strike : midiTakePadTrigger) strike.store(0, std::memory_order_relaxed);
         }
-        if (starting && arrangerSource && !mixerAutomationTake) {
+        if (routedTake) {
+            if (!playing.load()) {
+                const int64_t at = arrangerRecordStartTick(int64_t(playlistCursorBar.load()) * projectBarTicks() +
+                    playlistFineOffset.load());
+                midiAbsoluteTick.store(at);
+                midiTick.store(int(at % projectBarTicks()));
+            }
+            captureSoundKit(activePattern.load());
+            playlistMode.store(true, std::memory_order_release);
+            if (++nextRoutedInputTake == 0) ++nextRoutedInputTake;
+            routedInputTake.store(nextRoutedInputTake, std::memory_order_release);
+        } else if (starting && arrangerSource && !mixerAutomationTake) {
             if (xlandLoad.valid() && xlandLoadSequence == activePattern.load()) return;
             prepareArrangerMidiTake();
             if (!levelsRecordClipId.load()) return;
@@ -11953,7 +11974,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         // modal. Otherwise opening the FX editor after REC silently drops
         // every slider automation gesture.
         if (arrangerSource) {
-            insertAutomationArmed = starting;
+            insertAutomationArmed = starting && !routedTake;
             if (starting) {
                 selectedInsertAutomationClip = 0;
                 automationTakeFirstClipId = nextInsertAutomationClipId;
@@ -17927,7 +17948,12 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     std::array<int, arrangerTrackCount> savedMidiRoutes {};
     for (size_t track = 0; track < savedMidiRoutes.size(); ++track)
         savedMidiRoutes[track] = arrangerTrackMidi[track].load();
-    const bool savesTrackMidi = std::any_of(savedMidiRoutes.begin(), savedMidiRoutes.end(),
+    std::array<std::pair<int, int>, arrangerTrackCount> savedMidiInput {};
+    for (size_t track = 0; track < savedMidiInput.size(); ++track)
+        savedMidiInput[track] = {arrangerTrackMidiInput[track].load(), arrangerTrackMidiSource[track].load()};
+    const bool savesTrackMidiInput = std::any_of(savedMidiInput.begin(), savedMidiInput.end(),
+        [](const auto& route) { return route.first != 0 || route.second != 0; });
+    const bool savesTrackMidi = savesTrackMidiInput || std::any_of(savedMidiRoutes.begin(), savedMidiRoutes.end(),
         [](int route) { return route != 0; });
     const bool savesManualTuning = savesTripletGrid || savesPitchScale || savesTrackMidi || std::any_of(savedManualChops.begin(), savedManualChops.end(),
         [&](const auto& entry) {
@@ -18018,7 +18044,8 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         return kit && std::any_of(kit->begin(), kit->end(), [](const auto& pad) { return pad.drumIcon != 0; });
     });
     const bool savesRouting = hasSavedRouting() || savesDrumIcons;
-    if (savesTrackMidi) out << "OPENSAMPL 72\n";
+    if (savesTrackMidiInput) out << "OPENSAMPL 73\n";
+    else if (savesTrackMidi) out << "OPENSAMPL 72\n";
     else if (savesPitchScale) out << "OPENSAMPL 71\n";
     else if (savesTripletGrid) out << "OPENSAMPL 70\n";
     else if (savesManualTuning) out << "OPENSAMPL 69\n";
@@ -18287,6 +18314,11 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     if (savesTrackMidi) {
         out << "TRACK_MIDI_V1";
         for (const int route : savedMidiRoutes) out << ' ' << route;
+        out << '\n';
+    }
+    if (savesTrackMidiInput) {
+        out << "TRACK_MIDI_INPUT_V1";
+        for (const auto& [route, source] : savedMidiInput) out << ' ' << route << ' ' << source;
         out << '\n';
     }
     out << "PAD_SOLO_V1";
@@ -18590,6 +18622,13 @@ bool OpenSamplApp::resetEmptyProject() {
     mixerAutomationTake = false;
     for (auto& mute : arrangerMuted) mute.store(false);
     for (auto& route : arrangerTrackMidi) route.store(0);
+    for (auto& route : arrangerTrackMidiInput) route.store(0);
+    for (auto& source : arrangerTrackMidiSource) source.store(0);
+    for (auto& arm : arrangerTrackMidiArmed) arm.store(false);
+    routedInputTake.store(0);
+    routedInputRead.store(routedInputWrite.load(std::memory_order_acquire), std::memory_order_release);
+    routedInputNotes.clear();
+    routedInputClips.fill({});
     for (auto& solo : arrangerSolo) solo.store(false);
     publishPlaylist();
     clearEditHistory();
@@ -18665,7 +18704,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::string magic;
     int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 72 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 73 || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -19202,7 +19241,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     int loadedMetronome = 0, loadedCountIn = 0, loadedFullLevel = 0, loadedRepeat = 0, loadedInputSource = -1;
     int loadedLevelsMode = 0, loadedLevelsPad = 0, loadedRoot = 0, loadedMinor = 0, loadedLevelsScale = 0;
     int loadedPitchScale = selectableLevelScales.front();
-    std::array<int, arrangerTrackCount> loadedMidiRoutes {};
+    std::array<int, arrangerTrackCount> loadedMidiRoutes {}, loadedMidiInputs {}, loadedMidiSources {};
     int loadedOctave = 0, loadedGenre = 0, loadedProgression = 0, loadedStrumDown = 0, loadedStrum = 0;
     std::array<int, 128> loadedPadSolo {};
     if (version >= 37) {
@@ -19236,6 +19275,13 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             if (!(in >> marker) || marker != "TRACK_MIDI_V1") return false;
             for (auto& route : loadedMidiRoutes)
                 if (!(in >> route) || route < 0 || route > int(opensampl_midi_link::TrackRoute::maxPacked)) return false;
+        }
+        if (version >= 73) {
+            if (!(in >> marker) || marker != "TRACK_MIDI_INPUT_V1") return false;
+            for (size_t track = 0; track < loadedMidiInputs.size(); ++track)
+                if (!(in >> loadedMidiInputs[track] >> loadedMidiSources[track]) ||
+                    !opensampl_midi_link::TrackInput::valid(loadedMidiInputs[track]) ||
+                    loadedMidiSources[track] < 0 || loadedMidiSources[track] > 128) return false;
         }
         if (!(in >> marker) || marker != "PAD_SOLO_V1") return false;
         for (auto& setting : loadedPadSolo)
@@ -19570,6 +19616,10 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     noteRepeatLatched.store(false);
     manualArrangerRecordSequence = -1;
     if (loadedInputSource >= 0) arrangerInputSourceRequest.store(loadedInputSource);
+    routedInputTake.store(0);
+    routedInputRead.store(routedInputWrite.load(std::memory_order_acquire), std::memory_order_release);
+    routedInputNotes.clear();
+    routedInputClips.fill({});
     levelsMode.store(loadedLevelsMode);
     levelsSourcePad.store(loadedLevelsPad);
     levelsRoot.store(loadedRoot);
@@ -19864,6 +19914,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         arrangerPan[i].store(loadedMixer[i].pan);
         arrangerMuted[i].store(loadedMixer[i].mute!=0);
         arrangerTrackMidi[i].store(loadedMidiRoutes[i]);
+        arrangerTrackMidiInput[i].store(loadedMidiInputs[i]);
+        arrangerTrackMidiSource[i].store(loadedMidiSources[i]);
+        arrangerTrackMidiArmed[i].store(false);
         arrangerSolo[i].store(loadedMixer[i].solo!=0);
     }
     playlistTrackTypeEditing.store(false);
@@ -20136,7 +20189,8 @@ bool OpenSamplApp::unusedArrangerTrack(int track) const {
     if ((type != flexibleTrack && type != 0) || playlistTrackColors[index].load() != 0 ||
         arrangerGain[index].load() != 1.f || arrangerPan[index].load() != 0.f ||
         arrangerMuted[index].load() || arrangerSolo[index].load() || arrangerTrackOutput[index].load() != 0 ||
-        arrangerTrackMidi[index].load() != 0 ||
+        arrangerTrackMidi[index].load() != 0 || arrangerTrackMidiInput[index].load() != 0 ||
+        arrangerTrackMidiSource[index].load() != 0 ||
         std::any_of(arrangerSends[index].begin(), arrangerSends[index].end(),
                     [](const auto& value) { return value.load() != 0.f; })) return false;
     if (std::any_of(arrangerChannelFxType[index].begin(), arrangerChannelFxType[index].end(),
@@ -20188,6 +20242,9 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
         arrangerSolo[to].store(arrangerSolo[from].load());
         arrangerTrackOutput[to].store(arrangerTrackOutput[from].load());
         arrangerTrackMidi[to].store(arrangerTrackMidi[from].load());
+        arrangerTrackMidiInput[to].store(arrangerTrackMidiInput[from].load());
+        arrangerTrackMidiSource[to].store(arrangerTrackMidiSource[from].load());
+        arrangerTrackMidiArmed[to].store(arrangerTrackMidiArmed[from].load());
         copyValues(arrangerSends, to, from);
         copyValues(arrangerChannelFxType, to, from);
         copyValues(arrangerChannelFxAmount, to, from);
@@ -20230,6 +20287,9 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
     }
     arrangerTrackOutput[target].store(arrangerTrackOutput[original].load());
     arrangerTrackMidi[target].store(0);
+    arrangerTrackMidiInput[target].store(0);
+    arrangerTrackMidiSource[target].store(0);
+    arrangerTrackMidiArmed[target].store(false);
     copyValues(arrangerSends, target, original);
     if (!replace)
         for (auto& bypass : arrangerChannelFxBypass[original]) bypass.store(true);
@@ -20947,6 +21007,7 @@ void OpenSamplApp::service(Hardware& hardware) {
     // Never rebuild/copy sample PCM in the audio callback.
     if (typedDrumParametersDirty.exchange(false, std::memory_order_acq_rel))
         publishTypedDrumKit();
+    serviceRoutedMidiInput();
     // Transfer audio-thread repeat strikes into independent editable MIDI notes.
     // Consume before save requests so a saved project includes recent repeats.
     unsigned read = repeatRead.load(std::memory_order_relaxed);

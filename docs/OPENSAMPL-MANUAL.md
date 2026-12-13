@@ -1623,6 +1623,16 @@ On the Arranger, press **SHIFT + MUTE** to open the mixer. Select a MIDI-capable
 
 Tracks with explicit destinations send notes together even when another track is selected. For example, send bass on USB-C channel 1 and keys on USB-C channel 2, then route those channels to separate instruments in the DAW. Mute and solo also affect MIDI playback. Audio clips and live pad routing keep their own settings. Save the project to keep the track routes. Projects saved with custom track MIDI routing need a build that supports it.
 
+### Play and record MIDI into separate Arranger tracks
+
+Open Arranger Mixer with **SHIFT + MUTE**. Select a sequence track, then press **SHIFT + B3** for Routing, **B2** for MIDI Output and **B3** for MIDI Input. Set the input port with **K1** and the receiving channel with **K2**. For example, choose USB-C channel 1 for bass and USB-C channel 2 for keys, and send those channels to the MPC MIDI port from your DAW.
+
+Use **K3** or the encoder to choose a fallback sequence for gaps. **Auto** uses the nearest preceding clip, then the next clip or Sequence 1 when the track has no clips. While the playhead is over a sequence clip, incoming notes use that clip's sounds.
+
+Use **B2** to hear incoming notes on this track and **B3** to arm it. Return to the Arranger and press **SEQ REC** to record to every armed input that receives notes. You can move the cursor during recording. Recording in a gap creates a clip on the armed track. You can record with monitoring off. Incoming notes audition locally when monitoring is on and are never forwarded to the MIDI output.
+
+Save the project to keep the input port, channel, fallback sequence and monitor setting. Arm the tracks again after reopening the project. Projects saved with custom MIDI input settings require a build that supports Arranger MIDI Input.
+
 ### Play pads and 16 Levels into a DAW
 In Settings, set **MIDI Out** to **USB-C**, choose a **MIDI Out Channel**, then turn **Live MIDI Out** on. In the DAW, enable the MPC as a MIDI input and select the instrument you want to play. In FL Studio, choose the MPC in **Options → MIDI Settings → Input**, click **Enable**, and select the instrument in the Channel Rack.
 

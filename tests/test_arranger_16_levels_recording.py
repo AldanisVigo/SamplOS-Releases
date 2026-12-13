@@ -9,7 +9,7 @@ class ArrangerLevelsRecordingTests(unittest.TestCase):
     def test_recording_creates_an_independent_sequence_with_the_live_pad_kit(self):
         take = SOURCE.split("void OpenSamplApp::prepareArrangerMidiTake()", 1)[1]
         take = take.split("void OpenSamplApp::publishPlaylist()", 1)[0]
-        allocator = SOURCE.split("int OpenSamplApp::freeArrangerSequence() const", 1)[1]
+        allocator = SOURCE.split("int OpenSamplApp::freeArrangerSequence(", 1)[1]
         allocator = allocator.split("int OpenSamplApp::instrumentChangeSequence", 1)[0]
         self.assertIn("!sequenceCreated[size_t(index)].load() && !referenced[size_t(index)]", allocator)
         self.assertIn("pattern = freeArrangerSequence()", take)

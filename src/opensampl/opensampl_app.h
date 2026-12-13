@@ -1209,6 +1209,8 @@ private:
         bool nativeKeygroup = false;
         opensampl_keygroup::Envelope keygroupEnvelope;
         bool keygroupPedalHeld = false;
+        int externalInputTrack = -1;
+        opensampl_midi_link::TrackInput::Port externalInputSource = opensampl_midi_link::TrackInput::Off;
         double keygroupBend = 1.0;
         double noteEndAge = -1.0;
         unsigned glideFrames = 0;
@@ -1312,7 +1314,12 @@ private:
     void discardEmptyArrangerMidiTake();
     std::atomic<int64_t> levelsRecordClipStart {0}; // Absolute clip start for 16 Levels MIDI recording.
     std::atomic<int> levelsLastPad {-1};
-    struct ExternalNote { size_t port; int channel, note, velocity; unsigned status; };
+    struct ExternalNote {
+        size_t port;
+        int channel, note, velocity;
+        unsigned status;
+        opensampl_midi_link::TrackInput::Port source;
+    };
     struct KeygroupMidiChannel {
         size_t port = 0;
         int channel = -1;
@@ -1339,6 +1346,35 @@ private:
     enum class MidiClockCommand { None, Start, Continue };
     MidiClockCommand midiClockPending = MidiClockCommand::None;
     static constexpr int arrangerTrackCount = 32;
+    struct RoutedInputEvent {
+        uint64_t token = 0, rendered = 0;
+        unsigned take = 0, transport = 0;
+        int track = -1, pattern = -1, pad = 0, pitch = 60, velocity = 0;
+        int tick = 0, grid = 0, duration = 0;
+    };
+    struct RoutedInputGate {
+        size_t port = 0;
+        int channel = 0, note = 0;
+        RoutedInputEvent onset;
+    };
+    struct RoutedInputNote {
+        uint64_t clip = 0;
+        int id = 0, pattern = 0, onset = 0, local = 0;
+    };
+    std::array<RoutedInputGate, 256> routedInputGates {}; // Audio thread.
+    std::array<RoutedInputEvent, 1024> routedInputQueue {};
+    std::atomic<unsigned> routedInputWrite {0}, routedInputRead {0}, routedInputTake {0};
+    unsigned nextRoutedInputTake = 0; // Surface thread under insertAutomationMutex.
+    uint64_t routedInputToken = 0; // Audio thread.
+    std::map<uint64_t, RoutedInputNote> routedInputNotes; // Service thread.
+    std::array<std::pair<unsigned, uint64_t>, arrangerTrackCount> routedInputClips {};
+    bool hasArmedMidiInputs() const;
+    void serviceRoutedMidiInput();
+    uint64_t routedRecordingClip(const RoutedInputEvent&);
+    bool growRoutedRecordingClip(uint64_t clip, int64_t end);
+    void copySequenceContents(int source, int destination, bool copyNotes);
+    bool pushRoutedMidiEvent(const RoutedInputEvent&);
+    void releaseRoutedMidiGate(RoutedInputGate&);
     struct MidiDelivery {
         std::string address;
         unsigned channel = 1, generation = 0;
@@ -2031,8 +2067,9 @@ private:
                arrangerTrackCount + opensampl_routing::subs> arrangerSends {};
     std::array<std::atomic<float>, opensampl_routing::buses> arrangerBusGain {}, arrangerBusPan {}, arrangerBusPeakL {}, arrangerBusPeakR {};
     std::array<std::atomic<bool>, opensampl_routing::buses> arrangerBusMute {}, arrangerBusSolo {};
-    bool arrangerRoutingOpen = false, arrangerMidiRoutingOpen = false;
-    std::array<std::atomic<int>, arrangerTrackCount> arrangerTrackMidi {};
+    bool arrangerRoutingOpen = false, arrangerMidiRoutingOpen = false, arrangerMidiInputOpen = false;
+    std::array<std::atomic<int>, arrangerTrackCount> arrangerTrackMidi {}, arrangerTrackMidiInput {}, arrangerTrackMidiSource {};
+    std::array<std::atomic<bool>, arrangerTrackCount> arrangerTrackMidiArmed {};
     opensampl_input_fx::Chain::SidechainFrame arrangerSidechainFrame {};
     uint32_t arrangerSidechainSources = 0;
     opensampl_routing::Routing typedRouting; // audio thread snapshot for typed playback
@@ -2235,7 +2272,7 @@ private:
     void audioPlaybackWorker();
     void prepareArrangerMidiTake();
     void extendArrangerMidiClip(uint64_t id, int pattern, int64_t sourceEnd, int64_t timelineEnd);
-    int freeArrangerSequence() const;
+    int freeArrangerSequence(int excluded = -1) const;
     int instrumentChangeSequence(int sequence);
     bool usesArrangerPlayback(int currentPage) const;
     void publishPlaylist();
