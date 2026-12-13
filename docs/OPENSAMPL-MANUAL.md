@@ -1611,7 +1611,14 @@ In SamplOS, open the Sequencer or Arranger. To capture notes, arm **SEQ REC** on
 ### Send sequenced notes to another instrument
 In Settings, choose **MIDI Out** and press **B2** to cycle through **Off**, **USB-C**, and **TRS**. Set **MIDI Out Channel** to match the receiving instrument. B2 steps up and SHIFT + B2 steps down. Use USB-C for the computer or the MPC's MIDI Out jack for hardware.
 
-Play a sequence to send its notes, or select a track in the Arranger to send the sequence notes on that track. MIDI Out sends sequenced playback at the same time as local playback. Live pads and incoming MIDI notes are available for playing and recording without being forwarded to the output. The MIDI connection carries notes and timing. Use the receiver's audio path to hear it.
+Play a sequence to send its notes, or select a track in the Arranger to send the sequence notes on that track. MIDI Out sends sequenced playback at the same time as local playback. The MIDI connection carries notes and timing. Use the receiver's audio path to hear it.
+
+### Play pads and 16 Levels into a DAW
+In Settings, set **MIDI Out** to **USB-C**, choose a **MIDI Out Channel**, then turn **Live MIDI Out** on. In the DAW, enable the MPC as a MIDI input and select the instrument you want to play. In FL Studio, choose the MPC in **Options → MIDI Settings → Input**, click **Enable**, and select the instrument in the Channel Rack.
+
+Play the pads directly or open 16 Levels for Pitch, Velocity, Ratchet, Scales, Chords, Progressions, Patterns, or Arpeggiator. Live MIDI Out sends notes even with the SamplOS transport stopped. Chords and progressions send each tone, with the timing of their strums and repeats. Releasing a pad releases the notes it is holding. Live and sequenced notes use the same pitches. For sample sequences, the ordinary pads use MIDI notes 48–63 in the active bank.
+
+Live MIDI Out starts **Off** and uses your selected MIDI Out destination and channel. Incoming MIDI is available for playing or recording SamplOS without forwarding it back to the DAW.
 
 ## SamplOS Remote
 

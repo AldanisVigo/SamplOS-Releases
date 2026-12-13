@@ -92,7 +92,7 @@ void OpenSamplApp::serviceMidiLink(MidiOutput& out, Clock::time_point now) {
             ((route == MidiRoute::Usb && item.driver == "MIDI Gadget") ||
              (route == MidiRoute::Din && item.driver == "SerialMIDI"));
     });
-    const bool enabled = port != ports.end() && playing.load() &&
+    const bool enabled = port != ports.end() && (playing.load() || liveMidiOutEnabled.load()) &&
         !studioMode.load() && !typedArrangementEnabled.load() && !mixExportActive.load() &&
         midiOutReadyConfig.load(std::memory_order_acquire) == unsigned(route) * 32 + channel;
     const bool sameDestination = enabled && midiOutAddress == port->address && midiOutHardwareChannel == channel;

@@ -21,6 +21,98 @@ struct Ports : MidiOutput {
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+
+void exerciseLiveOutput() {
+    auto app = std::make_unique<OpenSamplApp>();
+    Ports ports;
+    AudioBlock input{}, output{};
+    constexpr int channel = 3;
+    app->midiOutRoute.store(OpenSamplApp::MidiRoute::Usb);
+    app->midiOutChannel.store(channel);
+    const auto pad = [&](int index, bool down) {
+        const MidiEvent event{0x99, surface_pad_notes[size_t(index)], uint8_t(down ? 100 : 0)};
+        app->surface({event, {}, index});
+    };
+    const auto advance = [&](int blocks) {
+        for (int i = 0; i < blocks; ++i) app->render(input, output);
+        app->midi_output(ports, App::Clock::now() + std::chrono::seconds(1));
+    };
+    const auto noteCount = [&](bool on) {
+        const auto status = uint8_t((on ? 0x90 : 0x80) | (channel - 1));
+        return std::count_if(ports.sent.begin(), ports.sent.end(), [&](const auto& event) {
+            return event.first == "usb" && event.second.bytes[0] == status;
+        });
+    };
+    const auto noteOns = [&] {
+        std::vector<int> notes;
+        for (const auto& event : ports.sent)
+            if (event.second.bytes[0] == 0x92) notes.push_back(event.second.bytes[1]);
+        return notes;
+    };
+
+    app->page.store(0);
+    pad(0, true);
+    advance(1);
+    pad(0, false);
+    advance(1);
+    check(ports.sent.empty(), "live output must be opt-in");
+    app->liveMidiOutEnabled.store(true);
+    pad(12, true);
+    advance(1);
+    check(!app->playing.load() && noteOns() == std::vector<int>{60},
+          "pad 13 must trigger its sequencer pitch while stopped, even with an empty sampler pad");
+    pad(12, false);
+    advance(1);
+    check(noteCount(false) == 1 && ports.sent.back().second.bytes[1] == 60, "send a pad release");
+    ports.sent.clear();
+    pad(0, true);
+    pad(0, false);
+    advance(6);
+    check(noteOns() == std::vector<int>{48} && noteCount(false) == 1, "capture a fast tap within one audio block");
+
+    app->levelsSourcePad.store(0);
+    app->page.store(9);
+    for (int mode = 0; mode < 8; ++mode) {
+        app->levelsMode.store(mode);
+        app->progressionStrum.store(mode == 5 ? 127 : 0);
+        app->progressionStrumDown.store(mode == 5);
+        advance(1);
+        ports.sent.clear();
+        const bool rhythmic = mode == 2 || mode == 6 || mode == 7;
+        pad(mode == 2 ? 7 : 0, true);
+        advance(mode == 5 ? 72 : mode == 6 ? 780 : rhythmic ? 240 : 3);
+        const auto notes = noteOns();
+        check(!notes.empty(), "every 16 Levels mode must transmit while stopped");
+        if (mode == 4)
+            check(notes == std::vector<int>({48, 52, 55}), "Chords should send every tone");
+        if (mode == 5)
+            check(notes.size() >= 3 && notes.front() > notes.back() && noteCount(false) == 0,
+                  "a downward strum must hold all its chord tones");
+        if (rhythmic) check(notes.size() >= 2, "rhythmic modes must repeat while held");
+        if (mode == 6) check(notes.size() >= 5, "pattern notes must continue after the first bar");
+        pad(mode == 2 ? 7 : 0, false);
+        advance(1);
+        check(noteCount(false) == noteCount(true), "each sounded note must be released");
+        const auto total = ports.sent.size();
+        advance(24);
+        check(ports.sent.size() == total, "released pads must stop their generated notes");
+    }
+
+    app->levelsMode.store(4);
+    advance(1);
+    ports.sent.clear();
+    pad(0, true); // Major and minor triads share their root and fifth.
+    pad(1, true);
+    advance(1);
+    check(noteCount(true) == 4, "shared chord pitches should use a single held note");
+    pad(0, false);
+    advance(1);
+    check(noteCount(false) == 1, "releasing one chord must preserve the other chord's shared pitches");
+    app->liveMidiOutEnabled.store(false);
+    advance(1);
+    check(noteCount(false) == 4, "disabling live output must release every remaining pitch");
+}
+
 }
 
 int main() {
@@ -104,4 +196,6 @@ int main() {
     app->midi_output(ports, future);
     check(ports.sent.size() == 8 && ports.sent[6].second.bytes[0] == 0x83 &&
           ports.sent[7].second.bytes[0] == 0x83, "stopping must release held external voices");
+
+    exerciseLiveOutput();
 }

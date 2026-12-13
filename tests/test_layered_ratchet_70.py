@@ -19,12 +19,12 @@ class LayeredRatchet(unittest.TestCase):
         self.assertIn('levelHitMask |= uint64_t(1) << index;', part)
     def test_combined_mode_uses_transport_ticks_and_swing(self):
         start = S.index('if (syncedRatchet) {')
-        end = S.index('absolute, ratchetVelocity);', start)
+        end = S.index('absolute, ratchetVelocity, ratchetKey);', start)
         part = S[start:end]
         self.assertIn('levelsPadHeld[key].load', part)
         self.assertIn('midi_grid::repeatHitAt(repeatTick, division, swing, 2)', part)
         self.assertIn('candidate.duration < hit.duration', part)
-        self.assertIn('playPadRepeats(hit, record, renderedTick', part)
+        self.assertIn('playPadRepeats(frame, hit, record, renderedTick', part)
     def test_stop_clears_holds(self):
         self.assertIn('for (auto& heldPad : levelsPadHeld) heldPad.store(false', S)
 if __name__=='__main__': unittest.main()

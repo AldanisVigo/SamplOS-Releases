@@ -7,7 +7,7 @@ class ProgressionStrum(unittest.TestCase):
     def test_fader_scoped_to_progressions(self):
         self.assertIn('levelsMode.load() == 5 &&\n        is_control(event.input, SurfaceControl::Fader)', SOURCE)
     def test_strum_snapshot_on_pad_strike(self):
-        self.assertIn('int(event.midi.value), progressionStrum.load(std::memory_order_relaxed)};', SOURCE)
+        self.assertIn('progressionStrum.load(std::memory_order_relaxed), press};', SOURCE)
         self.assertIn('velocity = 100, strum = 0;', HEADER)
     def test_strum_snapshot_for_note_repeat(self):
         self.assertIn('progressionStrum.load(std::memory_order_relaxed)},', SOURCE)

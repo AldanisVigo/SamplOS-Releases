@@ -2738,7 +2738,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         looperForBlock->arrangementStartPending.exchange(false, std::memory_order_acq_rel);
     const int64_t position = startingVocal ? vocalStart :
         startingLooperArrangement ? looperForBlock->arrangementTick : seek;
-    if (requestedStop != lastStopGeneration || position >= 0) {
+    const bool midiOutputStopped = requestedStop != lastStopGeneration;
+    if (midiOutputStopped || position >= 0) {
         lastStopGeneration = requestedStop;
         // STOP may still be pending when the performer presses REC and strikes
         // the first 16 Levels chord before the next audio callback. Do not
@@ -2831,12 +2832,57 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (int(pad) != keep) voices[pad].active = false;
         }
     }
+    const auto blockTime = std::chrono::duration_cast<std::chrono::nanoseconds>(callbackTiming.begin.time_since_epoch()).count();
+    const auto outRoute = midiOutRoute.load(std::memory_order_acquire);
+    const auto outChannel = midiOutChannel.load(std::memory_order_acquire);
+    const bool liveOut = liveMidiOutEnabled.load(std::memory_order_acquire) &&
+        outRoute != MidiRoute::Off && !exportForBlock;
+    const int livePage = page.load(std::memory_order_relaxed);
+    const bool livePadPage = livePage == 0 || livePage == 2 || livePage == 7;
+    const int liveLevelMode = livePage == 9 ? levelsMode.load(std::memory_order_relaxed) : -1;
+    const int livePattern = activePattern.load(std::memory_order_relaxed);
+    const auto liveBase = midiOutLiveFrame;
+    midiOutLiveFrame += audio_frames;
+    const auto outputTime = [&](unsigned frame) {
+        return blockTime + int64_t(midiOutLatencyFrames + frame) * 1'000'000'000 / audio_rate;
+    };
+    const auto liveWhen = outputTime(0);
+    if (outRoute != midiOutRenderRoute || outChannel != midiOutRenderChannel || midiOutputStopped) {
+        midiNoteOutput.reset();
+        midiOutRenderRoute = outRoute;
+        midiOutRenderChannel = outChannel;
+    } else if (midiOutRenderLive && (!liveOut || liveLevelMode != midiOutLevelMode || livePattern != midiOutLivePattern)) {
+        midiNoteOutput.releaseLive(liveWhen);
+    }
+    midiOutRenderLive = liveOut;
+    midiOutLevelMode = liveLevelMode;
+    midiOutLivePattern = livePattern;
+    if (midiOutRenderPlaying && (position >= 0 || !playing.load(std::memory_order_relaxed))) {
+        midiNoteOutput.releaseSequence(liveWhen);
+        midiOutRenderPlaying = false;
+    }
+    const bool readyOut = !exportForBlock && outRoute != MidiRoute::Off &&
+        (liveOut || playing.load(std::memory_order_relaxed));
+    midiOutReadyConfig.store(readyOut ? unsigned(outRoute) * 32 + outChannel : 0, std::memory_order_release);
+    if (liveOut) {
+        midiNoteOutput.releaseLiveDue(liveBase, liveWhen);
+        for (unsigned key = 0; key < levelsPadHeld.size(); ++key) {
+            const unsigned owner = opensampl_midi_link::NoteOutput::padOwners + key;
+            if (midiNoteOutput.hasOwner(owner) &&
+                (liveLevelMode < 0 || !levelsPadHeld[key].load(std::memory_order_acquire)))
+                midiNoteOutput.releaseOwner(owner, liveWhen);
+        }
+    }
+
     const int repeatDivisionForBlock = activeNoteRepeatDivision();
     const bool normalPadRepeat = repeatDivisionForBlock > 0 && page.load(std::memory_order_relaxed) != 9;
     const bool repeatTransportRunning = playing.load(std::memory_order_relaxed) &&
         (!arrangerCapture.load(std::memory_order_relaxed) || arrangerVocalPositioned.load(std::memory_order_relaxed));
     for (unsigned pad = 0; pad < 128; ++pad) {
         const unsigned event = trigger[pad].load(std::memory_order_acquire);
+        const bool livePadHeld = liveOut && livePadPage && held[pad].load(std::memory_order_acquire);
+        if (liveOut && !livePadHeld && midiNoteOutput.hasOwner(pad))
+            midiNoteOutput.releaseOwner(pad, liveWhen);
         if (event != lastTrigger[pad]) {
             lastTrigger[pad] = event;
             // An active repeat uses the transport scheduler for its initial
@@ -2844,6 +2890,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (!(normalPadRepeat && (repeatTransportRunning || held[pad].load(std::memory_order_relaxed)))) {
                 const int track = playlistMode.load(std::memory_order_relaxed) ? liveUsbTrack() : -1;
                 const int pitch = triggerPitch[pad].load(std::memory_order_relaxed);
+                if (liveOut && livePadPage && (event & 0xffu)) {
+                    const int note = pitch < 0 ? -pitch - 1 : midi_grid::drum_key_for_pad(int(pad)) + pitch - 60;
+                    midiNoteOutput.releaseOwner(pad, liveWhen);
+                    if (livePadHeld) midiNoteOutput.hold(pad, note, int(event & 0xffu), liveWhen);
+                    else midiNoteOutput.liveStrike(note, int(event & 0xffu), liveBase + audio_rate / 100, liveWhen);
+                }
                 // The instrument editor encodes an absolute MIDI note in the
                 // negative range. Positive pitches retain the sampler mapping.
                 startVoice(pad, event & 0xffu, false, pitch < 0 ? 60 : pitch, 0, 0,
@@ -2865,6 +2917,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         const int root = levelsRoot.load(std::memory_order_relaxed);
         // Keep the next free slot and only visit pending hits in the callback.
         bool firstStrike = true;
+        bool firstMidiTone = true;
         auto schedule = [&](double frames, int pitch, int vel, int duration) {
             const uint64_t free = ~levelHitMask;
             if (!free) return;
@@ -2877,6 +2930,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             hit.quantizeOffset = int(std::lround(frames * 1024.0 / quarterFrames));
             hit.maxGrid = maxGrid;
             hit.firstRepeat = firstRepeat;
+            hit.mode = mode;
+            hit.press = gesture.press ? gesture.press : levelsPadPress[size_t(key)].load(std::memory_order_relaxed);
+            hit.delayed = frames > 0.0;
+            hit.firstTone = firstMidiTone && !hit.delayed;
+            if (hit.firstTone) firstMidiTone = false;
+            hit.repeating = firstRepeat || maxGrid < midi_grid::microticks_per_bar;
             levelHitMask |= uint64_t(1) << index;
             firstStrike = false;
         };
@@ -3013,7 +3072,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         idleRepeatTick = 0;
     }
     const bool mixHasActivity = survivingVoices || startingVocal || exportForBlock || idleRepeat ||
-        levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
+        (readyOut && playing.load(std::memory_order_relaxed)) || levelHitMask != 0 || flexerPad.load(std::memory_order_relaxed) >= 0 ||
         (inputMonitorEnabled && (!stopMonitorUntilActivity || padRecorderActive));
     if (startingLooperArrangement || (mixFxStopped && !stoppedThisBlock && mixHasActivity))
         mixFxStopped = false;
@@ -3281,7 +3340,6 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
     }
     ++instrumentMixerBlock;
-    const auto blockTime = std::chrono::duration_cast<std::chrono::nanoseconds>(callbackTiming.begin.time_since_epoch()).count();
     const bool followMidiClock = midiClockEnabled.load(std::memory_order_acquire) && !exportForBlock;
     const auto clockSample = followMidiClock ? midiClock.read() : opensampl_midi_link::ClockSnapshot{};
     const auto syncTempo = clockSample.renderTempo(blockTime, midiRenderTick.load(std::memory_order_relaxed));
@@ -3358,26 +3416,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const auto& playbackClips = playback->clips;
     const bool playlistModeForBlock = exportForBlock || looperArrangement || (!songClips && playlistMode.load(std::memory_order_relaxed));
     const auto midiNotesForBlock = std::atomic_load(&midiPlayback);
-    const auto sequenceOutRoute = midiOutRoute.load(std::memory_order_acquire);
-    const auto sequenceOutChannel = midiOutChannel.load(std::memory_order_acquire);
     const int sequenceOutTrack = playlistModeForBlock ? playlistTrack.load(std::memory_order_relaxed) : -1;
-    const bool sequenceOut = sequenceOutRoute != MidiRoute::Off && !exportForBlock &&
+    const bool sequenceOut = outRoute != MidiRoute::Off && !exportForBlock &&
         sequenceOutTrack < arrangerTrackCount && playing.load(std::memory_order_relaxed) &&
         (sequenceOutTrack < 0 || !arrangerMuted[size_t(sequenceOutTrack)].load(std::memory_order_relaxed));
-    if (sequenceOut != midiOutRenderPlaying || (sequenceOut &&
-        (sequenceOutRoute != midiOutRenderRoute || sequenceOutChannel != midiOutRenderChannel ||
-         sequenceOutTrack != midiOutRenderTrack || position >= 0 || !transportWasPlaying))) {
-        midiNoteOutput.reset();
-        midiOutRenderPlaying = sequenceOut;
-        midiOutRenderRoute = sequenceOutRoute;
-        midiOutRenderChannel = sequenceOutChannel;
-        midiOutRenderTrack = sequenceOutTrack;
-    }
-    midiOutReadyConfig.store(sequenceOut ? unsigned(sequenceOutRoute) * 32 + sequenceOutChannel : 0,
-                             std::memory_order_release);
-    const auto outputTime = [&](unsigned frame) {
-        return blockTime + int64_t(midiOutLatencyFrames + frame) * 1'000'000'000 / audio_rate;
-    };
+    if (midiOutRenderPlaying && (!sequenceOut || sequenceOutTrack != midiOutRenderTrack))
+        midiNoteOutput.releaseSequence(liveWhen);
+    midiOutRenderPlaying = sequenceOut;
+    midiOutRenderTrack = sequenceOutTrack;
     int64_t midiOutWhen = 0;
     uint64_t midiOutTick = 0;
     int midiOutDurationLimit = midi_grid::max_record_microticks;
@@ -3735,8 +3781,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const int repeatTrack = playlistModeForBlock ? liveUsbTrack() : -1;
     const auto* repeatClip = playlistModeForBlock
         ? playback->find(levelsRecordClipId.load(std::memory_order_relaxed)) : nullptr;
-    const auto playPadRepeats = [&](midi_grid::RepeatHit hit, bool writeNotes, uint64_t renderedTick,
-                                    uint64_t clipId, int64_t absoluteTick, unsigned ratchetVelocity = 0) {
+    const auto sendTimedLive = [&](unsigned frame, int pitch, int velocity, int duration, int owner) {
+        const auto gateFrames = uint64_t(std::max(1., double(duration) * 60. * audio_rate /
+            (double(transportTempo) * 1024.)));
+        midiNoteOutput.liveStrike(pitch, velocity, liveBase + frame + gateFrames, outputTime(frame), owner);
+    };
+    const auto playPadRepeats = [&](unsigned frame, midi_grid::RepeatHit hit, bool writeNotes, uint64_t renderedTick,
+                                    uint64_t clipId, int64_t absoluteTick, unsigned ratchetVelocity = 0, int ratchetKey = -1) {
         if (hit.tick < 0) return;
         const int pattern = activePattern.load(std::memory_order_relaxed);
         if (writeNotes) {
@@ -3747,7 +3798,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
         const bool ratchet = ratchetVelocity != 0;
         const bool levelStrike = ratchet || arpMode;
-        const auto strike = [&](unsigned pad, unsigned velocity, int instrumentNote, int padPitch = 60) {
+        const auto strike = [&](unsigned pad, unsigned velocity, int instrumentNote, int padPitch, int owner) {
             auto* voice = startVoice(pad, velocity, levelStrike, padPitch,
                                      levelStrike ? (hit.duration + 15) / 16 : 0, levelStrike ? hit.duration : 0,
                                      repeatTrack, repeatTrack >= 0 ? pattern : -1,
@@ -3761,10 +3812,11 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 if (voice) levelVoiceStarts.fetch_add(1, std::memory_order_relaxed);
                 else levelMissingSamples.fetch_add(1, std::memory_order_relaxed);
             }
-            if (!writeNotes) return;
             const int pitch = instrumentNote >= 0 ? instrumentNote :
                 std::clamp(midi_grid::drum_key_for_pad(int(pad)) + padPitch - 60, 0, 127);
-            if (voice) repeatedPitches[pad] = pitch;
+            if (liveOut && (levelStrike || livePadPage)) sendTimedLive(frame, pitch, int(velocity), hit.duration, owner);
+            if (!writeNotes) return;
+            if (voice || liveOut) repeatedPitches[pad] = pitch;
             const auto w = repeatWrite.load(std::memory_order_relaxed);
             if (w - repeatRead.load(std::memory_order_acquire) >= repeatQueueCapacity) return;
             repeatQueue[w % repeatQueueCapacity] = {
@@ -3776,7 +3828,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         if (ratchet) {
             const auto source = unsigned(std::clamp(levelsSourcePad.load(std::memory_order_relaxed), 0, 127));
             const bool instrument = bool(std::atomic_load(&sequenceInstruments[size_t(pattern)]));
-            strike(source, ratchetVelocity, instrument ? 60 : -1);
+            strike(source, ratchetVelocity, instrument ? 60 : -1, 60,
+                   int(opensampl_midi_link::NoteOutput::padOwners) + ratchetKey);
             return;
         }
         if (arpMode) {
@@ -3795,7 +3848,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const auto velocity = unsigned(std::clamp(levelsPadVelocity[size_t(key)].load(std::memory_order_relaxed), 1, 127));
                 strike(source, velocity, instrument ? note : -1, instrument ? 60 :
                     midi_grid::sampler_pitch_for_note(int(source), std::clamp(
-                        midi_grid::drum_key_for_pad(int(source)) + note - 60, 0, 127)));
+                        midi_grid::drum_key_for_pad(int(source)) + note - 60, 0, 127)),
+                       int(opensampl_midi_link::NoteOutput::padOwners) + key);
                 return;
             }
             lastArpPad = -1;
@@ -3807,7 +3861,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (!velocity) continue;
             const int triggerNote = triggerPitch[pad].load(std::memory_order_relaxed);
             const int instrumentNote = triggerNote < 0 ? -triggerNote - 1 : -1;
-            strike(pad, velocity, instrumentNote);
+            strike(pad, velocity, instrumentNote, 60, int(pad));
         }
     };
     const bool probeMix = mixProbeEnabled.load(std::memory_order_relaxed) && !exportForBlock;
@@ -3857,6 +3911,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         output[2 * frame + 1] = int32_t(std::clamp(outR, -outputCeiling, outputCeiling) * 2147483647.0f);
     };
     for (unsigned frame = 0; frame < audio_frames; ++frame) {
+        if (liveOut) midiNoteOutput.releaseLiveDue(liveBase + frame, outputTime(frame));
         // Process exactly once per input frame, independent of monitor enable.
         // The capture path can choose the raw ADC samples or the processed signal.
         int32_t inputL = 0, inputR = 0;
@@ -3979,6 +4034,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     auto& hit = levelHits[index];
                     hit = {beat * double(step) / 4.0, 60, 100, 128, step == 0, true, heldPattern != 0, heldPattern};
                     hit.quantizeOffset = step * 256;
+                    hit.mode = 6;
+                    hit.physicalKey = heldPattern;
+                    hit.press = levelsPadPress[size_t(heldPattern)].load(std::memory_order_relaxed);
                     levelHitMask |= uint64_t(1) << index;
                 }
                 levelLoopFrames += beat * 4.0;
@@ -4017,6 +4075,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                std::max(1,4096/count/2),false};
                         if (!first) hit.maxGrid = 4096 / count;
                         hit.firstRepeat = first && selectedRepeat > 0;
+                        hit.mode = 2;
+                        hit.physicalKey = key;
+                        hit.press = levelsPadPress[pad].load(std::memory_order_relaxed);
                         levelHitMask |= uint64_t(1) << index;
                     }
                     ratchetPadFramesLeft[pad] += beat * 4.0 / double(count);
@@ -4068,6 +4129,22 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (hit.frames <= 0.0) {
                 const int source = std::clamp(levelsSourcePad.load(std::memory_order_relaxed),0,127);
                 const auto levelInstrument = std::atomic_load(&sequenceInstruments[size_t(activePattern.load(std::memory_order_relaxed))]);
+                const bool liveHit = liveOut && liveLevelMode >= 0 && hit.mode == liveLevelMode &&
+                    hit.physicalKey >= 0 && hit.press == levelsPadPress[size_t(hit.physicalKey)].load(std::memory_order_relaxed);
+                if (liveHit) {
+                    const int pitch = levelInstrument ? hit.pitch : midi_grid::drum_key_for_pad(source) + hit.pitch - 60;
+                    const bool padDown = levelsPadHeld[size_t(hit.physicalKey)].load(std::memory_order_acquire);
+                    const int owner = padDown ? int(opensampl_midi_link::NoteOutput::padOwners) + hit.physicalKey : -1;
+                    if (hit.duration > 0) sendTimedLive(frame, pitch, hit.velocity, hit.duration, owner);
+                    else if (hit.repeating && padDown && repeatDivisionForBlock > 0)
+                        sendTimedLive(frame, pitch, hit.velocity, 2048 / repeatDivisionForBlock, owner);
+                    else if (!hit.repeating && padDown) {
+                        if (hit.firstTone) midiNoteOutput.releaseOwner(unsigned(owner), outputTime(frame));
+                        midiNoteOutput.hold(unsigned(owner), pitch, hit.velocity, outputTime(frame));
+                    } else if (!hit.repeating && !hit.delayed) {
+                        midiNoteOutput.liveStrike(pitch, hit.velocity, liveBase + frame + audio_rate / 100, outputTime(frame));
+                    }
+                }
                 Voice* sounding = nullptr;
                 if (hit.direct && !levelInstrument) {
                     // The normal pad's voice index is known to work on the
@@ -4245,6 +4322,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     }
                     auto hit = midi_grid::RepeatHit{};
                     unsigned ratchetVelocity = 0;
+                    int ratchetKey = -1;
                     if (syncedRatchet) {
                         for (size_t key = 0; key < levelsPadHeld.size(); ++key) {
                             if (!levelsPadHeld[key].load(std::memory_order_acquire)) continue;
@@ -4255,14 +4333,17 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                             // produce one strike, with the shorter gate of the overlapping rolls.
                             if (hit.tick < 0 || candidate.duration < hit.duration) hit = candidate;
                             const int velocity = std::clamp(levelsPadVelocity[key].load(std::memory_order_relaxed), 1, 127);
-                            ratchetVelocity = std::max(ratchetVelocity, unsigned(velocity));
+                            if (unsigned(velocity) > ratchetVelocity) {
+                                ratchetVelocity = unsigned(velocity);
+                                ratchetKey = int(key);
+                            }
                         }
                     } else {
                         hit = midi_grid::repeatHitAt(repeatTick, arpMode ? arpRate : repeatDivisionForBlock, swing);
                     }
                     hit.duration = std::clamp(hit.duration, 1, std::max(1, loopRemaining));
-                    playPadRepeats(hit, record, renderedTick, record && repeatClip ? repeatClip->id : 0,
-                                   absolute, ratchetVelocity);
+                    playPadRepeats(frame, hit, record, renderedTick, record && repeatClip ? repeatClip->id : 0,
+                                   absolute, ratchetVelocity, ratchetKey);
                 }
 
                 const bool clickEnabled = !exportForBlock && !looperOwnsClick &&
@@ -4391,7 +4472,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
         if (idleRepeat && !running) {
             if (idleRepeatPhase <= 0.0) {
-                playPadRepeats(midi_grid::repeatHitAt(idleRepeatTick, arpMode ? arpRate : repeatDivisionForBlock, swing),
+                playPadRepeats(frame, midi_grid::repeatHitAt(idleRepeatTick, arpMode ? arpRate : repeatDivisionForBlock, swing),
                                false, 0, 0, 0);
                 idleRepeatTick = (idleRepeatTick + 1) % midi_grid::microticks_per_bar;
                 idleRepeatPhase += double(audio_rate) * 60.0 / (double(transportTempo) * 1024.0);
@@ -7746,6 +7827,9 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
             } else if (row == settingsMidiOutRow) {
                 midiOutRoute.store(MidiRoute((unsigned(midiOutRoute.load()) + 1) % 3), std::memory_order_release);
                 settingsDisplayRefresh.store(true);
+            } else if (row == settingsLiveMidiRow) {
+                liveMidiOutEnabled.store(!liveMidiOutEnabled.load(), std::memory_order_release);
+                settingsDisplayRefresh.store(true);
             } else if (row == settingsMidiChannelRow) {
                 const unsigned channel = midiOutChannel.load();
                 midiOutChannel.store(shiftHeld.load() ? (channel + 14) % 16 + 1 : channel % 16 + 1,
@@ -7889,6 +7973,12 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
                  state == UsbStreamState::Failed ? "Interface unavailable" : "Waiting for interface",
                  22, y + 15, 225, 11, 9, muted);
             text(enabled ? "ON" : "OFF", 255, y + 1, 42, 24, 10, enabled ? accent : muted, juce::Justification::centred);
+        } else if (i == settingsLiveMidiRow) {
+            const bool enabled = liveMidiOutEnabled.load();
+            text("Live MIDI Out", 22, y + 1, 220, 15, 14, selected ? accent : ink);
+            text(enabled && midiOutRoute.load() == MidiRoute::Off ? "Choose a MIDI Out destination" :
+                 "Send pads and 16 Levels while you play", 22, y + 15, 225, 11, 9, muted);
+            text(enabled ? "ON" : "OFF", 247, y + 1, 51, 24, 10, accent, juce::Justification::centred);
         } else if (i == settingsMidiClockRow || i == settingsMidiOutRow || i == settingsMidiChannelRow) {
             const bool clock = i == settingsMidiClockRow;
             const bool channel = i == settingsMidiChannelRow;
@@ -9937,6 +10027,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (kind == 0x90 && event.midi.value > 0 && !shiftHeld.load()) {
             const int mode = levelsMode.load(std::memory_order_relaxed);
             levelsPadVelocity[size_t(event.pad)].store(int(event.midi.value), std::memory_order_relaxed);
+            const unsigned press = levelsPadPress[size_t(event.pad)].fetch_add(1, std::memory_order_relaxed) + 1;
             levelsPadHeld[size_t(event.pad)].store(true, std::memory_order_release);
             levelsHeldPattern.store(mode == 6 ? event.pad : -1);
             levelsRatchetVelocity.store(int(event.midi.value), std::memory_order_relaxed);
@@ -9947,7 +10038,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             const bool repeats = mode == levelsArpMode || (mode >= 3 && mode <= 5 && activeNoteRepeatDivision() > 0);
             if (!repeats &&
                 write - levelGestureRead.load(std::memory_order_acquire) < levelGestureCapacity) {
-                levelGestures[write % levelGestureCapacity] = {mode, event.pad, int(event.midi.value), progressionStrum.load(std::memory_order_relaxed)};
+                levelGestures[write % levelGestureCapacity] = {mode, event.pad, int(event.midi.value),
+                    progressionStrum.load(std::memory_order_relaxed), press};
                 levelGestureWrite.store(write + 1, std::memory_order_release);
             } else if (!repeats) {
                 levelGestureOverflow.fetch_add(1, std::memory_order_relaxed);

@@ -1091,10 +1091,10 @@ private:
     static constexpr int settingsCardRow = 4, settingsRemoteRow = 5, settingsManualRow = 6, settingsGenerateRow = 7;
     static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10;
     static constexpr int settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
-    static constexpr int settingsMidiClockRow = 13, settingsMidiOutRow = 14, settingsMidiChannelRow = 15;
+    static constexpr int settingsMidiClockRow = 13, settingsMidiOutRow = 14, settingsMidiChannelRow = 15, settingsLiveMidiRow = 16;
     // Direct USB controls stay out of the release menu until the hardware connection is verified.
     static constexpr std::array settingsRows {0, 1, 2, 3, settingsCardRow, settingsRemoteRow, settingsManualRow,
-                                               settingsGenerateRow, settingsMidiClockRow, settingsMidiOutRow, settingsMidiChannelRow,
+                                               settingsGenerateRow, settingsMidiClockRow, settingsMidiOutRow, settingsMidiChannelRow, settingsLiveMidiRow,
                                                settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
@@ -1328,6 +1328,7 @@ private:
     enum class MidiRoute : uint8_t { Off, Usb, Din };
     std::atomic<bool> midiClockEnabled {false}, midiClockRunning {false};
     std::atomic<MidiRoute> midiOutRoute {MidiRoute::Off};
+    std::atomic<bool> liveMidiOutEnabled {false};
     std::atomic<unsigned> midiOutChannel {1}, midiOutReadyConfig {0};
     opensampl_midi_link::ClockInput midiClock;
     opensampl_midi_link::NoteOutput midiNoteOutput;
@@ -1344,14 +1345,16 @@ private:
     MidiRoute midiOutRenderRoute = MidiRoute::Off;
     unsigned midiOutRenderChannel = 1, midiOutLatencyFrames = audio_frames * audio_max_periods;
     int midiOutRenderTrack = -2;
-    bool midiOutRenderPlaying = false;
+    bool midiOutRenderPlaying = false, midiOutRenderLive = false;
+    int midiOutLevelMode = -1, midiOutLivePattern = -1;
+    uint64_t midiOutLiveFrame = 0;
     void receiveMidiClock(const MidiPortInfo&, const MidiPacket&, Clock::time_point);
     void serviceMidiLink(MidiOutput&, Clock::time_point);
     void stopMidiClock();
     void stopSequencerTransport();
     // Single producer (surface) / single consumer (audio) fixed-size gesture queue.
     // The producer writes payload before publishing the write index (release).
-    struct LevelGesture { int mode = 0, key = 0, velocity = 100, strum = 0; };
+    struct LevelGesture { int mode = 0, key = 0, velocity = 100, strum = 0; unsigned press = 0; };
     static constexpr unsigned levelGestureCapacity = 256;
     std::array<LevelGesture, levelGestureCapacity> levelGestures {};
     std::atomic<unsigned> levelGestureWrite {0}, levelGestureRead {0};
@@ -1359,7 +1362,7 @@ private:
     // Diagnostic counters: UI pad press -> audio callback -> audible voice allocation.
     std::atomic<unsigned> levelPadEvents {0}, levelAudioGestures {0}, levelVoiceStarts {0}, levelMissingSamples {0};
     std::atomic<int> levelAudioOwner {0};
-    struct LevelHit { double frames = 0; int pitch = 60, velocity = 100, duration = 256; bool direct = false, pattern = false, progression = false; int patternKey = -1, physicalKey = -1; int quantizeOffset = 0, maxGrid = midi_grid::microticks_per_bar; bool followPad = false, firstRepeat = false, pitchedPad = false; };
+    struct LevelHit { double frames = 0; int pitch = 60, velocity = 100, duration = 256; bool direct = false, pattern = false, progression = false; int patternKey = -1, physicalKey = -1; int quantizeOffset = 0, maxGrid = midi_grid::microticks_per_bar; bool followPad = false, firstRepeat = false, pitchedPad = false; int mode = -1; bool delayed = false, firstTone = false, repeating = false; unsigned press = 0; };
     uint64_t levelHitMask = 0;
     std::array<LevelHit, 64> levelHits {}; // audio thread, bounded and allocation-free
     struct LevelRecordedHit {
@@ -1383,6 +1386,7 @@ private:
     std::atomic<int> levelsOctave {0}; // K3 in Scales and Progressions modes: -3 to +3 octaves, default 0
     // Per-pad held state enables polyphonic note repeat in 16 Levels.
     std::array<std::atomic<bool>, 16> levelsPadHeld {};
+    std::array<std::atomic<unsigned>, 16> levelsPadPress {};
     std::array<std::atomic<int>, 16> levelsPadVelocity {};
     std::array<double, 16> levelsRepeatFramesLeft {}; // audio thread only
     std::array<bool, 16> levelsRepeatArmed {}; // audio thread only

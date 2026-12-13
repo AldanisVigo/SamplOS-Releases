@@ -109,30 +109,88 @@ class NoteOutput {
 public:
     void reset() { // Audio thread only.
         off.fill(0);
-        nextOff = 0;
+        liveOff.fill(0);
+        owners.fill({});
+        liveOwners.fill(0);
+        timedOwners.fill(-1);
+        timedCounts.fill(0);
+        nextOff = nextLiveOff = 0;
         epoch.fetch_add(1, std::memory_order_release);
     }
     unsigned generation() const { return epoch.load(std::memory_order_acquire); }
 
+    static constexpr unsigned padOwners = 128, levelOwners = 16;
+
     void releaseDue(uint64_t tick, int64_t when) {
-        if (!nextOff || tick < nextOff) return;
-        nextOff = 0;
-        for (std::size_t note = 0; note < off.size(); ++note) {
-            auto& end = off[note];
-            if (!end) continue;
-            if (end <= tick) {
-                end = 0;
-                if (!enqueue(uint8_t(note), 0, when)) return;
-            } else if (!nextOff || end < nextOff) nextOff = end;
+        releaseTimed(off, nextOff, tick, when);
+    }
+
+    void releaseLiveDue(uint64_t frame, int64_t when) {
+        releaseTimed(liveOff, nextLiveOff, frame, when);
+    }
+
+    void releaseSequence(int64_t when) {
+        for (unsigned note = 0; note < off.size(); ++note) {
+            if (!off[note]) continue;
+            off[note] = 0;
+            if (!releaseIfIdle(note, when)) return;
         }
+        nextOff = 0;
     }
 
     void strike(int pitch, int velocity, uint64_t end, int64_t when) {
-        const auto note = uint8_t(std::clamp(pitch, 0, 127));
-        if (off[note] && !enqueue(note, 0, when)) return;
-        if (!enqueue(note, uint8_t(std::clamp(velocity, 1, 127)), when)) return;
-        off[note] = end;
-        if (!nextOff || end < nextOff) nextOff = end;
+        timedStrike(off, nextOff, pitch, velocity, end, when);
+    }
+
+    void liveStrike(int pitch, int velocity, uint64_t end, int64_t when, int owner = -1) {
+        const auto note = unsigned(std::clamp(pitch, 0, 127));
+        if (!timedStrike(liveOff, nextLiveOff, pitch, velocity, end, when)) return;
+        forgetTimedOwner(note);
+        timedOwners[note] = owner;
+        if (owner >= 0) ++timedCounts[unsigned(owner)];
+    }
+
+    void releaseLive(int64_t when) {
+        for (unsigned owner = 0; owner < owners.size(); ++owner)
+            if (hasOwner(owner)) releaseOwner(owner, when);
+        for (unsigned note = 0; note < liveOff.size(); ++note) {
+            if (!liveOff[note]) continue;
+            liveOff[note] = 0;
+            if (!releaseIfIdle(note, when)) return;
+        }
+        nextLiveOff = 0;
+    }
+
+    void hold(unsigned owner, int pitch, int velocity, int64_t when) {
+        const auto note = unsigned(std::clamp(pitch, 0, 127));
+        auto& bits = owners[owner][note / 64];
+        const uint64_t mask = uint64_t(1) << (note % 64);
+        if (bits & mask) return;
+        if (!active(note) && !noteOn(note, velocity, when)) return;
+        bits |= mask;
+        ++liveOwners[note];
+    }
+
+    bool hasOwner(unsigned owner) const { return owners[owner][0] || owners[owner][1] || timedCounts[owner]; }
+
+    void releaseOwner(unsigned owner, int64_t when) {
+        auto& notes = owners[owner];
+        for (unsigned word = 0; word < notes.size(); ++word) {
+            while (notes[word]) {
+                const auto bit = unsigned(__builtin_ctzll(notes[word]));
+                notes[word] &= notes[word] - 1;
+                const auto note = word * 64 + bit;
+                --liveOwners[note];
+                if (!releaseIfIdle(note, when)) return;
+            }
+        }
+        if (!timedCounts[owner]) return;
+        for (unsigned note = 0; note < liveOff.size(); ++note) {
+            if (timedOwners[note] != int(owner)) continue;
+            forgetTimedOwner(note);
+            liveOff[note] = 0;
+            if (!releaseIfIdle(note, when)) return;
+        }
     }
 
     bool peek(NoteMessage& event) const { // MIDI thread only.
@@ -145,6 +203,47 @@ public:
     void pop() { read.fetch_add(1, std::memory_order_release); }
 
 private:
+    using Deadlines = std::array<uint64_t, 128>;
+
+    bool active(unsigned note) const { return off[note] || liveOff[note] || liveOwners[note]; }
+
+    bool noteOn(unsigned note, int velocity, int64_t when) {
+        return enqueue(uint8_t(note), uint8_t(std::clamp(velocity, 1, 127)), when);
+    }
+
+    bool releaseIfIdle(unsigned note, int64_t when) {
+        return active(note) || enqueue(uint8_t(note), 0, when);
+    }
+
+    void releaseTimed(Deadlines& ends, uint64_t& next, uint64_t position, int64_t when) {
+        if (!next || position < next) return;
+        next = 0;
+        for (unsigned note = 0; note < ends.size(); ++note) {
+            auto& end = ends[note];
+            if (!end) continue;
+            if (end <= position) {
+                end = 0;
+                if (&ends == &liveOff) forgetTimedOwner(note);
+                if (!releaseIfIdle(note, when)) return;
+            } else if (!next || end < next) next = end;
+        }
+    }
+
+    bool timedStrike(Deadlines& ends, uint64_t& next, int pitch, int velocity, uint64_t end, int64_t when) {
+        const auto note = unsigned(std::clamp(pitch, 0, 127));
+        if (active(note) && !enqueue(uint8_t(note), 0, when)) return false;
+        if (!noteOn(note, velocity, when)) return false;
+        ends[note] = end;
+        if (!next || end < next) next = end;
+        return true;
+    }
+
+    void forgetTimedOwner(unsigned note) {
+        const auto owner = timedOwners[note];
+        if (owner >= 0) --timedCounts[unsigned(owner)];
+        timedOwners[note] = -1;
+    }
+
     bool enqueue(uint8_t note, uint8_t velocity, int64_t when) {
         const auto index = write.load(std::memory_order_relaxed);
         if (index - read.load(std::memory_order_acquire) == queue.size()) {
@@ -155,8 +254,16 @@ private:
         write.store(index + 1, std::memory_order_release);
         return true;
     }
-    std::array<uint64_t, 128> off {};
-    uint64_t nextOff = 0;
+    Deadlines off {}, liveOff {};
+    std::array<std::array<uint64_t, 2>, padOwners + levelOwners> owners {};
+    std::array<uint8_t, 128> liveOwners {};
+    std::array<int, 128> timedOwners = [] {
+        std::array<int, 128> result {};
+        result.fill(-1);
+        return result;
+    }();
+    std::array<uint8_t, padOwners + levelOwners> timedCounts {};
+    uint64_t nextOff = 0, nextLiveOff = 0;
     std::atomic<unsigned> epoch {1}, read {0}, write {0};
     std::array<NoteMessage, 512> queue {};
 };
