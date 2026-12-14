@@ -311,6 +311,10 @@ In Trim, press SHIFT + B3 to crop the selected pad at those markers. On Main, us
 
 In Trim, turn K1 to move Start, K2 to zoom up to 16×, and K3 to move End. The waveform focuses on the last selected edge while you zoom. The shaded portion of the waveform is outside the playable region.
 
+### Erase a pad live on Main
+
+While a sequence plays on Main, hold ERASE and hold the pad you want to edit. SamplOS removes that pad’s hits as the playhead reaches them. Release either control to stop. Other pads keep playing.
+
 ### Reverse a sample
 Tap a sample pad and press SHIFT + LOOP on Main or in Sample Edit to toggle Reverse. Press the shortcut again to return to forward playback. The setting saves with the pad.
 

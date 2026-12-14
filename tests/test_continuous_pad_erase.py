@@ -9,12 +9,12 @@ HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
 class ContinuousPadEraseTests(unittest.TestCase):
     def test_separate_held_pad_and_consumed_release_states(self):
         self.assertIn('erasePadHeld', HEADER)
-        self.assertIn('erasePadConsumed', HEADER)
-        self.assertIn('erasePadConsumed[size_t(event.pad)].exchange(false)', CPP)
+        self.assertIn('erasePadTargets', HEADER)
+        self.assertIn('std::exchange(erasePadTargets[size_t(event.pad)], 0)', CPP)
 
     def test_service_uses_playhead_and_removes_notes(self):
         block = CPP.split('void OpenSamplApp::serviceHeldPadErase() {', 1)[1].split('void OpenSamplApp::service(Hardware&)', 1)[0]
-        for token in ('midiAbsoluteTick.load', 'eraseLastCell', 'erasePadHeld', 'midiEditor.checkpoint()', 'notes.erase(', 'publishMidi()'):
+        for token in ('midiAbsoluteTick.load', 'eraseLastTick', 'erasePadHeld', 'midiEditor.checkpoint()', 'notes.erase(', 'publishMidi()'):
             self.assertIn(token, block)
         self.assertIn('serviceHeldPadErase();', CPP.split('void OpenSamplApp::service(Hardware& hardware) {',1)[1][:650])
 

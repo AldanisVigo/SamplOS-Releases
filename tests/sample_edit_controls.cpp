@@ -127,5 +127,28 @@ int main() {
     cc(SurfaceControl::K3, 0);
     press(SurfaceButton::TopRight);
     check(std::atomic_load(&slot.layers) == layers, "keygroup inspection does not edit its unused drum layers");
+    press(SurfaceButton::TopLeft);
+    app->page.store(0);
+    app->playlistMode.store(false);
+    app->playing.store(true);
+    app->midiAbsoluteTick.store(80);
+    const int past = app->midiEditor.add(0, 60, 4, 1, 100);
+    const int crossed = app->midiEditor.add(0, 60, 6, 1, 100);
+    const int future = app->midiEditor.add(0, 60, 8, 1, 100);
+    const int other = app->midiEditor.add(1, 61, 6, 1, 100);
+    const int otherSequence = app->midiEditor.add(0, 60, 6, 1, 100, 1);
+    button(SurfaceButton::Erase, true);
+    emit({0x99, 36, 127}, 0);
+    app->midiAbsoluteTick.store(112);
+    press(SurfaceButton::PadBank);
+    emit({0x89, 36, 64}, 0);
+    const auto exists = [&](int id) {
+        return std::any_of(app->midiEditor.notes.begin(), app->midiEditor.notes.end(),
+                           [&](const auto& note) { return note.id == id; });
+    };
+    check(!exists(crossed) && exists(past) && exists(future) && exists(other) && exists(otherSequence),
+          "live erase removes only the arm-to-release interval for the original pad and sequence");
+    check(!app->erasePadHeld[0].load(), "a bank change cannot leave the original pad armed");
+    button(SurfaceButton::Erase, false);
     std::cout << "Sample Edit controls passed\n";
 }

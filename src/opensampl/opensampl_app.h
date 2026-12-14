@@ -1667,8 +1667,10 @@ private:
     // Home SHIFT+ERASE copy gesture; surface thread owns destination mask.
     std::atomic<bool> eraseHeld {false};
     std::array<std::atomic<bool>, 128> erasePadHeld {};
-    std::array<std::atomic<bool>, 16> erasePadConsumed {}; // swallow release after ERASE lifts // active ERASE+pad gestures
-    int64_t eraseLastCell = -1; // service thread only; absolute 1/16-note cell
+    // Store pad index + 1 until the physical release, even across bank changes.
+    std::array<int, 16> erasePadTargets {};
+    int64_t eraseLastTick = -1;
+    int eraseLastSequence = -1;
     void serviceHeldPadErase();
     std::atomic<int> clearPadConfirm {-1}; // -1 = closed, otherwise absolute pad index
     std::atomic<int> clearPadStop {-1}; // audio thread owns voice shutdown

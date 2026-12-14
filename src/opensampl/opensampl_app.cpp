@@ -3524,6 +3524,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     };
     const int swing = swingPercent.load(std::memory_order_relaxed);
     const bool straight = swing == midi_grid::straight_swing;
+    const bool livePadErase = !exportForBlock && !playlistModeForBlock &&
+        !songMode.load(std::memory_order_relaxed) && page.load(std::memory_order_relaxed) == 0 &&
+        eraseHeld.load(std::memory_order_relaxed) && !shiftHeld.load(std::memory_order_relaxed);
     const auto noteAtTick = [straight, swing](const midi_grid::Note& note, int tick,
                                              uint64_t renderedTick, uint64_t generation) {
         const int onset = note.start * 16 + note.fine;
@@ -3553,6 +3556,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (renderedTick == repeatRenderTick && pattern == repeatedPattern && clipId == repeatClipId &&
                 !note.chop.active() && repeatedPitches[size_t(note.lane)] == note.pitch) continue;
             if (noteAtTick(note, tick, renderedTick, requestedStop)) {
+                if (track < 0 && livePadErase && erasePadHeld[size_t(note.lane)].load(std::memory_order_relaxed))
+                    continue;
                 if (trackPlaysLocally(track))
                     startVoice(unsigned(note.lane), unsigned(note.velocity), true,
                                midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length,
@@ -4454,6 +4459,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         const int step = stepAtTick(sourceTick % (songClips ? sequenceBarTicks(pattern) : barTicks));
                         if (step >= 0 && !hasNotes) {
                             for (unsigned pad = 0; pad < 128; ++pad) {
+                                if (livePadErase && erasePadHeld[pad].load(std::memory_order_relaxed)) continue;
                                 const auto velocity = patterns[size_t(pattern)][pad][size_t(step)].load(std::memory_order_relaxed);
                                 if (velocity) {
                                     const int pitch = midi_grid::drum_key_for_pad(int(pad));
@@ -10160,31 +10166,40 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
     // MAIN: ERASE + pad is context-sensitive. While the transport runs it
-    // erases that pad's notes in the 1/16-note cell under the audio playhead;
+    // erases that pad's notes as their onsets pass the audio playhead;
     // while stopped it offers non-destructive sample-assignment clearing.
     if (is_button(event.input, SurfaceButton::Erase)) {
+        if (!event.input.pressed) serviceHeldPadErase();
         eraseHeld.store(event.input.pressed);
-        if (!event.input.pressed) for (auto& pad : erasePadHeld) pad.store(false);
+        if (!event.input.pressed) {
+            for (auto& pad : erasePadHeld) pad.store(false);
+            eraseLastTick = -1;
+        }
     }
     // Release the physical pad even if ERASE was released first.
     if (event.pad >= 0 && event.pad < 16 &&
         ((event.midi.status & 0xf0) == 0x80 ||
          ((event.midi.status & 0xf0) == 0x90 && event.midi.value == 0))) {
-        const int target = activeBank.load()*16 + event.pad;
-        erasePadHeld[size_t(target)].store(false);
-        if (erasePadConsumed[size_t(event.pad)].exchange(false)) return;
+        const int target = std::exchange(erasePadTargets[size_t(event.pad)], 0) - 1;
+        if (target >= 0) {
+            serviceHeldPadErase();
+            erasePadHeld[size_t(target)].store(false);
+            return;
+        }
     }
     if (page.load() == 0 && eraseHeld.load() && !shiftHeld.load() &&
         event.pad >= 0 && event.pad < 16) {
         if ((event.midi.status & 0xf0) == 0x90 && event.midi.value > 0) {
             const int target = activeBank.load()*16 + event.pad;
-            erasePadConsumed[size_t(event.pad)].store(true);
+            if (erasePadTargets[size_t(event.pad)]) return;
+            erasePadTargets[size_t(event.pad)] = target + 1;
             if (playing.load(std::memory_order_acquire)) {
-                // Keep the pad armed until release; service() erases every
-                // 1/16-note cell traversed by the real transport playhead.
-                erasePadHeld[size_t(target)].store(true, std::memory_order_release);
-                eraseLastCell = -1; // include the current cell immediately
                 serviceHeldPadErase();
+                if (eraseLastTick < 0) {
+                    eraseLastTick = midiAbsoluteTick.load(std::memory_order_acquire);
+                    eraseLastSequence = audibleSequence();
+                }
+                erasePadHeld[size_t(target)].store(true, std::memory_order_release);
             } else if (std::atomic_load(&slots[size_t(target)].sample)) {
                 clearPadConfirm.store(target);
             }
@@ -20175,46 +20190,56 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
 
 void OpenSamplApp::serviceHeldPadErase() {
     if (!playing.load(std::memory_order_acquire) || !eraseHeld.load(std::memory_order_acquire)) {
-        eraseLastCell = -1;
+        eraseLastTick = -1;
         for (auto& pad : erasePadHeld) pad.store(false, std::memory_order_release);
         return;
     }
-    if (page.load() != 0 || shiftHeld.load()) return;
+    if (page.load() != 0 || shiftHeld.load() || playlistMode.load() || songMode.load()) {
+        eraseLastTick = -1;
+        return;
+    }
     bool active = false;
     for (const auto& pad : erasePadHeld) if (pad.load(std::memory_order_acquire)) { active = true; break; }
-    if (!active) { eraseLastCell = -1; return; }
+    if (!active) { eraseLastTick = -1; return; }
 
-    constexpr int64_t cellMicro = 256; // 1/16 note in the 4096-microtick bar
-    const int64_t now = midiAbsoluteTick.load(std::memory_order_acquire) / cellMicro;
-    // Catch every cell since the last UI service tick; avoid scanning an
-    // unbounded interval if playback was repositioned or service was paused.
-    const int64_t first = eraseLastCell >= 0 && now >= eraseLastCell
-        ? std::max(eraseLastCell + 1, now - 255) : now;
-    eraseLastCell = now;
-    const int pattern = songMode.load(std::memory_order_relaxed)
-        ? int(song[size_t(std::clamp(songPosition.load(std::memory_order_relaxed), 0, 7))].load(std::memory_order_relaxed))
-        : activePattern.load(std::memory_order_relaxed);
-    const int loopMicro = sequenceLengthTicks(std::clamp(pattern, 0, 127));
-    std::lock_guard<std::mutex> lock(editMutex);
-    auto& notes = midiEditor.notes;
-    bool any = false;
-    // A single checkpoint for this service pass; repeated calls remain undoable.
-    for (int64_t cell = first; cell <= now; ++cell) {
-        const int start = int((cell * cellMicro) % loopMicro);
-        const int end = start + int(cellMicro);
-        const auto match = [&](const midi_grid::Note& note) {
-            const int onset = note.start * 16 + note.fine;
-            return note.pattern == pattern && note.lane >= 0 && note.lane < 128 &&
-                erasePadHeld[size_t(note.lane)].load(std::memory_order_relaxed) &&
-                onset >= start && onset < end;
-        };
-        if (std::any_of(notes.begin(), notes.end(), match)) {
-            if (!any) midiEditor.checkpoint();
-            notes.erase(std::remove_if(notes.begin(), notes.end(), match), notes.end());
-            any = true;
+    const int64_t now = midiAbsoluteTick.load(std::memory_order_acquire);
+    const auto first = std::exchange(eraseLastTick, now);
+    const int pattern = std::clamp(audibleSequence(), 0, 127);
+    const int previous = std::exchange(eraseLastSequence, pattern);
+    if (previous != pattern || first < 0 || now <= first) return;
+    const int loopMicro = sequenceLengthTicks(pattern);
+    const int swing = swingPercent.load(std::memory_order_relaxed);
+    const int origin = int(first % loopMicro);
+    constexpr int pair = midi_grid::swing_pair_microticks;
+    const auto swungTick = [swing](int onset) {
+        const int phase = onset % pair;
+        return onset - phase + midi_grid::swing_phase(phase, swing);
+    };
+    const int bar = sequenceBarTicks(pattern);
+    const int barOrigin = int(first % bar);
+    for (size_t pad = 0; pad < erasePadHeld.size(); ++pad) {
+        if (!erasePadHeld[pad].load(std::memory_order_relaxed)) continue;
+        for (int step = 0; step < 16; ++step) {
+            const int tick = swungTick(step * midi_grid::sixteenth_microticks);
+            if (tick < bar && (tick - barOrigin + bar) % bar < now - first &&
+                patterns[size_t(pattern)][pad][size_t(step)].exchange(0, std::memory_order_relaxed))
+                historySteps[size_t(pattern)].reset();
         }
     }
-    if (any) publishMidi();
+    std::lock_guard<std::mutex> lock(editMutex);
+    auto& notes = midiEditor.notes;
+    const auto match = [&](const midi_grid::Note& note) {
+        if (note.pattern != pattern || note.lane < 0 || note.lane >= 128 ||
+            !erasePadHeld[size_t(note.lane)].load(std::memory_order_relaxed)) return false;
+        const int onset = note.start * 16 + note.fine;
+        const int tick = swungTick(onset);
+        return tick >= 0 && tick < loopMicro && (tick - origin + loopMicro) % loopMicro < now - first;
+    };
+    if (std::any_of(notes.begin(), notes.end(), match)) {
+        midiEditor.checkpoint();
+        notes.erase(std::remove_if(notes.begin(), notes.end(), match), notes.end());
+        publishMidi();
+    }
 }
 
 // Keep the headphone signal live; only switch the separate built-in speaker.
