@@ -84,6 +84,15 @@ build/pad-onset: build/obj/tests/pad_onset.o $(filter-out build/obj/main.o,$(OBJ
 
 -include build/obj/tests/pad_onset.d
 
+build/obj/tests/sample_edit_controls.o: tests/sample_edit_controls.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/sample-edit-controls: build/obj/tests/sample_edit_controls.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/sample_edit_controls.d
+
 build/obj/tests/record_quantize_triplets.o: tests/record_quantize_triplets.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@

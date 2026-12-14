@@ -19,7 +19,8 @@ class SampleEditNavigation(unittest.TestCase):
         self.assertIn('is_button(event.input, SurfaceButton::Loop)) {', SOURCE)
         self.assertIn('else { page.store(1); editTab.store(8); editControl.store(0); }', SOURCE)
     def test_pad_playback_mode_is_editable(self):
-        self.assertIn('sl.gated.store(delta > 0);', SOURCE)
+        self.assertIn('const bool mode = delta > 0;', SOURCE)
+        self.assertIn('sl.gated.exchange(mode) != mode', SOURCE)
         self.assertIn('captureSoundKitPad(activePattern.load(std::memory_order_relaxed), unsigned(pad));', SOURCE)
         self.assertIn('slot.gated.load()?"PAD HOLD":"ONE SHOT"', SOURCE)
     def test_tab_indices(self):

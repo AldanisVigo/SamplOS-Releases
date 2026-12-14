@@ -162,7 +162,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         if (in(12, 200, 296, 32)) button = softKey(third());
     } else if (projectReplacementConfirm != ProjectReplacement::None && deviceDialog == DeviceDialog::None) {
         if (in(17, 158, 287, 22)) button = softKey(x < 131 ? 0 : x < 220 ? 1 : 2);
-    } else if (normalizeConfirmPad >= 0 && deviceDialog == DeviceDialog::None) {
+    } else if (normalizeTarget && deviceDialog == DeviceDialog::None) {
         if (in(25, 157, 124, 24)) button = softKey(0);
         else if (in(171, 157, 124, 24)) button = softKey(2);
     } else if (deviceDialog == DeviceDialog::Power) {

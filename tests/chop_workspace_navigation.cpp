@@ -33,6 +33,14 @@ int main() {
         send(key, true);
         send(key, false);
     };
+    const auto pad = [&](int index, bool down) {
+        const MidiEvent midi{0x99, surface_pad_notes[size_t(index)], uint8_t(down ? 127 : 0)};
+        app->surface({midi, {}, index});
+    };
+    const auto knob = [&](SurfaceControl key, int value) {
+        const MidiEvent midi{0xb0, surface_controls[size_t(key)].number, uint8_t(value)};
+        app->surface({midi, surface_input(midi)});
+    };
 
     press(SurfaceButton::Chop);
     app->manualSliceStarts[0].store(0.f);
@@ -88,11 +96,30 @@ int main() {
     press(SurfaceButton::TopLeft);
     press(SurfaceButton::TopMiddle);
     check(app->thresholdChopMode, "tab navigation must restore the selected mode");
+    app->refreshThresholdPreview(0);
+    SurfaceLights thresholdLights;
+    app->lights(thresholdLights, OpenSamplApp::Clock::now());
+    unsigned litSlices = 0;
+    thresholdLights.update([&](const MidiPacket& packet) {
+        if (packet.size == 12 && packet.bytes[7] < 16 &&
+            (packet.bytes[8] || packet.bytes[9] || packet.bytes[10]))
+            litSlices |= 1u << packet.bytes[7];
+        return true;
+    }, 128);
+    check(litSlices == 1, "Threshold lights only the single playable slice when the source has no transients");
+    pad(0, true);
+    pad(0, false);
+    check(bool(std::atomic_load(&app->previewPublished)), "Threshold can audition the uncut source");
+    app->thresholdBoundaries = {0.f, .5f, 1.f};
+    std::atomic_store(&app->slots[1].sample, std::atomic_load(&app->slots[0].sample));
+    app->refreshThresholdPreview(1);
+    check(app->thresholdBoundaries.size() == 2, "manual Threshold adjustments cannot leak to a different pad using the same WAV");
 
     // Queue assignment, then switch away before the periodic service processes it.
     press(SurfaceButton::TopRight);
     check(app->chopRequested.has_value(), "assignment should be queued");
     press(SurfaceButton::Sample);
+    check(!std::atomic_load(&app->previewPublished), "leaving Chop releases the previous slice audition");
     app->chooseSequence(1);
     app->serviceChopAssignment();
     check(!app->chopRequested && app->activePattern.load() == 1 &&
@@ -131,15 +158,25 @@ int main() {
     send(SurfaceButton::Shift, true);
     press(SurfaceButton::TopMiddle);
     app->slots[0].chopCount.store(4);
-    app->slots[0].chopMarker.store(2);
     for (int i = 0; i <= 4; ++i) app->slots[0].chopPositions[size_t(i)].store(float(i) / 4);
+    send(SurfaceButton::Shift, false);
+    pad(1, true);
+    pad(1, false);
+    knob(SurfaceControl::K3, 64);
+    send(SurfaceButton::Shift, true);
     press(SurfaceButton::TopRight);
     send(SurfaceButton::Shift, false);
-    check(app->slots[0].chopCount.load() == 3, "merge must remove one region");
+    check(app->slots[0].chopCount.load() == 3 && app->slots[0].chopPositions[1].load() == .25f,
+          "merge removes the focused right edge, not the selected slice's left edge");
     app->chooseSequence(1);
     app->chooseSequence(0);
     check(app->slots[0].chopCount.load() == 3 && app->slots[0].chopPositions[2].load() == .75f,
           "the merged region must survive a sequence switch");
+    app->slots[0].start.store(.9999f);
+    app->slots[0].end.store(.99991f);
+    const auto before = std::atomic_load(&app->slots[1].sample);
+    check(!app->chopSample(0), "a narrow trim must not create empty duplicate slices");
+    check(std::atomic_load(&app->slots[1].sample) == before, "invalid Regions assignment must keep the destination bank intact");
 
     check(app->loadProjectFile(legacy), "start the hardware sequence-switch scenario");
     app->page.store(0);
@@ -155,10 +192,6 @@ int main() {
     app->manualSliceCount.store(1);
     const auto oldSample = app->manualSourceSample;
 
-    const auto pad = [&](int index, bool down) {
-        const MidiEvent midi{0x99, surface_pad_notes[size_t(index)], uint8_t(down ? 127 : 0)};
-        app->surface({midi, {}, index});
-    };
     send(SurfaceButton::Shift, true);
     press(SurfaceButton::Seq);
     send(SurfaceButton::Shift, false);
@@ -181,5 +214,10 @@ int main() {
     press(SurfaceButton::Chop);
     check(app->manualSourceSample == oldSample && app->manualSliceCount.load() == 1 &&
           app->manualSliceEnds[0].load() == .25f, "the earlier sequence must keep its own workspace");
-
+    press(SurfaceButton::PadBank);
+    check(app->selectedPad.load() != app->manualChopSource.load(), "change the ordinary pad bank during Chop");
+    juce::Image frame(juce::Image::RGB, 320, 240, true);
+    juce::Graphics graphics(frame);
+    app->draw(graphics);
+    check(app->sampleEditWaveSource.lock() == oldSample, "Manual Chop still displays the original source");
 }

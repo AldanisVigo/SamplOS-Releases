@@ -17,6 +17,7 @@
 #include "opensampl/instrument_library.h"
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
+#include "opensampl/sample_edit_waveform.h"
 #include "opensampl/sample_lfo.h"
 #include "opensampl/sample_flatten.h"
 #include "opensampl/keygroup_voice.h"
@@ -485,6 +486,16 @@ private:
         juce::String path;
         size_t frames() const { return stereo.size() / 2; }
     };
+    const opensampl_sample_edit::Waveform& sampleEditWaveform(
+        const std::shared_ptr<const Sample>&, opensampl_sample_edit::WaveformView);
+    std::weak_ptr<const Sample> sampleEditWaveSource, sampleEditWaveIndexSource, sampleEditWaveJobSource;
+    opensampl_sample_edit::WaveformView sampleEditWaveView {0., 1.};
+    opensampl_sample_edit::Waveform sampleEditWavePeaks {};
+    std::vector<float> sampleEditWaveIndex;
+    std::future<std::vector<float>> sampleEditWaveJob;
+    std::atomic<bool> trimFocusEnd {false};
+    enum class TrimAdjustment { Fader, ZoomStep, FrameStep };
+    void adjustTrimMarker(unsigned pad, bool start, int amount, TrimAdjustment);
     static constexpr std::array<int, 16> sampleEditToolTabs {{
         12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 0, 1, 2, 3
     }};
@@ -506,7 +517,6 @@ private:
     void drawSampleEditTools(juce::Graphics&);
     void applySampleOfflineEdit(bool reduceBits);
     int sampleBitDepth = 12, sampleChannelMode = 0;
-    bool sampleToolEdited = false;
     void setPadFade(unsigned pad, bool fromStart, float value);
     void publishPadPerformance(unsigned pad);
     std::atomic<bool> padMuteTargetsOpen {false};
@@ -517,6 +527,9 @@ private:
     std::atomic<int> editTab {0}; // Trim Chop Pad Tune Env EQ LFO Stretch Loop
     bool sampleLfoTiming = false;
     std::atomic<int> editControl {0};
+    int sampleEditFieldCount(int tab) const;
+    int sampleEditControlContext() const;
+    int sampleEditFaderContext = -1, sampleEditFaderPosition = 0;
     // Chop editing state belongs to the editor, not the pad voice engine.
     std::atomic<bool> manualChopMode {false};
     bool thresholdChopMode = false;
@@ -526,6 +539,7 @@ private:
     float editChopMarker(const Sample* sample, float requested, float low, float high,
                          float start = 0.f, float end = 1.f, float direction = 0.f) const;
     void snapChopRegions(unsigned pad);
+    void setChopRegionCount(unsigned pad, int count);
     void snapThresholdMarkers();
     void toggleChopZeroSnap();
     void setManualChopEdge(int marker, bool startEdge, float position, int count, bool gesture = false);
@@ -533,12 +547,16 @@ private:
     Clock::time_point manualEdgeTime{};
     int thresholdSensitivity = 55;
     int previewSensitivity = -1;
+    int thresholdPreviewPad = -1, thresholdPreviewSequence = -1;
     std::shared_ptr<const Sample> thresholdSource;
     float thresholdStart = 0.f, thresholdEnd = 1.f;
     opensampl_sample_analysis::Onsets thresholdOnsets;
     std::vector<float> thresholdBoundaries;
     std::array<bool, 16> automaticChopPadConsumed {};
     void refreshThresholdPreview(unsigned pad);
+    bool thresholdPreviewReady(unsigned pad, const Sample* sample, float start, float end) const;
+    int automaticChopFrames(unsigned pad, const Sample&, const std::vector<float>*,
+                            std::array<size_t, 17>&) const;
     std::future<opensampl_sample_analysis::Result> tuneAnalysis;
     std::future<opensampl_sample_analysis::Result> pitchKeyAnalysis;
     int pitchKeyChannel = -1, pitchKeySlot = -1, pitchKeyInstrumentSequence = -1;
@@ -549,30 +567,60 @@ private:
     opensampl_sample_analysis::Result analyzedTune;
     std::shared_ptr<const Sample> analyzedSample;
     float analyzedStart = 0.f, analyzedEnd = 1.f;
-    struct SampleStretchResult {
+    enum class SampleEditAction { Crop, Normalize, BitDepth, Channels, Pitch, Stretch };
+    struct SampleEditTarget {
+        unsigned pad;
+        int sequence;
+        std::shared_ptr<const Sample> sample;
+    };
+    struct SampleEditJob {
+        SampleEditAction action;
+        SampleEditTarget target;
+        float start = 0.f, end = 1.f, speed = 1.f, fine = 0.f;
+        int pitch = 0;
+        std::array<int, 4> stretchValues {};
+        bool lengthOnly = false;
+        bool analyzedTrim = false;
+    };
+    struct SampleEditResult {
         std::shared_ptr<const Sample> sample;
         juce::String message;
         int tempo = 0, key = -1;
-        bool pitchOnly = false, lengthOnly = false;
     };
-    std::future<SampleStretchResult> sampleStretchTask;
-    std::shared_ptr<const Sample> sampleStretchSource;
-    int sampleStretchPad = 0, sampleStretchSequence = 0;
+    struct SampleEditFeedback {
+        SampleEditAction action;
+        unsigned pad;
+        int sequence;
+        std::weak_ptr<const Sample> sample;
+        juce::String message;
+    };
+    std::future<SampleEditResult> sampleEditTask;
+    std::optional<SampleEditJob> sampleEditJob;
+    std::optional<SampleEditFeedback> sampleEditFeedback;
+    std::optional<SampleEditTarget> normalizeTarget;
+    SampleEditTarget sampleEditTarget(unsigned pad) const;
+    void setSampleEditFeedback(SampleEditAction, const SampleEditTarget&, const juce::String&);
+    void clearSampleEditFeedback(SampleEditAction);
+    juce::String sampleEditStatusFor(SampleEditAction) const;
+    bool canStartSampleEdit(const SampleEditJob&);
+    bool startSampleEdit(SampleEditJob, std::function<SampleEditResult()>);
+    static SampleEditResult saveSampleEdit(const juce::File& root, const char* folder,
+                                           const Sample& source, const char* suffix,
+                                           std::vector<float> pcm, unsigned channels,
+                                           const char* success);
+    void requestSampleNormalize();
+    void normalizeSelectedSample(const SampleEditTarget&);
     enum class SampleStretchMode { TempoKey, Encoder, Varispeed };
     SampleStretchMode sampleStretchMode = SampleStretchMode::Encoder;
     int sampleStretchPercent = 100;
-    int sampleRenderPitch = 0;
-    float sampleRenderFineTune = 0.f;
     void applySamplePitchEdit(unsigned pad);
     // BPM 0 is Auto/Project and target -1 is Keep. Key -1 is Auto/Keep, -2 is Scales.
     static constexpr std::array<int, 4> defaultStretchValues {{0, 0, -1, -1}};
-    juce::String sampleStretchMessage;
     void setSampleStretchValue(unsigned pad, int control, int value);
     bool startSampleStretch(unsigned pad, double ratio = 0.0, double pitch = 0.0);
-    void serviceSampleStretch();
+    void serviceSampleEdit();
     void startTuneAnalysis(unsigned pad);
     void trimSelectedSample();
-    void normalizeSelectedSample();
     using FlattenSettings = opensampl_sample_flatten::Settings;
     int flattenPad = -1, flattenSequence = -1;
     FlattenSettings flattenSettings;
@@ -587,10 +635,6 @@ private:
     int timeCorrectPattern = -1, timeCorrectGrid = 0;
     bool timeCorrectSurface(const SurfaceEvent&);
     void drawTimeCorrect(juce::Graphics&);
-    int normalizeConfirmPad = -1;
-    static constexpr int normalizedSampleNotice = 7;
-    static constexpr int silentSampleNotice = 8;
-    static constexpr int sampleAtTargetNotice = 9;
     static bool writeFloatWav(const juce::File&, const float*, size_t, uint32_t, unsigned channels = 2);
     struct StemResult {
         std::array<std::shared_ptr<const Sample>, 4> samples {};
@@ -716,7 +760,7 @@ private:
 
 
     std::atomic<bool> chopMarkerSelected {true};
-    int chopK1Last = -1, chopK3Last = -1, chopFaderLast = -1;
+    int chopK3Last = -1;
 
     using PadFlashDeadlines = std::array<std::atomic<int64_t>, 128>;
     std::array<PadFlashDeadlines, 128> sequencePadFlashUntilMs {};

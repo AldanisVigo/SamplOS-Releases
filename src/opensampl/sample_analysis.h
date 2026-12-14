@@ -84,7 +84,11 @@ inline Onsets findOnsets(const std::vector<float>& stereo, size_t begin, size_t 
 inline std::vector<float> thresholdSlices(const Onsets& onsets, size_t frames, int sensitivity) {
     std::vector<float> boundaries {0.f};
     const auto& strengths = onsets.strength;
-    if (strengths.size() < 3 || frames == 0) return boundaries;
+    if (frames == 0) return boundaries;
+    if (strengths.size() < 3) {
+        boundaries.push_back(1.f);
+        return boundaries;
+    }
     const float maximum = *std::max_element(strengths.begin(), strengths.end());
     const float floor = std::max(.001f, maximum * (.50f - .0047f * float(sensitivity)));
     // Keep the strongest transient in each short window, then keep up to one bank.

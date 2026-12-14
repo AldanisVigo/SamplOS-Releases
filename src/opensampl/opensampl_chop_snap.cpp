@@ -45,6 +45,17 @@ void OpenSamplApp::snapChopRegions(unsigned pad) {
     }
 }
 
+void OpenSamplApp::setChopRegionCount(unsigned pad, int count) {
+    auto& slot = slots[pad];
+    count = std::clamp(count, 2, 16);
+    if (count == slot.chopCount.load()) return;
+    slot.chopCount.store(count);
+    slot.chopMarker.store(std::clamp(slot.chopMarker.load(), 0, count - 1));
+    for (int i = 0; i <= count; ++i) slot.chopPositions[size_t(i)].store(float(i) / count);
+    if (chopZeroSnap) snapChopRegions(pad);
+    if (chopTuneMode == 1) clearChopTune();
+}
+
 void OpenSamplApp::snapThresholdMarkers() {
     if (!thresholdSource || !thresholdSource->frames() || thresholdEnd <= thresholdStart) return;
     const float frame = 1.f / (thresholdSource->frames() * (thresholdEnd - thresholdStart));

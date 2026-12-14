@@ -590,6 +590,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     if (clipEditorSurface(event) || (deviceDialog == DeviceDialog::None && sectionEditorSurface(event))) return;
     const int currentPage = page.load();
     const int previousTab = editTab.load();
+    const int sampleEditContext = currentPage == 1 ? sampleEditControlContext() : -1;
     const bool wasTuningChops = tuningChops();
     const bool wasChopping = currentPage == 1 && previousTab == 1 && !sampleEditToolsOpen.load();
     const bool wasManualChop = wasChopping && manualChopMode.load();
@@ -610,13 +611,12 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
                levelRecordRead.load() == levelRecordWrite.load() && routedInputRead.load() == routedInputWrite.load();
     };
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
-    if (historyScreen && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && normalizeConfirmPad < 0 && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
+    if (historyScreen && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && !normalizeTarget && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
         generateStage == GenerateStage::Closed &&
         !settingsOpen && rollingStage == RollingStage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
         event.input.pressed && (undo || redo) && !isInsertReorderGesture(event)) {
         if (classicSongOpen.load() && playing.load()) stopClassicSong();
         if (playlistMoving.load()) playlistMoving.store(false);
-        if (currentPage == 1) sampleToolEdited = false;
         gridDrawNoteId = 0;
         if (editTakeActive()) {
             const MidiEvent stop {0x90, surface_buttons[size_t(SurfaceButton::Stop)].number, 127};
@@ -635,9 +635,18 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
                            !is_button(event.input, SurfaceButton::Shift) &&
                            !is_control(event.input, SurfaceControl::MainVolume);
     // Controls emit a stream of absolute values. One turn is one undo step.
-    const int gesture = event.input.kind == SurfaceInput::Kind::Control ?
-        (((currentPage * 128 + activePattern.load()) * 34 + arrangerMixerChannel.load()) * 128 +
-         selectedPad.load()) * 16 + int(event.input.index) * 2 + int(shiftHeld.load()) : -1;
+    int gesture = -1;
+    if (event.input.kind == SurfaceInput::Kind::Control) {
+        const int control = int(event.input.index) * 2 + int(shiftHeld.load());
+        if (currentPage == 1) {
+            // Each parameter has its own undo gesture even if every edit uses
+            // the same physical fader.
+            gesture = (1 << 30) + sampleEditContext * 16 + control;
+        } else {
+            gesture = (((currentPage * 128 + activePattern.load()) * 34 + arrangerMixerChannel.load()) * 128 +
+                       selectedPad.load()) * 16 + control;
+        }
+    }
     if (gesture < 0 && event.input.pressed && !editUndo.empty()) editUndo.back().gesture = -1;
     EditHistoryScope history(*this, authoring, gesture);
     syncInstrumentInsertEditor();
@@ -649,11 +658,23 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     publishInstrumentInsertEdits();
     syncInstrumentInsertEditor();
     const int nextPage = page.load();
+    const int nextTab = editTab.load();
+    if (nextPage == 1 && (currentPage != 1 || previousTab != nextTab)) {
+        const int field = editControl.load();
+        editControl.store(std::clamp(field, 0, sampleEditFieldCount(nextTab) - 1));
+    }
+    if (currentPage == 1 && (nextPage != 1 || sampleEditContext != sampleEditControlContext()))
+        sampleEditFaderContext = -1;
+    if (nextPage == 1 && editTab.load() == 0 && editControl.load() < 2)
+        trimFocusEnd = editControl.load() == 1;
     if (currentPage == 2 && nextPage != 2) gridSelecting.store(false);
     if (wasChopping && (nextPage != 1 || editTab.load() != 1 || sampleEditToolsOpen.load())) {
         chopWheelHeld = false;
         manualEdgeGesture = -1;
         chopRequested.reset();
+        std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
+        std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+        chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
         if (previousPattern == activePattern.load()) {
             if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
                 refreshChopTune(unsigned(chopSource), wasManualChop);

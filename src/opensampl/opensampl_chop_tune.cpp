@@ -13,12 +13,9 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
     const auto& slot = slots[source];
     const auto sample = manual ? manualSourceSample : std::atomic_load(&slot.sample);
     const int mode = manual ? 0 : thresholdChopMode ? 2 : 1;
-    const float first = slot.start.load(), last = slot.end.load();
-    const bool thresholdReady = thresholdSource == sample && thresholdStart == first &&
-        thresholdEnd == last && previewSensitivity == thresholdSensitivity;
+    std::array<size_t, 17> edges {};
     const int count = !sample ? 0 : manual ? manualSliceCount.load() :
-        thresholdChopMode ? (thresholdReady && !thresholdBoundaries.empty() ? int(thresholdBoundaries.size()) - 1 : 0) :
-        std::clamp(slot.chopCount.load(), 2, 16);
+        automaticChopFrames(source, *sample, thresholdChopMode ? &thresholdBoundaries : nullptr, edges);
     const bool same = chopTuneSource == int(source) && chopTuneSequence == activePattern.load() &&
         chopTuneMode == mode && chopTuneSample == sample;
     const int priorCount = same ? chopTuneCount : 0;
@@ -34,14 +31,10 @@ void OpenSamplApp::refreshChopTune(unsigned source, bool manual) {
     const int marker = chopMarkerSelected.load() ? slot.chopMarker.load() : same ? chopTuneSelected : 0;
     chopTuneSelected = std::clamp(marker, 0, chopTuneCount - 1);
     const auto notes = std::atomic_load(&midiPlayback);
-    const auto edge = [&](int i) {
-        const float relative = thresholdChopMode ? thresholdBoundaries[size_t(i)] : slot.chopPositions[size_t(i)].load();
-        return first + (last - first) * relative;
-    };
     for (int i = 0; i < chopTuneCount; ++i) {
         auto& tune = chopTuneSlots[size_t(i)];
-        const float begin = manual ? manualSliceStarts[size_t(i)].load() : edge(i);
-        const float end = manual ? manualSliceEnds[size_t(i)].load() : edge(i + 1);
+        const float begin = manual ? manualSliceStarts[size_t(i)].load() : float(double(edges[size_t(i)]) / sample->frames());
+        const float end = manual ? manualSliceEnds[size_t(i)].load() : float(double(edges[size_t(i + 1)]) / sample->frames());
         if (manual || i >= priorCount || tune.start.load() != begin || tune.end.load() != end) {
             const auto* kit = manual ? sequenceKits[size_t(activePattern.load())].get() : nullptr;
             tune.pitch.store(kit ? (*kit)[source].pitch : slot.pitch.load());
