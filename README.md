@@ -1,6 +1,6 @@
 # SamplOS development
 
-The latest MPC release is **v0.1.0-beta.157-instruments.25**.
+The latest MPC release is **v0.1.0-beta.157-instruments.26**.
 
 - [Changelog](CHANGELOG.md) · [USB MIDI and Arranger routing](docs/OPENSAMPL-MANUAL.md#external-midi)
 - [SamplOS user manual](docs/OPENSAMPL-MANUAL.md)
@@ -8,6 +8,14 @@ The latest MPC release is **v0.1.0-beta.157-instruments.25**.
 - [Download the latest installer](https://mpcpluginlab.com/samplos#os-zips)
 
 The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and troubleshooting.
+
+## Changes in v0.1.0-beta.157-instruments.26
+
+- **Live pad erase.** While a sequence plays on Main, hold ERASE and a pad. SamplOS removes that pad’s hits as the playhead reaches them and stops when you release either control.
+- **Sample Edit and Trim.** Start and End show exact frames and times, and the waveform shades audio outside the playable range. Turn K1 or K3 to move a marker, hold SHIFT for single-frame movement, and press SHIFT + B3 to crop.
+- **Pad Tune and Chop.** Tune opened from the tool grid edits the pad. B3 renders pitch and SHIFT + B3 analyzes key and BPM. Chop keeps the source waveform in view, merges the selected edge, and explains common assignment failures.
+- **Background sample edits.** Crop, Normalize, Bit Reduce, and Channels write new WAVs in the background. A finished edit checks its original target before applying.
+- **Audio performance and recovery.** Reduced processing overhead for stereo USB and Arranger playback. Improved recovery from interrupted audio transfers and fixed bugs in recording, slice playback, and stereo echo.
 
 ## Changes in v0.1.0-beta.157-instruments.25
 
