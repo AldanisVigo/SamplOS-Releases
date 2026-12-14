@@ -80,6 +80,27 @@ int main() {
         if (event.id == note) check(event.chop.semitones == 12.f, "recorded pitch must survive leaving Sample Edit");
         if (event.id == other) check(event.chop.semitones == -3.f, "other slices must retain their pitch");
     }
+    send(SurfaceButton::Shift, true);
+    press(SurfaceButton::Chop);
+    send(SurfaceButton::Shift, false);
+    pad(15, true);
+    pad(15, false);
+    check(app->editTab.load() == 3 && !app->tuningChops(),
+          "opening Tune from the tool grid edits the pad even after tuning its chops");
+    app->surface({fader, surface_input(fader)});
+    check((*std::atomic_load(&app->playbackSoundKits[0]))[0].pitch == 12,
+          "pad tuning publishes to the sequence kit");
+    press(SurfaceButton::TopRight);
+    check(app->sampleEditTask.valid() && !app->tuneAnalysis.valid(),
+          "B3 in Pad Tune queues a pitch render instead of key analysis");
+    press(SurfaceButton::Sample);
+    const auto* padVoice = app->startVoice(0, 127);
+    check(padVoice && std::abs(padVoice->increment * audio_rate / padVoice->sample->rate - 2.) < .0001,
+          "pad playback uses the new pitch after leaving Sample Edit");
+    app->slots[0].pitch.store(0);
+    app->publishSampleEditFields(0, 3, 0);
+    app->sampleEditTask.wait();
+    app->serviceSampleEdit();
     press(SurfaceButton::Chop);
     press(SurfaceButton::TopLeft);
     press(SurfaceButton::TopMiddle);

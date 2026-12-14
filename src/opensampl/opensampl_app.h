@@ -895,7 +895,8 @@ private:
                               double pitch, bool reverse, unsigned velocity);
     void recordPadNote(unsigned pad, int pitch, unsigned velocity, opensampl::ChopSlice chop = {});
     bool chopTuneSurface(const SurfaceEvent&);
-    bool tuningChops() const { return page.load() == 1 && editTab.load() == 3 && chopTuneCount > 0 &&
+    bool chopTuneInEditor = false;
+    bool tuningChops() const { return chopTuneInEditor && page.load() == 1 && editTab.load() == 3 && chopTuneCount > 0 &&
         selectedPad.load() == chopTuneSource && activePattern.load() == chopTuneSequence &&
         chopTuneSample == std::atomic_load(&slots[size_t(chopTuneSource)].sample); }
     const Slot* stagedChopTune(unsigned source, unsigned slice, int mode) const;

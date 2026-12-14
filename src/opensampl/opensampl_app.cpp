@@ -12381,10 +12381,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::TopRight) && page.load() == 1 && editTab.load() == 3) {
         if (event.syncing) return;
         const auto pad = unsigned(std::clamp(selectedPad.load(), 0, 127));
-        if (shiftHeld.load() || tuningChops()) {
+        if (shiftHeld.load()) {
             clearSampleEditFeedback(SampleEditAction::Pitch);
             startTuneAnalysis(pad);
-        }
+        } else if (tuningChops()) openSampleEditTool(1);
         else applySamplePitchEdit(pad);
     }
     else if (page.load() == 7 && flexerLaneSelected &&
@@ -14602,6 +14602,10 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         } else {
             controls[3] = "B1 PREV"; controls[4] = "B2 NEXT";
             controls[5] = editTab.load() == 0 ? "B3 NORMALIZE" : editTab.load() == 3 ? "B3 RENDER PITCH" : "";
+            if (editTab.load() == 3) {
+                if (tuningChops()) controls[5] = "B3 CHOP";
+                shifted[5] = "S: ANALYZE";
+            }
             if (editTab.load() == 0) {
                 controls[0] = "K1 START";
                 controls[1] = "K2 ZOOM";
@@ -15457,7 +15461,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 (slot.portamentoMs.load() ? juce::String(slot.portamentoMs.load()) + " ms" : juce::String("OFF"));
         } else if (tab == 3) {
             guide = sampleEditStatusFor(SampleEditAction::Pitch);
-            if (guide.isEmpty()) guide = "B3 RENDER PITCH  /  SHIFT+B3 DETECT KEY/BPM";
+            if (guide.isEmpty()) guide = sliceTune ? "SLICE TUNING  /  B3 BACK TO CHOP" :
+                "PAD TUNING  /  B3 RENDER PITCH";
         } else if (tab == 7) {
             guide = sampleEditStatusFor(SampleEditAction::Stretch);
             if (guide.isEmpty()) {

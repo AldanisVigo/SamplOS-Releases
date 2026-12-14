@@ -659,6 +659,8 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     syncInstrumentInsertEditor();
     const int nextPage = page.load();
     const int nextTab = editTab.load();
+    if (nextPage != 1 || sampleEditToolsOpen.load() || previousPattern != activePattern.load())
+        chopTuneInEditor = false;
     if (nextPage == 1 && (currentPage != 1 || previousTab != nextTab)) {
         const int field = editControl.load();
         editControl.store(std::clamp(field, 0, sampleEditFieldCount(nextTab) - 1));
@@ -676,8 +678,10 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
         std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
         chopPreviewPlayhead.store(-1.f, std::memory_order_relaxed);
         if (previousPattern == activePattern.load()) {
-            if (nextPage == 1 && chopSource >= 0 && chopSource < 128)
+            if (nextPage == 1 && !sampleEditToolsOpen.load() && chopSource >= 0 && chopSource < 128) {
                 refreshChopTune(unsigned(chopSource), wasManualChop);
+                chopTuneInEditor = true;
+            }
             if (wasManualChop) leaveManualChopAudition();
         }
     }

@@ -783,6 +783,7 @@ void OpenSamplApp::restoreRecordedChopMarkers(int sequence, int source) {
 }
 
 void OpenSamplApp::openSampleEditTool(int tab) {
+    if (tab == 3) chopTuneInEditor = false; // The tool grid opens pad tuning.
     if (tab == 1) {
         const int sequence = activePattern.load();
         const int source = std::clamp(selectedPad.load(), 0, 127);
