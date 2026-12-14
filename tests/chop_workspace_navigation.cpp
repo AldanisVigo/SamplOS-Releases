@@ -220,4 +220,8 @@ int main() {
     juce::Graphics graphics(frame);
     app->draw(graphics);
     check(app->sampleEditWaveSource.lock() == oldSample, "Manual Chop still displays the original source");
+    for (auto& created : app->sequenceCreated) created.store(true);
+    check(!app->assignManualChopsToNewSequence() && app->manualChopAssignError &&
+          std::string_view(app->manualChopAssignError) == "NO FREE SEQUENCE",
+          "Manual Chop explains when the project has no destination sequence");
 }

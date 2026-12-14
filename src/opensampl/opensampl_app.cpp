@@ -6834,6 +6834,7 @@ void OpenSamplApp::restoreSoundKit(int sequence) {
 }
 
 bool OpenSamplApp::assignManualChopsToNewSequence() {
+    manualChopAssignError = nullptr;
     if (!manualSourceSample || manualSliceCount.load() <= 0) return false;
     rememberManualChops();
     const int current=activePattern.load();
@@ -6841,7 +6842,10 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
     if (!sourceKit) return false;
     int next=-1;
     for (int i=0;i<128;++i) if (!sequenceCreated[size_t(i)].load()) { next=i; break; }
-    if (next<0) return false;
+    if (next<0) {
+        manualChopAssignError = "NO FREE SEQUENCE";
+        return false;
+    }
     // Manual-chop audition temporarily writes slices into live pads. Those
     // writes are NOT edits to the source sequence. Its authoritative kit was
     // captured on entry to CHOP, before any audition-pad mutation.
@@ -6850,17 +6854,39 @@ bool OpenSamplApp::assignManualChopsToNewSequence() {
     const int count = std::min(16, manualSliceCount.load());
     std::array<std::shared_ptr<const Sample>, 16> pitchedSlices;
     std::array<bool, 16> reversed {};
+    std::array<double, 16> pitches {};
+    std::array<std::pair<size_t, size_t>, 16> ranges {};
+    uint64_t bytes = 0;
     for (int i = 0; i < count; ++i) {
         const auto* tune = stagedChopTune(sourcePad, unsigned(i), 0);
         const auto& saved = (*sourceKit)[sourcePad];
         reversed[size_t(i)] = tune ? tune->reverse.load() : saved.reverse;
         const double pitch = tune ? tune->pitch.load() + tune->fineTune.load() / 100.0 :
             saved.pitch + saved.fineTune / 100.0;
+        pitches[size_t(i)] = pitch;
         if (pitch != 0.) {
             const auto first = opensampl_sample_analysis::chopFrame(manualSliceStarts[size_t(i)].load(), manualSourceSample->frames());
             const auto last = opensampl_sample_analysis::chopFrame(manualSliceEnds[size_t(i)].load(), manualSourceSample->frames());
-            pitchedSlices[size_t(i)] = renderChopPitch(*manualSourceSample, first, last, pitch, true);
-            if (!pitchedSlices[size_t(i)]) return false;
+            if (last <= first) {
+                manualChopAssignError = "PITCHED SLICE TOO SHORT";
+                return false;
+            }
+            ranges[size_t(i)] = {first, last};
+            bytes += (last - first) * 2 * sizeof(float) + 44;
+        }
+    }
+    const auto free = bytes ? sampleStorageRoot().getBytesFreeOnVolume() : 0;
+    if (bytes && free >= 0 && uint64_t(free) < bytes) {
+        manualChopAssignError = "SD FULL / PITCHED CHOPS";
+        return false;
+    }
+    for (int i = 0; i < count; ++i) {
+        if (!pitches[size_t(i)]) continue;
+        const auto [first, last] = ranges[size_t(i)];
+        pitchedSlices[size_t(i)] = renderChopPitch(*manualSourceSample, first, last, pitches[size_t(i)], true);
+        if (!pitchedSlices[size_t(i)]) {
+            manualChopAssignError = "PITCH RENDER FAILED";
+            return false;
         }
     }
     restoreSoundKit(current);
@@ -15324,7 +15350,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             else if (chopThreshold && playableChopSlices == 1) chopGuide = "NO CUTS  /  RAISE SENS";
             else if (chopThreshold && !playableChopSlices) chopGuide = "CHECKING TRANSIENTS";
             else if (!playableChopSlices) chopGuide = "WIDEN TRIM OR USE FEWER SLICES";
-            else if (notice.load() == 2) chopGuide = "COULD NOT ASSIGN";
+            else if (notice.load() == 2) chopGuide = chopManual && manualChopAssignError ?
+                manualChopAssignError : "COULD NOT ASSIGN";
             else if (chopManual && playableChopSlices < 16 && !recording.load())
                 chopGuide = manualChopRunning.load() ? "PAD " + juce::String(playableChopSlices + 1) + " SETS CUT" :
                     "PAD " + juce::String(playableChopSlices) + " RESUMES";

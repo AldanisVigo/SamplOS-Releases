@@ -880,6 +880,7 @@ private:
     int chopTuneSource = -1, chopTuneSequence = -1, chopTuneMode = -1;
     int chopTuneCount = 0, chopTuneSelected = 0;
     int chopWorkspaceSequence = -1, chopWorkspaceMode = 0;
+    const char* manualChopAssignError = nullptr;
     std::map<std::pair<int, unsigned>, std::weak_ptr<const Sample>> assignedChopSamples;
     std::shared_ptr<const Sample> chopTuneSample;
     std::array<bool, 16> chopTunePadConsumed {};
