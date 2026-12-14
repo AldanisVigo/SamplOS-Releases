@@ -57,7 +57,7 @@ bool OpenSamplApp::mainSampleRecorderSurface(const SurfaceEvent& event) {
                              is_button(event.input, SurfaceButton::SampleRecord))) {
         if (padPress && arrangerInputSource.load() == ArrangerInputSource::Mic)
             mainSampleRecordMicPadStop = capturedFrames.load(std::memory_order_relaxed);
-        captureState.store(2, std::memory_order_release);
+        requestCaptureStop();
     }
     return true;
 }

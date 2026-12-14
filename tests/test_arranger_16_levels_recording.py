@@ -31,7 +31,7 @@ class ArrangerLevelsRecordingTests(unittest.TestCase):
     def test_arranger_recording_preserves_the_transport_loop(self):
         advance = SOURCE.split("const int64_t vocalEnd =", 1)[1].split("midiPhase -=", 1)[0]
         self.assertIn("nextAbsoluteTick >= arrangerLoopEndTick() ? arrangerLoopStartTick()", advance)
-        self.assertIn("captureState.compare_exchange_strong(active, 2", advance)
+        self.assertIn("requestCaptureStop();", advance)
         self.assertNotIn("levelsRecordClipId", advance)
         take = SOURCE.split("void OpenSamplApp::prepareArrangerMidiTake()", 1)[1]
         self.assertIn("arrangerRecordStartTick(page.load() == 7 ? cursor : requestedTick)", take)

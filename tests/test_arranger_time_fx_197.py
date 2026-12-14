@@ -7,7 +7,9 @@ DSP = (ROOT / 'arranger_input_fx.h').read_text()
 META = (ROOT / 'shared_arranger_fx_parameters.h').read_text()
 class ArrangerTimeFx197(unittest.TestCase):
     def test_runtime_wiring(self):
-        self.assertEqual(APP.count('slot.timeExtra[param] = arrangerTimeFxParams['), 3)
+        self.assertIn('slot.timeExtra[param] = arrangerTimeFxParams[ch][fx][param].load', APP)
+        self.assertIn('snapshotInsert(slot, ch, fx, arrangerChannelFxAmount[ch][fx]', APP)
+        self.assertIn('snapshotInsert(slot, 33, fx, arrangerInputFxAmount[fx]', APP)
         self.assertIn('s.timeExtra[0], s.timeExtra[1], s.timeExtra[2]', DSP)
         self.assertIn('arrangerTimeFxParams', HEAD)
     def test_controls(self):

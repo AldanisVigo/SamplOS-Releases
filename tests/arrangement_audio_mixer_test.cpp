@@ -44,4 +44,29 @@ int main(){
  mixer.render(a, 0, 64, 120, out.data());
  for (int frame = 0; frame < 64; ++frame)
      assert(std::abs(out[2 * frame] - float(2 * frame) / 128.f) < 1.e-6f);
+
+ // Pattern and audio clip names can coincide on a Mixed track.
+ Arrangement mixed;
+ Track mixedTrack;
+ mixedTrack.type = TrackType::Mixed;
+ assert(mixed.addTrack(mixedTrack));
+ Pattern silentPattern;
+ silentPattern.id = "shared";
+ assert(mixed.addPattern(silentPattern));
+ opensampl_playlist::Clip sharedName;
+ sharedName.source = "shared";
+ sharedName.length = sharedName.sourceLength = 1024;
+ assert(mixed.addClip(sharedName));
+ sharedName.kind = opensampl_playlist::Kind::Audio;
+ sharedName.position = 1024;
+ assert(mixed.addClip(sharedName));
+ AudioAsset sharedAsset;
+ sharedAsset.interleavedStereo.resize(96000, .25f);
+ mixer.setAudioAsset("shared", std::move(sharedAsset));
+ mixer.reset();
+ const int framesPerBeat = 48000 / 2;
+ const int audioStart = (1024 * framesPerBeat + ticksPerBeat - 1) / ticksPerBeat;
+ mixer.render(mixed, 0, audioStart + 1, 120, out.data());
+ for (int i = 0; i < audioStart * 2; ++i) assert(out[i] == 0.f);
+ assert(out[audioStart * 2] > .1f);
 }

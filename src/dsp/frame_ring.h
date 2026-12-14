@@ -228,17 +228,19 @@ public:
     unsigned push(const float* frames, unsigned count) {
         auto w = write.load(std::memory_order_relaxed), r = read.load(std::memory_order_acquire);
         unsigned room = Capacity - (w - r), n = std::min(count, room);
-        for (unsigned i = 0; i < n; ++i) {
-            unsigned slot = (w + i) & (Capacity - 1);
-            std::copy(frames + Channels * i, frames + Channels * (i + 1), data.begin() + Channels * slot);
+        if (n) {
+            const unsigned slot = w & (Capacity - 1);
+            const unsigned first = std::min(n, Capacity - slot);
+            std::copy_n(frames, first * Channels, data.begin() + slot * Channels);
+            if (first < n) std::copy_n(frames + first * Channels, (n - first) * Channels, data.begin());
+            write.store(w + n, std::memory_order_release);
         }
-        write.store(w + n, std::memory_order_release);
         if (n < count) overflows.fetch_add(1, std::memory_order_relaxed);
         return n;
     }
     // Writes `count` frames, real or silent; true when they were real.
     bool pull(float* frames, unsigned count, unsigned prime) {
-        if (flush_requested.exchange(false, std::memory_order_acq_rel)) {
+        if (flush_requested.load(std::memory_order_relaxed) && flush_requested.exchange(false, std::memory_order_acq_rel)) {
             read.store(write.load(std::memory_order_acquire), std::memory_order_release); primed = false;
         }
         auto r = read.load(std::memory_order_relaxed), w = write.load(std::memory_order_acquire);
@@ -249,16 +251,20 @@ public:
             std::fill(frames, frames + Channels * count, 0.0f);
             return false;
         }
-        for (unsigned i = 0; i < count; ++i) {
-            unsigned slot = (r + i) & (Capacity - 1);
-            std::copy(data.begin() + Channels * slot, data.begin() + Channels * (slot + 1), frames + Channels * i);
-        }
+        const unsigned slot = r & (Capacity - 1);
+        const unsigned first = std::min(count, Capacity - slot);
+        std::copy_n(data.begin() + slot * Channels, first * Channels, frames);
+        if (first < count) std::copy_n(data.begin(), (count - first) * Channels, frames + first * Channels);
         read.store(r + count, std::memory_order_release);
         return true;
     }
     // Any thread: the consumer discards everything buffered on its next pull.
     void flush() { flush_requested.store(true, std::memory_order_release); }
-    unsigned buffered() const { return write.load(std::memory_order_acquire) - read.load(std::memory_order_acquire); }
+    unsigned buffered() const {
+        // Sample read first. An observer may span a consumer advance and read a newer write position.
+        const auto r = read.load(std::memory_order_acquire);
+        return std::min(write.load(std::memory_order_acquire) - r, Capacity);
+    }
     std::atomic<unsigned> overflows {0}, underruns {0};
 private:
     std::array<float, Capacity * Channels> data {};

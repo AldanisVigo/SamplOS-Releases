@@ -12,6 +12,12 @@ int main() {
     assert(out.size()==4 && out[0]==-1.0f && out[1]==0.0f);
     assert(out[2]==0.5f && out[3]==-0.5f);
     assert(!readFrames(d, 2, 2, out));
+    WavFrameReader reader(d);
+    float sequential[4] {};
+    assert(reader.read(1, 1, sequential));
+    assert(reader.read(2, 1, sequential + 2));
+    assert(std::equal(out.begin(), out.end(), sequential));
+    assert(reader.read(0, 1, sequential) && sequential[0] == 0.f && sequential[1] == 32767.f / 32768.f);
     d.channels=1; d.blockAlign=2; d.dataBytes=12;
     assert(readFrames(d, 0, 2, out) && out[0]==out[1]);
     std::remove(path.c_str());

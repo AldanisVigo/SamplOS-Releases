@@ -66,7 +66,7 @@ inline std::vector<float> render(const std::vector<float>& source, double source
         const double remaining = s.reverse ? read - begin : end - position;
         const double seconds = double(frame) / outputRate;
         const float envelope = opensampl_sample_pad::envelopeLevel(seconds, s.attack, s.decay, s.sustain);
-        const float tail = opensampl_sample_pad::releaseTail(remaining / step / outputRate, s.release, s.loop);
+        const float tail = opensampl_sample_pad::releaseTail(remaining, step, outputRate, s.release, s.loop);
         const float gain = s.gain * envelope * tail * opensampl_sample_pad::fadeGain(elapsed, range, s.fadeIn, s.fadeOut);
         const float modulation = s.modDepth > 0.f ? s.modDepth *
             value(s.modShape, cycles(s.modRate, s.modDivision, seconds, seconds * s.tempo / 60.)) : 0.f;

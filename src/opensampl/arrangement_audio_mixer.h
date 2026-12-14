@@ -56,38 +56,59 @@ public:
     void render(const Arrangement& a, int64_t startFrame, int frames, double bpm, float* stereo) {
         if(!stereo || frames<=0 || startFrame<0 || bpm<=0)return;
         const double ticksPerFrame=double(ticksPerBeat)*bpm/(60.0*sampleRate);
+        struct AudioTrack {
+            const Track* track = nullptr;
+            float panLeft = 0.f, panRight = 0.f;
+        };
+        std::array<AudioTrack, 64> audioTracks {};
+        uint64_t audibleTracks = 0;
+        const bool anySolo = anySoloed(a);
+        for (const auto& track : a.tracks) {
+            if (track.id < 0 || track.id >= 64) continue;
+            if (audible(track, anySolo)) audibleTracks |= uint64_t(1) << track.id;
+            if (track.type == TrackType::Audio || track.type == TrackType::Mixed) {
+                const float pan = std::clamp(track.pan, -1.f, 1.f);
+                audioTracks[size_t(track.id)] = {&track, std::sqrt((1.f - pan) * .5f),
+                                                        std::sqrt((1.f + pan) * .5f)};
+            }
+        }
+        std::array<float,64> automatedGain;
+        automatedGain.fill(1.f);
+        Tick previousTick = startFrame ? Tick(std::floor((startFrame - 1) * ticksPerFrame)) : -1;
         for(int i=0;i<frames;++i) {
             const int64_t frame=startFrame+i;
             const double timelineTick = frame * ticksPerFrame;
             const Tick tick = Tick(std::floor(timelineTick));
             const double tickFraction = timelineTick - double(tick);
-            const Tick prev=frame?Tick(std::floor((frame-1)*ticksPerFrame)):-1;
             // Dispatch every tick crossed by this sample, including at low sample
             // rates/high BPM. Two passes preserve note-off-before-note-on ordering.
-            if(tick>prev) {
-                schedule(a,prev+1,tick+1,[&](const Event& e) {
+            if(tick>previousTick) {
+                schedule<true>(a,previousTick+1,tick+1,[&](const Event& e) {
                     if(e.kind==EventKind::NoteOff)synth.dispatch(a,e);
                 }, true);
-                schedule(a,prev+1,tick+1,[&](const Event& e) {
+                schedule<true>(a,previousTick+1,tick+1,[&](const Event& e) {
                     if(e.kind==EventKind::NoteOn){synth.dispatch(a,e);drums.trigger(e,bpm);}
                 }, true);
             }
             // Automation values are normalized 0..1; 0.5 means unity gain.
             // Apply to every audio-producing track type, not just audio clips.
-            std::array<float,64> automatedGain{};
-            automatedGain.fill(1.f);
-            for(const auto& lane:a.automation) {
-                if(lane.parameter=="track.gain" && lane.trackId>=0 && lane.trackId<64 && !lane.points.empty())
-                    automatedGain[size_t(lane.trackId)] *= automationValue(lane,tick)*2.f;
+            if (!a.automation.empty() && (i == 0 || tick > previousTick)) {
+                automatedGain.fill(1.f);
+                for (const auto& lane : a.automation) {
+                    if (lane.parameter == "track.gain" && lane.trackId >= 0 && lane.trackId < 64 && !lane.points.empty())
+                        automatedGain[size_t(lane.trackId)] *= automationValue(lane, tick) * 2.f;
+                }
             }
+            previousTick = tick;
             std::array<std::array<float,2>,64> buses{};
             synth.nextBuses(a,buses,&automatedGain);
             drums.nextBuses(a,buses,&automatedGain,bpm);
             for(const auto& clip:a.clips.clips()) {
-                const Track* t=a.track(clip.track);
-                if(!t || (t->type!=TrackType::Audio && t->type!=TrackType::Mixed) || t->id<0 || t->id>=64)continue;
+                if (clip.kind != opensampl_playlist::Kind::Audio || clip.track < 0 || clip.track >= 64) continue;
                 const Tick local=tick-clip.position;
                 if(local<0 || local>=clip.length)continue;
+                const auto& track = audioTracks[size_t(clip.track)];
+                if (!track.track) continue;
                 auto asset=assets.find(clip.source);
                 if(asset==assets.end() || asset->second.frames()==0)continue;
                 const double srcTick=audioSourceTick(clip,double(local) + tickFraction);
@@ -102,13 +123,10 @@ public:
                 const size_t idx2=std::min(idx+1,asset->second.frames()-1);
                 const float alpha=float(pos-double(idx));
                 const auto& pcm=asset->second.interleavedStereo;
-                float gain=t->gain*float(envelope(clip,local));
-                gain*=automatedGain[size_t(t->id)];
-                const float pan=std::clamp(t->pan,-1.f,1.f);
-                if (t->id >= 0 && t->id < 64) {
-                    buses[size_t(t->id)][0]+=((1-alpha)*pcm[2*idx]+alpha*pcm[2*idx2])*gain*std::sqrt((1-pan)*.5f);
-                    buses[size_t(t->id)][1]+=((1-alpha)*pcm[2*idx+1]+alpha*pcm[2*idx2+1])*gain*std::sqrt((1+pan)*.5f);
-                }
+                const float gain = track.track->gain * float(envelope(clip, local)) * automatedGain[size_t(clip.track)];
+                auto& bus = buses[size_t(clip.track)];
+                bus[0] += ((1-alpha)*pcm[2*idx]+alpha*pcm[2*idx2]) * gain * track.panLeft;
+                bus[1] += ((1-alpha)*pcm[2*idx+1]+alpha*pcm[2*idx2+1]) * gain * track.panRight;
             }
             if (frameTap) frameTap(frameTapContext, buses);
             float l=0.f,r=0.f;
@@ -117,7 +135,7 @@ public:
                 auto& bus = buses[size_t(track.id)];
                 if (trackProcessor) trackProcessor(trackProcessorContext, track.id, bus[0], bus[1]);
                 // Keep the processor fed when a track is muted or another is soloed.
-                if (audible(a, track)) { l += bus[0]; r += bus[1]; }
+                if (audibleTracks & (uint64_t(1) << track.id)) { l += bus[0]; r += bus[1]; }
             }
             if (outputRouter) outputRouter(outputRouterContext, buses, l, r);
             stereo[2*i]=l; stereo[2*i+1]=r;

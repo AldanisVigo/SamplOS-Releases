@@ -3,27 +3,33 @@
 #include <alsa/asoundlib.h>
 #include <cassert>
 #include <cerrno>
+#include <limits>
 
 static unsigned reads = 0, writes = 0, waits = 0, prepares = 0;
 extern "C" int __real_snd_pcm_prepare(snd_pcm_t* pcm);
 extern "C" int __wrap_snd_pcm_prepare(snd_pcm_t* pcm) { ++prepares; return __real_snd_pcm_prepare(pcm); }
 extern "C" int __wrap_snd_pcm_start(snd_pcm_t*) { return 0; }
-extern "C" int __wrap_snd_pcm_wait(snd_pcm_t*, int timeout) { assert(timeout == 100); ++waits; return 1; }
+extern "C" int __wrap_snd_pcm_wait(snd_pcm_t*, int timeout) {
+    assert(timeout == 100);
+    return ++waits == 1 ? -EINTR : 1;
+}
 extern "C" snd_pcm_sframes_t __wrap_snd_pcm_readi(snd_pcm_t*, void* output, snd_pcm_uframes_t frames) {
     ++reads;
-    if (reads == 2) return -EAGAIN;
-    if (reads == 4) return -EPIPE;
-    unsigned count = reads <= 3 ? 64 : 128;
+    if (reads == 2) return -EINTR;
+    if (reads == 3) return -EAGAIN;
+    if (reads == 5) return -EPIPE;
+    unsigned count = reads <= 4 ? 64 : 128;
     assert(count <= frames);
     auto* samples = static_cast<int32_t*>(output);
-    for (unsigned i = 0; i < count * 2; ++i) samples[i] = reads == 1 ? 100 : reads == 3 ? 200 : 300;
+    for (unsigned i = 0; i < count * 2; ++i) samples[i] = reads == 1 ? 100 : reads == 4 ? 200 : 300;
     return count;
 }
 extern "C" snd_pcm_sframes_t __wrap_snd_pcm_writei(snd_pcm_t*, const void*, snd_pcm_uframes_t frames) {
     ++writes;
-    if (writes == 1) return -EAGAIN;
-    if (writes == 4) return -EPIPE;
-    return writes <= 3 ? 64 : frames;
+    if (writes == 1 || writes == 3) return -EAGAIN;
+    if (writes == 2) return -EINTR;
+    if (writes == 6) return -EPIPE;
+    return writes <= 5 ? 64 : frames;
 }
 struct Context { unsigned callbacks = 0; std::atomic<bool> running {true}; };
 static void render(void* pointer, const AudioBlock& input, AudioBlock& output) {
@@ -44,6 +50,7 @@ static void render(void* pointer, const AudioBlock& input, AudioBlock& output) {
         context.running.store(false);
     }
     output.fill(107374182);
+    if (context.callbacks == 4) output[17] = std::numeric_limits<int32_t>::min();
 }
 int main() {
     AudioDevice device("null", "null");
@@ -52,7 +59,7 @@ int main() {
     device.run(context.running, failed, stats, render, &context);
     assert(!failed && context.callbacks == 4);
     assert(stats.frames == 384 && stats.capture_frames == 256);
-    assert(stats.xruns == 1 && stats.capture_xruns == 1 && waits == 1 && prepares == 2);
+    assert(stats.xruns == 1 && stats.capture_xruns == 1 && waits == 2 && prepares == 2);
     assert(stats.capture_gap_blocks == 2);
-    assert(stats.peak > 0.049f && stats.peak < 0.051f);
+    assert(stats.peak == 1.0f);
 }

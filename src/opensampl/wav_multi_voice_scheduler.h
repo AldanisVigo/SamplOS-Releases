@@ -12,7 +12,6 @@
 #include <thread>
 #include <memory>
 #include <utility>
-#include <vector>
 
 namespace opensampl_stream {
 class WavMultiVoiceScheduler {
@@ -21,8 +20,8 @@ public:
     static constexpr size_t kFramesPerBlock = 4096;
     static constexpr size_t kBuffersPerVoice = 3;
     struct View { const float* stereo = nullptr; size_t frames = 0; uint64_t start = 0; int slot = -1; int voice = -1; };
-    explicit WavMultiVoiceScheduler(WavDescriptor source) : defaultSource_(std::move(source)) {
-        for (auto& lane : lanes_) lane.source = defaultSource_;
+    explicit WavMultiVoiceScheduler(const WavDescriptor& source) {
+        for (auto& lane : lanes_) lane.source = source;
     }
     // Loader/control thread only, before start(). No audio callback allocations.
     // Each lane may address a different WAV, including separate samples on the same SD card.
@@ -35,11 +34,8 @@ public:
     WavMultiVoiceScheduler(const WavMultiVoiceScheduler&) = delete;
     WavMultiVoiceScheduler& operator=(const WavMultiVoiceScheduler&) = delete;
     bool start() {
-        if (thread_.joinable()) return false;
         for (const auto& lane : lanes_) if (!lane.source.valid()) return false;
-        stopping_.store(false, std::memory_order_release);
-        thread_ = std::thread([this] { run(); });
-        return true;
+        return startDynamic();
     }
     bool startDynamic() {
         if (thread_.joinable()) return false;
@@ -49,16 +45,14 @@ public:
     }
     // Dynamic leases are owned exclusively by the audio thread. Source identity
     // travels with each buffer, so a late read cannot play on a reused lane.
-    int claim(std::shared_ptr<const WavDescriptor> source) noexcept {
-        for (size_t voice = 0; voice < kVoices; ++voice) {
-            const uint32_t bit = uint32_t(1) << voice;
-            if (claimed_ & bit) continue;
-            claimed_ |= bit;
-            std::atomic_store(&lanes_[voice].dynamic, std::move(source));
-            request(voice, 0);
-            return int(voice);
-        }
-        return -1;
+    int claim(std::shared_ptr<const WavDescriptor> source, uint64_t firstFrame = 0) noexcept {
+        const uint32_t available = ~claimed_;
+        if (!available || !source || firstFrame >= source->frames()) return -1;
+        const auto voice = unsigned(__builtin_ctz(available));
+        claimed_ |= uint32_t(1) << voice;
+        std::atomic_store(&lanes_[voice].dynamic, std::move(source));
+        request(voice, firstFrame);
+        return int(voice);
     }
     void unclaim(int voice) noexcept {
         if (voice < 0 || voice >= int(kVoices)) return;
@@ -114,11 +108,10 @@ private:
         std::shared_ptr<const WavDescriptor> dynamic;
         std::array<Slot, kBuffersPerVoice> slots{};
     };
-    void fill(size_t voice, uint64_t begin, std::vector<float>& decoded,
+    void fill(size_t voice, uint64_t begin, uint64_t sourceFrames, WavFrameReader& reader,
               const std::shared_ptr<const WavDescriptor>& identity, uint64_t requested) {
         auto& lane = lanes_[voice];
-        const auto& source = identity ? *identity : lane.source;
-        if (begin >= source.frames()) return;
+        if (begin >= sourceFrames) return;
         for (auto& slot : lane.slots) {
             const int state = slot.state.load(std::memory_order_acquire);
             if ((state == Ready || state == Leased) && slot.start == begin && slot.identity == identity) return;
@@ -137,9 +130,8 @@ private:
             if (slot.state.compare_exchange_strong(expected, Writing, std::memory_order_acq_rel)) { target = &slot; break; }
         }
         if (!target) return; // All slots leased; never overwrite audio-owned memory.
-        const size_t count = size_t(std::min<uint64_t>(kFramesPerBlock, source.frames() - begin));
-        if (readFrames(source, begin, count, decoded)) {
-            std::copy(decoded.begin(), decoded.end(), target->samples.begin());
+        const size_t count = size_t(std::min<uint64_t>(kFramesPerBlock, sourceFrames - begin));
+        if (reader.read(begin, count, target->samples.data())) {
             target->start = begin;
             target->identity = identity;
             target->frames = count;
@@ -149,8 +141,6 @@ private:
     }
     void run() {
         std::array<uint64_t, kVoices> seen{};
-        std::vector<float> decoded;
-        decoded.reserve(kFramesPerBlock * 2);
         size_t next = 0;
         while (!stopping_.load(std::memory_order_acquire)) {
             bool didWork = false;
@@ -163,11 +153,14 @@ private:
                 seen[voice] = generation;
                 const uint64_t frame = lane.frame.load(std::memory_order_relaxed);
                 const auto identity = std::atomic_load(&lane.dynamic);
-                if (frame >= (identity ? identity->frames() : lane.source.frames())) continue;
+                const auto& source = identity ? *identity : lane.source;
+                const auto sourceFrames = source.frames();
+                if (frame >= sourceFrames) continue;
                 const uint64_t begin = frame / kFramesPerBlock * kFramesPerBlock;
-                fill(voice, begin, decoded, identity, begin);
+                WavFrameReader reader(source);
+                fill(voice, begin, sourceFrames, reader, identity, begin);
                 if (begin <= UINT64_MAX - kFramesPerBlock)
-                    fill(voice, begin + kFramesPerBlock, decoded, identity, begin);
+                    fill(voice, begin + kFramesPerBlock, sourceFrames, reader, identity, begin);
                 didWork = true;
             }
             next = (next + 1) % kVoices;
@@ -175,7 +168,6 @@ private:
         }
     }
     uint32_t claimed_ = 0;
-    WavDescriptor defaultSource_;
     std::array<Lane, kVoices> lanes_{};
     std::atomic<bool> stopping_{false};
     std::atomic<uint64_t> underruns_{0}, loaded_{0};

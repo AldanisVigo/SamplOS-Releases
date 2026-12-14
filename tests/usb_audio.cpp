@@ -9,6 +9,7 @@
 #include <alsa/asoundlib.h>
 #include <algorithm>
 #include <cassert>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -23,6 +24,10 @@ static std::atomic<long> rate {0}, playback_rate {0};
 static std::atomic<unsigned> pcm_opens {0}, pcm_closes {0}, reads {0};
 static std::atomic<unsigned> playback_opens {0}, playback_closes {0}, writes {0}, signal_frames {0}, wrong_frames {0};
 static std::atomic<unsigned> gadget_channels {0}, stem_frames {0}; // 0: the PCM's own channel count
+static std::atomic<int> capture_wait_error {0}, capture_read_error {0}, playback_wait_error {0};
+static std::atomic<unsigned> playback_recovery_step {0};
+static const uint8_t* playback_tail = nullptr; // Playback worker only.
+static snd_pcm_uframes_t playback_tail_frames = 0;
 static std::mutex name_lock;
 static std::string opened, opened_playback;
 static int fake_ctl = 0;
@@ -71,13 +76,16 @@ extern "C" int __wrap_snd_pcm_hw_params_get_channels_min(const snd_pcm_hw_params
     if (result >= 0 && gadget_channels) *value = gadget_channels; // The gadget offers exactly its mask's channels.
     return result;
 }
-extern "C" int __wrap_snd_pcm_wait(snd_pcm_t*, int) {
+extern "C" int __wrap_snd_pcm_wait(snd_pcm_t* pcm, int) {
+    auto& error = snd_pcm_stream(pcm) == SND_PCM_STREAM_CAPTURE ? capture_wait_error : playback_wait_error;
+    if (const int fault = error.exchange(0)) return fault;
     if (!paced) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return 1;
 }
 // Host audio: left 0.5, right -0.5, as S32_LE (the first format offered).
 extern "C" snd_pcm_sframes_t __wrap_snd_pcm_readi(snd_pcm_t*, void* buffer, snd_pcm_uframes_t frames) {
     ++reads;
+    if (const int fault = capture_read_error.exchange(0)) return fault;
     if (paced) {
         std::unique_lock<std::mutex> lock(pace_lock);
         pace_idle = true; pace_change.notify_all();
@@ -98,6 +106,18 @@ static bool near_s32(int32_t sample, double value) { return std::abs(sample - va
 extern "C" snd_pcm_sframes_t __wrap_snd_pcm_writei(snd_pcm_t*, const void* buffer, snd_pcm_uframes_t frames) {
     ++writes;
     unsigned stride = gadget_channels ? gadget_channels.load() : 2;
+    const unsigned step = playback_recovery_step.load();
+    if (step == 1 && frames > 32) {
+        playback_tail = static_cast<const uint8_t*>(buffer) + 32 * stride * sizeof(int32_t);
+        playback_tail_frames = frames - 32;
+        playback_recovery_step = 2;
+        return 32;
+    }
+    if (step == 2 || step == 3) {
+        assert(buffer == playback_tail && frames == playback_tail_frames);
+        playback_recovery_step = step == 2 ? 3 : 0;
+        if (step == 2) return -EPIPE;
+    }
     auto* samples = static_cast<const int32_t*>(buffer);
     for (snd_pcm_uframes_t n = 0; n < frames; ++n) {
         const int32_t* frame = samples + stride * n;
@@ -147,6 +167,12 @@ static void input() {
     wait_for([&] { return usb.pull(frames.data(), 128); });
     for (unsigned n = 0; n < 128; ++n) assert(std::abs(frames[2 * n] - 0.5f) < 1e-6f && std::abs(frames[2 * n + 1] + 0.5f) < 1e-6f);
 
+    const auto reads_before_interrupts = reads.load();
+    capture_wait_error = -EINTR;
+    capture_read_error = -EINTR;
+    wait_for([&] { return !capture_wait_error && !capture_read_error && reads > reads_before_interrupts + 3; });
+    assert(usb.stats().xruns == 0 && pcm_opens == 1 && pcm_closes == 0);
+
     rate = 44100; // The host switched rate: reopen at the new one.
     wait_for([&] { return usb.rate() == 44100; });
     assert(pcm_opens == 2 && pcm_closes == 1);
@@ -190,6 +216,11 @@ static void output() {
     assert(output.opens == 1);
     wait_for([&] { usb.push(block.data(), 128); return signal_frames > 0; });
     assert(writes > 0 && wrong_frames == 0);
+
+    playback_wait_error = -EINTR;
+    playback_recovery_step = 1;
+    wait_for([&] { return !playback_wait_error && !playback_recovery_step; });
+    assert(usb.stats().xruns == 1 && playback_opens == 1 && playback_closes == 0);
 
     playback_rate = 44100; // A new rate: reopen, converting 1:1.
     wait_for([&] { return usb.rate() == 44100; });

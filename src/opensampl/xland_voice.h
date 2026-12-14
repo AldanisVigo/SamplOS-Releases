@@ -38,6 +38,7 @@ struct Voice {
     using Scheduler = opensampl_stream::WavMultiVoiceScheduler;
     struct Part {
         const Region* region = nullptr;
+        size_t sourceFrames = 0, cachedFrames = 0;
         double position = 0., step = 0.;
         float level = 0.f, velocity = 0.f, attack = 0.f, decay = 0.f, release = 0.f;
         float left = 0.f, right = 0.f;
@@ -79,27 +80,36 @@ struct Voice {
 
     void request(Part& part, uint64_t frame) noexcept {
         const auto block = frame / Scheduler::kFramesPerBlock;
-        if (part.lane < 0 || block == part.requestedBlock) return;
+        if (part.lane < 0 || frame >= part.sourceFrames || block == part.requestedBlock) return;
         stream->request(size_t(part.lane), frame);
         part.requestedBlock = block;
     }
 
+    void claim(Part& part, const Audio& audio, uint64_t frame) noexcept {
+        part.lane = stream->claim(audio.source, frame);
+        if (part.lane >= 0) part.requestedBlock = frame / Scheduler::kFramesPerBlock;
+    }
+
     bool readFrame(Part& part, const Audio& audio, size_t frame, float& left, float& right) noexcept {
-        if (frame < audio.cachedFrames()) {
-            left = audio.pcm[frame * audio.channels] * (1.f / 32768.f);
-            right = audio.pcm[frame * audio.channels + audio.channels - 1] * (1.f / 32768.f);
+        if (frame < part.cachedFrames) {
+            const size_t offset = frame * audio.channels;
+            left = audio.pcm[offset] * (1.f / 32768.f);
+            right = audio.pcm[offset + audio.channels - 1] * (1.f / 32768.f);
             return true;
         }
         if (!stream) return false;
         if (part.lease.slot < 0 || frame < part.lease.start || frame - part.lease.start >= part.lease.frames) {
             if (part.retry) { --part.retry; return false; }
             if (part.lease.slot >= 0) stream->release(part.lease);
-            if (part.lane < 0) part.lane = stream->claim(audio.source);
+            const bool claimed = part.lane < 0;
+            if (claimed) claim(part, audio, frame);
             part.lease = part.lane >= 0 ? stream->acquire(size_t(part.lane), frame, audio.source.get())
                                         : Scheduler::View{};
             if (part.lease.slot < 0) {
-                part.requestedBlock = UINT64_MAX;
-                request(part, frame);
+                if (!claimed) {
+                    part.requestedBlock = UINT64_MAX;
+                    request(part, frame);
+                }
                 part.retry = 31;
                 return false;
             }
@@ -107,8 +117,8 @@ struct Voice {
         const size_t offset = 2 * (frame - part.lease.start);
         left = part.lease.stereo[offset];
         right = part.lease.stereo[offset + 1];
-        if (frame + 1024 >= part.lease.start + part.lease.frames && frame + 1 < audio.frames())
-            request(part, part.lease.start + part.lease.frames);
+        const auto blockEnd = part.lease.start + part.lease.frames;
+        if (blockEnd - frame <= 1024) request(part, blockEnd);
         return true;
     }
 
@@ -133,10 +143,10 @@ struct Voice {
                 }
                 if (!part.region) continue;
                 const auto& audio = *part.region->audio;
-                if (stream && audio.frames() > audio.cachedFrames()) {
-                    part.lane = stream->claim(audio.source);
-                    request(part, audio.cachedFrames());
-                }
+                part.sourceFrames = audio.frames();
+                part.cachedFrames = audio.cachedFrames();
+                if (part.sourceFrames < 2) continue;
+                if (stream && part.sourceFrames > part.cachedFrames) claim(part, audio, part.cachedFrames);
                 part.step = part.region->rate / rate * std::exp2((note - part.region->root +
                     layer.pitch + part.region->tune * .01f) / 12.f);
             } else {
@@ -175,7 +185,7 @@ struct Voice {
             if (part.region) {
                 const auto& region = *part.region;
                 const auto& audio = *region.audio;
-                const auto frames = audio.frames();
+                const auto frames = part.sourceFrames;
                 const bool loop = region.loopEnd && !release && !layer.oneShot;
                 if (loop && part.position >= double(region.loopEnd))
                     part.position = double(region.loopStart) + std::fmod(part.position - region.loopStart,
@@ -187,7 +197,8 @@ struct Voice {
                 const float edge = std::min({1.f, float(part.position / 32.),
                     loop ? 1.f : float((frames - part.position) / 32.)});
                 float l0 = 0.f, r0 = 0.f, l1 = 0.f, r1 = 0.f;
-                if (readFrame(part, audio, at, l0, r0) && readFrame(part, audio, next, l1, r1)) {
+                if (readFrame(part, audio, at, l0, r0) &&
+                    (fraction == 0.f || readFrame(part, audio, next, l1, r1))) {
                     part.streamFade = std::min(1.f, part.streamFade + .03125f);
                     const float gain = edge * region.gain * .5f * part.streamFade;
                     l = (l0 + (l1 - l0) * fraction) * gain;

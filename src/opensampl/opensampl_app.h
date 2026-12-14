@@ -5,6 +5,7 @@
 #include "drivers/usb_mouse.h"
 #include "drivers/usb_host_session.h"
 #include "dsp/recorder.h"
+#include "dsp/stereo_frame_queue.h"
 #include "opensampl/arranger_input_fx.h"
 #include "opensampl/shared_fx_dynamics.h"
 #include "opensampl/project_preview_capture.h"
@@ -2009,16 +2010,15 @@ private:
     std::atomic<int64_t> arrangerCaptureEndTick {0}; // exclusive, zero for an unbounded take
     std::atomic<int> arrangerCaptureBpm {120};
     // SPSC ring: audio callback writes PCM, worker streams WAV to SD card.
-    static constexpr size_t streamCapacity = 1u << 19;
-    std::vector<int16_t> streamRing = std::vector<int16_t>(streamCapacity * 2);
-    std::atomic<uint64_t> streamWrite {0}, streamRead {0};
-    std::atomic<bool> streamRunning {false}, streamStop {false}, streamFailed {false};
+    dsp::StereoFrameQueue<int16_t> streamRing {1u << 19};
+    std::atomic<bool> streamStop {false}, streamFailed {false};
     std::thread streamThread;
     std::string streamPath;
-    std::atomic<uint64_t> streamWritten {0};
+    uint64_t streamWritten = 0; // Read by the service thread after joining the writer.
     bool startArrangerVocalTake();
     bool startStream();
     void finishStream();
+    bool requestCaptureStop() noexcept;
     std::vector<float> captureBuffer; // allocated once, written only by audio thread
     // Playlist edits occur on the UI/service thread. The audio callback only
     // reads immutable snapshots; never lock or allocate in render().

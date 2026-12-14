@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <thread>
-#include <vector>
 
 namespace opensampl_stream {
 class WavReadAheadWorker {
@@ -64,8 +63,6 @@ private:
     };
     void run() {
         uint64_t seen = 0;
-        std::vector<float> decoded;
-        decoded.reserve(kFramesPerBlock * 2);
         while (!stopping_.load(std::memory_order_acquire)) {
             const uint64_t current = sequence_.load(std::memory_order_acquire);
             if (current == seen) { std::this_thread::sleep_for(std::chrono::milliseconds(1)); continue; }
@@ -73,6 +70,7 @@ private:
             const uint64_t frame = requested_.load(std::memory_order_relaxed);
             if (frame >= source_.frames()) continue;
             const uint64_t blockStart = (frame / kFramesPerBlock) * kFramesPerBlock;
+            WavFrameReader reader(source_);
             for (uint64_t offset = 0; offset < 2 * kFramesPerBlock; offset += kFramesPerBlock) {
                 const uint64_t begin = blockStart + offset;
                 if (begin >= source_.frames()) break;
@@ -95,8 +93,7 @@ private:
                 }
                 if (!target) break; // All slots currently held by the consumer.
                 const size_t n = size_t(std::min<uint64_t>(kFramesPerBlock, source_.frames() - begin));
-                if (readFrames(source_, begin, n, decoded)) {
-                    std::copy(decoded.begin(), decoded.end(), target->data.begin());
+                if (reader.read(begin, n, target->data.data())) {
                     target->start = begin;
                     target->frames = n;
                     target->state.store(Ready, std::memory_order_release);

@@ -1220,6 +1220,12 @@ uint16_t u16(const unsigned char* p) { return uint16_t(p[0] | (unsigned(p[1]) <<
 uint32_t u32(const unsigned char* p) { return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24; }
 void put16(std::ostream& out, uint16_t n) { const char b[] = {char(n), char(n >> 8)}; out.write(b, 2); }
 void put32(std::ostream& out, uint32_t n) { put16(out, uint16_t(n)); put16(out, uint16_t(n >> 16)); }
+void writeStereoPcm16Header(std::ostream& out, uint32_t bytes) {
+    out.write("RIFF", 4); put32(out, bytes + 36); out.write("WAVEfmt ", 8);
+    put32(out, 16); put16(out, 1); put16(out, 2); put32(out, audio_rate);
+    put32(out, audio_rate * 4); put16(out, 4); put16(out, 16);
+    out.write("data", 4); put32(out, bytes);
+}
 }
 
 std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::File& file, bool previewPrefix, size_t frameLimit, unsigned maxSeconds) {
@@ -1543,6 +1549,7 @@ OpenSamplApp::~OpenSamplApp() {
 }
 
 bool OpenSamplApp::startArrangerVocalTake() {
+    if (captureState.load(std::memory_order_acquire) != 0) return false;
     int track = playlistTrack.load();
     if (!allowsAudio(arrangerTrackType(track))) {
         track = 0;
@@ -1595,50 +1602,43 @@ bool OpenSamplApp::startStream() {
     const juce::File dir = sdRoot().getChildFile("SamplOS/Recordings");
     if (!dir.createDirectory()) return false;
     streamPath = dir.getNonexistentChildFile("Recording", ".wav", true).getFullPathName().toStdString();
-    streamWrite.store(0); streamRead.store(0); streamWritten.store(0);
+    streamRing.reset();
+    streamWritten = 0;
     streamFailed.store(false); streamStop.store(false);
     // Open and reserve header before arming audio; never perform file I/O in render().
     auto out = std::make_shared<std::ofstream>(streamPath, std::ios::binary | std::ios::trunc);
     if (!*out) return false;
-    out->write("RIFF", 4); put32(*out, 36); out->write("WAVEfmt ", 8);
-    put32(*out, 16); put16(*out, 1); put16(*out, 2); put32(*out, audio_rate);
-    put32(*out, audio_rate * 4); put16(*out, 4); put16(*out, 16);
-    out->write("data", 4); put32(*out, 0);
+    writeStereoPcm16Header(*out, 0);
     if (!*out) return false;
-    streamRunning.store(true);
     streamThread = std::thread([this, out]() {
         std::vector<int16_t> chunk(8192 * 2);
         uint64_t written = 0;
         while (true) {
-            const auto read = streamRead.load(std::memory_order_relaxed);
-            const auto available = streamWrite.load(std::memory_order_acquire) - read;
-            if (!available) {
-                if (streamStop.load(std::memory_order_acquire)) break;
+            // Observe stop before checking the queue so the callback's final
+            // publication is visible before an empty queue ends the take.
+            const bool stopping = streamStop.load(std::memory_order_acquire);
+            const size_t frames = streamRing.pop(chunk.data(), chunk.size() / 2);
+            if (!frames) {
+                if (stopping) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
-            const size_t frames = size_t(std::min<uint64_t>(available, chunk.size()/2));
-            for (size_t i=0; i<frames; ++i) {
-                const size_t idx = size_t((read+i) % streamCapacity)*2;
-                chunk[i*2]=streamRing[idx]; chunk[i*2+1]=streamRing[idx+1];
+            // PCM16 stereo RIFF has a ~4GB limit.
+            if (written + frames > (uint64_t(UINT32_MAX) - 36) / 4) {
+                streamFailed.store(true);
+                break;
             }
             out->write(reinterpret_cast<const char*>(chunk.data()), std::streamsize(frames*4));
             if (!*out) { streamFailed.store(true); break; }
             written += frames;
-            streamRead.store(read+frames, std::memory_order_release);
-            streamWritten.store(written, std::memory_order_release);
-            // PCM16 stereo RIFF has a ~4GB limit; stop with explicit failure.
-            if (written > (uint64_t(UINT32_MAX)-36)/4) { streamFailed.store(true); break; }
         }
         if (!streamFailed.load() && written) {
-            const uint32_t bytes = uint32_t(written*4);
-            out->seekp(4); put32(*out, bytes+36);
-            out->seekp(40); put32(*out, bytes);
+            out->seekp(0);
+            writeStereoPcm16Header(*out, uint32_t(written * 4));
         }
-        out->flush();
-        if (!*out || !written) streamFailed.store(true);
         out->close();
-        streamRunning.store(false, std::memory_order_release);
+        if (!*out || !written) streamFailed.store(true);
+        streamWritten = written;
     });
     return true;
 }
@@ -1648,12 +1648,18 @@ void OpenSamplApp::finishStream() {
     if (streamThread.joinable()) streamThread.join();
 }
 
+bool OpenSamplApp::requestCaptureStop() noexcept {
+    int active = 1;
+    return captureState.compare_exchange_strong(active, 2, std::memory_order_release,
+                                                std::memory_order_relaxed);
+}
+
 void OpenSamplApp::saveRecording() {
     if (captureState.load(std::memory_order_acquire) != 3) return;
     const size_t frames = capturedFrames.load(std::memory_order_acquire);
     if (arrangerCapture.load(std::memory_order_acquire)) {
         finishStream();
-        const uint64_t streamed = streamWritten.load(std::memory_order_acquire);
+        const uint64_t streamed = streamWritten;
         if (streamFailed.load() || !streamed) { arrangerCapture.store(false); notice.store(2); return; }
         const int track = arrangerCaptureTrack.load();
         const int tempo = arrangerCaptureBpm.load();
@@ -1680,39 +1686,18 @@ void OpenSamplApp::saveRecording() {
     }
     if (!frames || frames > size_t(audio_rate) * 30) { notice.store(2); return; }
     const juce::File directory = sdRoot().getChildFile("SamplOS/Recordings");
-    if (!directory.createDirectory()) { arrangerCapture.store(false); notice.store(2); return; }
+    if (!directory.createDirectory()) { notice.store(2); return; }
     const auto file = directory.getNonexistentChildFile("Recording", ".wav", true);
     std::ofstream out(file.getFullPathName().toStdString(), std::ios::binary | std::ios::trunc);
-    if (!out || frames > (std::numeric_limits<uint32_t>::max() - 44u) / 4u) { arrangerCapture.store(false); notice.store(2); return; }
-    const uint32_t bytes = uint32_t(frames * 4);
-    out.write("RIFF", 4); put32(out, bytes + 36); out.write("WAVEfmt ", 8);
-    put32(out, 16); put16(out, 1); put16(out, 2); put32(out, audio_rate);
-    put32(out, audio_rate * 4); put16(out, 4); put16(out, 16);
-    out.write("data", 4); put32(out, bytes);
+    if (!out || frames > (std::numeric_limits<uint32_t>::max() - 44u) / 4u) { notice.store(2); return; }
+    writeStereoPcm16Header(out, uint32_t(frames * 4));
     for (size_t i = 0; i < frames * 2; ++i) {
         const float v = std::clamp(captureBuffer[i], -1.0f, 1.0f);
         put16(out, uint16_t(int16_t(std::lrint(v * 32767.0f))));
     }
     out.close();
-    if (out.good()) {
-        if (arrangerCapture.exchange(false, std::memory_order_acq_rel)) {
-            const int track = arrangerCaptureTrack.load();
-            const int tempo = arrangerCaptureBpm.load();
-            const int64_t length = std::max<int64_t>(1, int64_t(std::llround(
-                double(frames) * double(tempo) * 1024.0 / (60.0 * double(audio_rate)))));
-            opensampl_playlist::Clip clip;
-            clip.kind = opensampl_playlist::Kind::Audio;
-            clip.track = track;
-            clip.source = file.getFullPathName().toStdString();
-            clip.position = arrangerCaptureTick.load();
-            clip.length = length;
-            clip.sourceLength = length;
-            clip.loopLength = length;
-            const auto id = playlist.add(std::move(clip));
-            if (id) { playlistSelected.store(id); publishPlaylist(); page.store(7); notice.store(1); }
-            else notice.store(2);
-        } else { scanBrowser(); notice.store(1); }
-    } else { arrangerCapture.store(false); notice.store(2); }
+    if (out.good()) { scanBrowser(); notice.store(1); }
+    else notice.store(2);
 }
 
 void OpenSamplApp::releaseArrangerPadTimeFx(Voice& voice) noexcept {
@@ -2630,14 +2615,52 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool externalMixerFx = externalKnobFx.active(externalMasterInserts);
     const auto externalTracks = externalKnobFx.rackState();
     const bool transportPlaying = playing.load(std::memory_order_relaxed);
-    const auto bindTrackInsert = [&](size_t channel, size_t fx, int type) {
-        auto& chain = arrangerChannelFx[channel];
-        chain.transportPlaying = transportPlaying;
-        const auto plugin = externalKnobFx.rackInsert(externalTracks.get(), channel, fx, type);
-        chain.setExternalInsert(fx, plugin);
-        if (plugin.process) {
-            chain.slots[fx].mix = std::clamp(arrangerChannelFxMix[channel][fx].load(std::memory_order_relaxed), 0.f, 1.f);
-            chain.slots[fx].bypass = arrangerChannelFxBypass[channel][fx].load(std::memory_order_relaxed);
+    // Both playback engines and the input use the same insert controls.
+    using InsertType = opensampl_input_fx::Type;
+    const auto snapshotInsert = [&](opensampl_input_fx::Slot& slot, size_t ch, size_t fx,
+                                    const std::atomic<float>& amount, const std::atomic<float>& mix,
+                                    const std::atomic<bool>& bypass) {
+        if (slot.type == InsertType::Eq6)
+            for (size_t k = 0; k < slot.eq6.size(); ++k)
+                slot.eq6[k] = arrangerEq6Params[ch][fx][k].load(std::memory_order_relaxed);
+        slot.amount = std::clamp(amount.load(std::memory_order_relaxed), 0.f, 1.f);
+        slot.mix = std::clamp(mix.load(std::memory_order_relaxed), 0.f, 1.f);
+        slot.bypass = bypass.load(std::memory_order_relaxed);
+        if (opensampl_fx::isAdvancedArrangerEffect(int(slot.type)))
+            for (size_t p = 0; p < slot.advanced.size(); ++p)
+                slot.advanced[p] = arrangerAdvancedParams[ch][fx][p].load(std::memory_order_relaxed);
+        if (slot.type == InsertType::Compressor) {
+            const auto& cp = arrangerCompressorParams[ch][fx];
+            slot.ratio = 1.f + cp[0].load(std::memory_order_relaxed) * 19.f;
+            slot.kneeDb = cp[1].load(std::memory_order_relaxed) * 18.f;
+            slot.makeup = std::pow(10.f, cp[2].load(std::memory_order_relaxed) * 24.f / 20.f);
+            slot.attackMs = 1.f + cp[3].load(std::memory_order_relaxed) * 99.f;
+            slot.releaseMs = 20.f + cp[4].load(std::memory_order_relaxed) * 780.f;
+        } else if (slot.type == InsertType::Delay || slot.type == InsertType::Reverb || slot.type == InsertType::DeEsser) {
+            for (size_t param = 0; param < slot.timeExtra.size(); ++param)
+                slot.timeExtra[param] = arrangerTimeFxParams[ch][fx][param].load(std::memory_order_relaxed);
+        } else if (slot.type == InsertType::PitchCorrection) {
+            for (size_t param = 0; param < slot.pitchControls.size(); ++param)
+                slot.pitchControls[param] = arrangerPitchParams[ch][fx][param].load(std::memory_order_relaxed);
+        }
+    };
+    const auto snapshotChannelInserts = [&] {
+        for (size_t ch = 0; ch < arrangerChannelFx.size(); ++ch) {
+            if (ch == 33) continue; // The input has its own chain.
+            auto& chain = arrangerChannelFx[ch];
+            chain.transportPlaying = transportPlaying;
+            for (size_t fx = 0; fx < chain.slots.size(); ++fx) {
+                auto& slot = chain.slots[fx];
+                const int type = arrangerChannelFxType[ch][fx].load(std::memory_order_relaxed);
+                slot.type = static_cast<InsertType>(opensampl_fx::normalizeArrangerEffect(type));
+                opensampl_input_fx::ExternalFrameInsert plugin;
+                if (ch < external::ExternalFx::trackCount && type && slot.type == InsertType::Off)
+                    plugin = externalKnobFx.rackInsert(externalTracks.get(), ch, fx, type);
+                chain.setExternalInsert(fx, plugin);
+                if (slot.type != InsertType::Off || plugin.process)
+                    snapshotInsert(slot, ch, fx, arrangerChannelFxAmount[ch][fx],
+                                   arrangerChannelFxMix[ch][fx], arrangerChannelFxBypass[ch][fx]);
+            }
         }
     };
     // Exclusive ownership boundary: typed arrangement OR legacy sampler.
@@ -2654,38 +2677,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             }
             mixFxStopped = false;
         }
-        // Snapshot channel controls on the audio thread before typed rendering.
-        // The exclusive path returns before the legacy snapshot loop below.
-        for (size_t ch=0; ch<arrangerChannelFx.size(); ++ch) for (size_t fx=0; fx<inputSlotCount; ++fx) {
-            if (ch == 33) continue;
-            auto& slot=arrangerChannelFx[ch].slots[fx];
-            const int type = arrangerChannelFxType[ch][fx].load(std::memory_order_relaxed);
-            if (ch < external::ExternalFx::trackCount) bindTrackInsert(ch, fx, type);
-            slot.type=static_cast<opensampl_input_fx::Type>(opensampl_fx::normalizeArrangerEffect(type));
-            if (slot.type == opensampl_input_fx::Type::Off) continue;
-            if (slot.type == opensampl_input_fx::Type::Eq6)
-                for (size_t k=0;k<20;++k) slot.eq6[k]=arrangerEq6Params[ch][fx][k].load(std::memory_order_relaxed);
-            slot.amount=std::clamp(arrangerChannelFxAmount[ch][fx].load(std::memory_order_relaxed),0.f,1.f);
-            slot.mix=std::clamp(arrangerChannelFxMix[ch][fx].load(std::memory_order_relaxed),0.f,1.f);
-            slot.bypass=arrangerChannelFxBypass[ch][fx].load(std::memory_order_relaxed);
-            if (opensampl_fx::isAdvancedArrangerEffect(int(slot.type)))
-                for (size_t p = 0; p < slot.advanced.size(); ++p)
-                    slot.advanced[p] = arrangerAdvancedParams[ch][fx][p].load(std::memory_order_relaxed);
-        if (slot.type == opensampl_input_fx::Type::Compressor) {
-            const auto& cp = arrangerCompressorParams[ch][fx];
-            slot.ratio = 1.f + cp[0].load(std::memory_order_relaxed) * 19.f;
-            slot.kneeDb = cp[1].load(std::memory_order_relaxed) * 18.f;
-            slot.makeup = std::pow(10.f, cp[2].load(std::memory_order_relaxed) * 24.f / 20.f);
-            slot.attackMs = 1.f + cp[3].load(std::memory_order_relaxed) * 99.f;
-            slot.releaseMs = 20.f + cp[4].load(std::memory_order_relaxed) * 780.f;
-        } else if (slot.type == opensampl_input_fx::Type::Delay || slot.type == opensampl_input_fx::Type::Reverb || slot.type == opensampl_input_fx::Type::DeEsser) {
-            for (size_t param=0; param<3; ++param)
-                slot.timeExtra[param] = arrangerTimeFxParams[ch][fx][param].load(std::memory_order_relaxed);
-        } else if (slot.type == opensampl_input_fx::Type::PitchCorrection) {
-            for (size_t param = 0; param < slot.pitchControls.size(); ++param)
-                slot.pitchControls[param] = arrangerPitchParams[ch][fx][param].load(std::memory_order_relaxed);
-        }
-        }
+        snapshotChannelInserts();
         recordStage(1, 0); // typed setup / channel snapshots
         const float effectTempo = float(bpm.load(std::memory_order_relaxed));
         for (auto& chain : arrangerChannelFx) chain.tempo = effectTempo;
@@ -3019,6 +3011,12 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     // previous callback has finished writing. Never reset the buffer mid-callback.
     if (capture == 2) captureState.store(3, std::memory_order_release);
     bool capturing = capture == 1;
+    const bool captureArrangerForBlock = capturing && arrangerCapture.load(std::memory_order_relaxed);
+    size_t takeFrames = capturing ? capturedFrames.load(std::memory_order_relaxed) : 0;
+    const size_t padTakeLimit = std::min(captureBuffer.size() / 2, size_t(audio_rate) * 30);
+    std::array<int16_t, audio_frames * 2> streamBlock;
+    size_t streamFrames = 0;
+    bool padTakeFinished = false;
     // Compact only once per audio block, not once per output sample. Voices
     // triggered during the block append to the same dense list in startVoice().
     unsigned survivingVoices = 0;
@@ -3296,63 +3294,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
     }
     // Snapshot UI-owned atomics once per buffer. DSP state never crosses threads.
-    for (size_t fx=0; fx<arrangerInputFx.slots.size(); ++fx) {
-        auto& slot=arrangerInputFx.slots[fx];
-        slot.type=static_cast<opensampl_input_fx::Type>(opensampl_fx::normalizeArrangerEffect(arrangerInputFxType[fx].load(std::memory_order_relaxed)));
-        if (slot.type == opensampl_input_fx::Type::Off) continue;
-        if (slot.type == opensampl_input_fx::Type::Eq6)
-            for (size_t k=0;k<20;++k) slot.eq6[k]=arrangerEq6Params[33][fx][k].load(std::memory_order_relaxed);
-        slot.amount=std::clamp(arrangerInputFxAmount[fx].load(std::memory_order_relaxed),0.f,1.f);
-        slot.mix=std::clamp(arrangerInputFxMix[fx].load(std::memory_order_relaxed),0.f,1.f);
-        slot.bypass=arrangerInputFxBypass[fx].load(std::memory_order_relaxed);
-        if (opensampl_fx::isAdvancedArrangerEffect(int(slot.type)))
-            for (size_t p = 0; p < slot.advanced.size(); ++p)
-                slot.advanced[p] = arrangerAdvancedParams[33][fx][p].load(std::memory_order_relaxed);
-        if (slot.type == opensampl_input_fx::Type::Compressor) {
-            const auto& cp = arrangerCompressorParams[33][fx];
-            slot.ratio = 1.f + cp[0].load(std::memory_order_relaxed) * 19.f;
-            slot.kneeDb = cp[1].load(std::memory_order_relaxed) * 18.f;
-            slot.makeup = std::pow(10.f, cp[2].load(std::memory_order_relaxed) * 24.f / 20.f);
-            slot.attackMs = 1.f + cp[3].load(std::memory_order_relaxed) * 99.f;
-            slot.releaseMs = 20.f + cp[4].load(std::memory_order_relaxed) * 780.f;
-        } else if (slot.type == opensampl_input_fx::Type::Delay || slot.type == opensampl_input_fx::Type::Reverb || slot.type == opensampl_input_fx::Type::DeEsser) {
-            for (size_t param=0; param<3; ++param)
-                slot.timeExtra[param] = arrangerTimeFxParams[33][fx][param].load(std::memory_order_relaxed);
-        } else if (slot.type == opensampl_input_fx::Type::PitchCorrection) {
-            for (size_t param = 0; param < slot.pitchControls.size(); ++param)
-                slot.pitchControls[param] = arrangerPitchParams[33][fx][param].load(std::memory_order_relaxed);
-        }
+    for (size_t fx = 0; fx < arrangerInputFx.slots.size(); ++fx) {
+        auto& slot = arrangerInputFx.slots[fx];
+        const int type = arrangerInputFxType[fx].load(std::memory_order_relaxed);
+        slot.type = static_cast<InsertType>(opensampl_fx::normalizeArrangerEffect(type));
+        if (slot.type != InsertType::Off)
+            snapshotInsert(slot, 33, fx, arrangerInputFxAmount[fx], arrangerInputFxMix[fx], arrangerInputFxBypass[fx]);
     }
-    for (size_t ch=0;ch<arrangerChannelFx.size();++ch) for (size_t fx=0;fx<inputSlotCount;++fx) {
-        if (ch == 33) continue;
-        auto& slot=arrangerChannelFx[ch].slots[fx];
-        const int type = arrangerChannelFxType[ch][fx].load(std::memory_order_relaxed);
-        if (ch < external::ExternalFx::trackCount) bindTrackInsert(ch, fx, type);
-        slot.type=static_cast<opensampl_input_fx::Type>(opensampl_fx::normalizeArrangerEffect(type));
-        if (slot.type == opensampl_input_fx::Type::Off) continue;
-        if (slot.type == opensampl_input_fx::Type::Eq6)
-            for (size_t k=0;k<20;++k) slot.eq6[k]=arrangerEq6Params[ch][fx][k].load(std::memory_order_relaxed);
-        slot.amount=std::clamp(arrangerChannelFxAmount[ch][fx].load(std::memory_order_relaxed),0.f,1.f);
-        slot.mix=std::clamp(arrangerChannelFxMix[ch][fx].load(std::memory_order_relaxed),0.f,1.f);
-        slot.bypass=arrangerChannelFxBypass[ch][fx].load(std::memory_order_relaxed);
-            if (opensampl_fx::isAdvancedArrangerEffect(int(slot.type)))
-                for (size_t p = 0; p < slot.advanced.size(); ++p)
-                    slot.advanced[p] = arrangerAdvancedParams[ch][fx][p].load(std::memory_order_relaxed);
-        if (slot.type == opensampl_input_fx::Type::Compressor) {
-            const auto& cp = arrangerCompressorParams[ch][fx];
-            slot.ratio = 1.f + cp[0].load(std::memory_order_relaxed) * 19.f;
-            slot.kneeDb = cp[1].load(std::memory_order_relaxed) * 18.f;
-            slot.makeup = std::pow(10.f, cp[2].load(std::memory_order_relaxed) * 24.f / 20.f);
-            slot.attackMs = 1.f + cp[3].load(std::memory_order_relaxed) * 99.f;
-            slot.releaseMs = 20.f + cp[4].load(std::memory_order_relaxed) * 780.f;
-        } else if (slot.type == opensampl_input_fx::Type::Delay || slot.type == opensampl_input_fx::Type::Reverb || slot.type == opensampl_input_fx::Type::DeEsser) {
-            for (size_t param=0; param<3; ++param)
-                slot.timeExtra[param] = arrangerTimeFxParams[ch][fx][param].load(std::memory_order_relaxed);
-        } else if (slot.type == opensampl_input_fx::Type::PitchCorrection) {
-            for (size_t param = 0; param < slot.pitchControls.size(); ++param)
-                slot.pitchControls[param] = arrangerPitchParams[ch][fx][param].load(std::memory_order_relaxed);
-        }
-    }
+    snapshotChannelInserts();
     ++instrumentMixerBlock;
     const bool followMidiClock = midiClockEnabled.load(std::memory_order_acquire) && !exportForBlock;
     const auto clockSample = followMidiClock ? midiClock.read() : opensampl_midi_link::ClockSnapshot{};
@@ -3947,12 +3896,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         output[2 * frame] = int32_t(std::clamp(outL, -outputCeiling, outputCeiling) * 2147483647.0f);
         output[2 * frame + 1] = int32_t(std::clamp(outR, -outputCeiling, outputCeiling) * 2147483647.0f);
     };
+    const bool analyzeInput = arrangerInputFx.visualizedSlot >= 0 &&
+        showsSpectrum(int(arrangerInputFx.slots[size_t(arrangerInputFx.visualizedSlot)].type));
+    const bool processInputSignal = processInputFx || analyzeInput || captureArrangerForBlock;
+    const bool useInput = processInputSignal || capturing || processLooper;
     for (unsigned frame = 0; frame < audio_frames; ++frame) {
         if (liveOut) midiNoteOutput.releaseLiveDue(liveBase + frame, outputTime(frame));
-        // Process exactly once per input frame, independent of monitor enable.
-        // The capture path can choose the raw ADC samples or the processed signal.
         int32_t inputL = 0, inputR = 0;
-        switch (inputSource) {
+        if (useInput) switch (inputSource) {
             case ArrangerInputSource::Line:
                 inputL = input[2 * frame];
                 inputR = input[2 * frame + 1];
@@ -3979,48 +3930,35 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 break;
             default: break;
         }
-        const auto captureFrame = opensampl_input_capture::process(
-            inputL,inputR,
-            inputGainForBlock,
-            recordWetForBlock,
-            arrangerInputFx,float(audio_rate),processInputFx,true);
-        if (arrangerInputFx.visualizedSlot >= 0 &&
-            showsSpectrum(int(arrangerInputFx.slots[size_t(arrangerInputFx.visualizedSlot)].type))) {
-            eqAnalyzerAudio[eqAnalyzerCursor & (eqAnalyzerSize-1)].store(.5f*(captureFrame.monitorL+captureFrame.monitorR),std::memory_order_relaxed);
+        // A single DSP pass supplies monitoring, the analyzer and wet recording.
+        const auto captureFrame = processInputSignal ? opensampl_input_capture::process(
+            inputL, inputR, inputGainForBlock, captureArrangerForBlock && recordWetForBlock,
+            arrangerInputFx, float(audio_rate), processInputFx, true) : opensampl_input_capture::Frame{};
+        if (analyzeInput) {
+            eqAnalyzerAudio[eqAnalyzerCursor & (eqAnalyzerSize - 1)].store(
+                .5f * (captureFrame.monitorL + captureFrame.monitorR), std::memory_order_relaxed);
             ++eqAnalyzerCursor;
-            eqAnalyzerWrite.store(eqAnalyzerCursor,std::memory_order_release);
         }
         const float processedInputL = captureFrame.monitorL;
         const float processedInputR = captureFrame.monitorR;
-        const int16_t recordL = captureFrame.recordL;
-        const int16_t recordR = captureFrame.recordR;
 
-        if (capturing && (!arrangerCapture.load(std::memory_order_relaxed) ||
-                          (arrangerVocalPositioned.load(std::memory_order_acquire) &&
-                           playing.load(std::memory_order_relaxed) &&
-                           sequenceRecordReady.load(std::memory_order_acquire)))) {
-            if (arrangerCapture.load(std::memory_order_relaxed)) {
-                const uint64_t write = streamWrite.load(std::memory_order_relaxed);
-                const uint64_t read = streamRead.load(std::memory_order_acquire);
-                if (streamFailed.load(std::memory_order_relaxed) || write-read >= streamCapacity) {
-                    streamFailed.store(true, std::memory_order_release);
-                    captureState.store(3, std::memory_order_release);
-                } else {
-                    if (write == 0)
+        if (capturing) {
+            if (captureArrangerForBlock) {
+                if (arrangerVocalPositioned.load(std::memory_order_acquire) &&
+                    playing.load(std::memory_order_relaxed) && sequenceRecordReady.load(std::memory_order_acquire)) {
+                    if (takeFrames == 0 && streamFrames == 0)
                         arrangerCaptureTick.store(midiAbsoluteTick.load(std::memory_order_relaxed));
-                    const size_t idx = size_t(write % streamCapacity)*2;
-                    streamRing[idx] = recordL;
-                    streamRing[idx+1] = recordR;
-                    streamWrite.store(write+1, std::memory_order_release);
+                    streamBlock[streamFrames * 2] = captureFrame.recordL;
+                    streamBlock[streamFrames * 2 + 1] = captureFrame.recordR;
+                    ++streamFrames;
                 }
+            } else if (takeFrames < padTakeLimit) {
+                captureBuffer[takeFrames * 2] = float(double(inputL) / 2147483648.0);
+                captureBuffer[takeFrames * 2 + 1] = float(double(inputR) / 2147483648.0);
+                capturedFrames.store(++takeFrames, std::memory_order_relaxed);
             } else {
-            const size_t at = capturedFrames.load(std::memory_order_relaxed);
-            const size_t limit = std::min(captureBuffer.size() / 2, size_t(audio_rate) * 30);
-            if (at < limit) {
-                captureBuffer[2*at] = float(double(inputL) / 2147483648.0);
-                captureBuffer[2*at+1] = float(double(inputR) / 2147483648.0);
-                capturedFrames.store(at + 1, std::memory_order_relaxed);
-            } else captureState.store(3, std::memory_order_release);
+                capturing = false;
+                padTakeFinished = true;
             }
         }
         const bool running = playing.load(std::memory_order_relaxed) &&
@@ -4484,14 +4422,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     updateTiming();
                     beatFramesLeft = 0.0;
                         }
-                const bool vocalTake = capturing && arrangerCapture.load(std::memory_order_relaxed);
+                const bool vocalTake = capturing && captureArrangerForBlock;
                 const int64_t nextAbsoluteTick = midiAbsoluteTick.load(std::memory_order_relaxed) + 1;
                 const int64_t vocalEnd = vocalTake ? arrangerCaptureEndTick.load(std::memory_order_relaxed) : 0;
                 if (vocalEnd > 0 && nextAbsoluteTick >= vocalEnd) {
                     // A WAV is linear. Close it at the boundary and let the transport loop.
                     capturing = false;
-                    int active = 1;
-                    captureState.compare_exchange_strong(active, 2, std::memory_order_release, std::memory_order_relaxed);
+                    requestCaptureStop();
                 }
                 if (!exportForBlock && playlistModeForBlock &&
                     arrangerLoopEnabled.load(std::memory_order_relaxed) &&
@@ -4609,6 +4546,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 continue;
             }
             const auto& slot = slots[pad];
+            const double stretch = voice.chop ? 1.0 : sound ? sound->stretch : control.stretch;
             const double ageSeconds = voice.age / double(audio_rate);
             const float basePan = (useSavedMixer ? sound->pan : control.pan) + voice.notePan;
             // A live voice can follow edits to its own kit. Once another
@@ -4749,9 +4687,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const float onset = liveOnset && !voice.nativeKeygroup ?
                     opensampl_sample_pad::liveOnsetGain(ageSeconds, attack) : 1.f;
                 const double remaining = voice.reverse ? (voice.position - double(voice.begin)) : (double(voice.end) - voice.position);
-                const double remainingSeconds = remaining / std::max(0.0001, voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : control.stretch)) / double(audio_rate);
                 const float release = sound ? sound->release : control.release;
-                const float tail = opensampl_sample_pad::releaseTail(remainingSeconds, release,
+                const float tail = opensampl_sample_pad::releaseTail(remaining,
+                    std::max(.0001, voice.increment * stretch), audio_rate, release,
                     zoneLoop || (!voice.chop && (sound ? sound->loop : control.loop)));
                 const float fadeIn = sound ? sound->fadeIn : control.fadeIn;
                 const float fadeOut = sound ? sound->fadeOut : control.fadeOut;
@@ -5135,7 +5073,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (voice.instrument || sourceEnded) continue;
             if (voice.glideFrames)
                 voice.increment = --voice.glideFrames ? voice.increment * voice.glideFactor : voice.glideTarget;
-            double speed = voice.increment * double(voice.chop ? 1.f : sound ? sound->stretch : slot.stretch.load(std::memory_order_relaxed));
+            double speed = voice.increment * stretch;
             if (modTarget == opensampl_sample_lfo::Pitch && modulation != 0.f)
                 speed *= std::exp2(double(modulation) / 12.);
             if (voice.nativeKeygroup) speed *= voice.keygroupBend;
@@ -5627,6 +5565,17 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         } else {
             writeMasterFrame(frame, left, right, loopClickSignal);
         }
+    }
+    if (analyzeInput) eqAnalyzerWrite.store(eqAnalyzerCursor, std::memory_order_release);
+    if (captureArrangerForBlock) {
+        if (streamFailed.load(std::memory_order_relaxed) || !streamRing.push(streamBlock.data(), streamFrames)) {
+            streamFailed.store(true, std::memory_order_release);
+            captureState.store(3, std::memory_order_release);
+        } else {
+            capturedFrames.store(takeFrames + streamFrames, std::memory_order_relaxed);
+        }
+    } else if (padTakeFinished) {
+        captureState.store(3, std::memory_order_release);
     }
     if (externalMasterFx) {
         external::ExternalFx::setEffectTransport(externalBlockTransport);
@@ -8353,7 +8302,7 @@ void OpenSamplApp::stopSequencerTransport() {
     flexerLastRecordTick = -1;
     flexerActiveRecordingPad = -1;
     flexerPerformanceRecording = false;
-    if (arrangerCapture.load() && captureState.load() == 1) captureState.store(2, std::memory_order_release);
+    if (arrangerCapture.load()) requestCaptureStop();
     playing.store(false);
     recording.store(false);
     routedInputTake.store(0, std::memory_order_release);
@@ -9290,8 +9239,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         if (arrangerMixerOpen.load() && is_button(event.input, SurfaceButton::Stop)) {
             if (event.input.pressed) {
-                if (arrangerCapture.load() && captureState.load() == 1)
-                    captureState.store(2, std::memory_order_release);
+                if (arrangerCapture.load()) requestCaptureStop();
                 extendMixerAutomationTake(midiAbsoluteTick.load());
                 playing.store(false);
                 recording.store(false);
@@ -11885,7 +11833,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::SampleRecord)) {
         if (page.load() == 7) {
             if (arrangerCapture.load()) {
-                if (captureState.load() == 1) captureState.store(2, std::memory_order_release);
+                requestCaptureStop();
                 arrangerVocalStartTick.store(-1, std::memory_order_release);
                 playing.store(false);
                 stopGeneration.fetch_add(1, std::memory_order_release);
@@ -12024,8 +11972,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         else if (page.load() == 5) browserOpenOrLoad();
         else if (page.load() == 6) {
-            if (captureState.load() == 1) captureState.store(2, std::memory_order_release);
-            else if (captureState.load() == 0) { capturedFrames.store(0); captureState.store(1, std::memory_order_release); }
+            const int state = captureState.load(std::memory_order_acquire);
+            if (state == 1) requestCaptureStop();
+            else if (state == 0) { capturedFrames.store(0); captureState.store(1, std::memory_order_release); }
         }
         else if (page.load() == 3) {
             if (arrangerMixerOpen.load()) return;
@@ -21467,7 +21416,7 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
     }
     if (action == "os-capture") {
         if (argument == "start") { if (captureState.load() != 0) return "ERR capture busy"; capturedFrames.store(0); captureState.store(1, std::memory_order_release); return "OK capture started"; }
-        if (argument == "stop") { if (captureState.load() != 1) return "ERR not recording"; captureState.store(2, std::memory_order_release); return "OK saving pending"; }
+        if (argument == "stop") return requestCaptureStop() ? "OK saving pending" : "ERR not recording";
         return "ERR capture start|stop";
     }
     if (action == "os-song") { if (argument == "on") songMode.store(true); else if (argument == "off") songMode.store(false); else return "ERR song on|off"; return "OK song"; }

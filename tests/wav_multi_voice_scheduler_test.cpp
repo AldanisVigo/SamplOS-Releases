@@ -41,6 +41,21 @@ int main() {
         assert(view.stereo[0] == float(v == 1 ? int16_t(-int(frame)) : int16_t(frame))/32768.0f);
         scheduler.release(view);
     }
+
+    const auto dynamic = std::make_shared<const WavDescriptor>(other);
+    constexpr uint64_t firstFrame = 18000;
+    const int lane = scheduler.claim(dynamic, firstFrame);
+    assert(lane >= 0);
+    WavMultiVoiceScheduler::View view;
+    for (int retry = 0; retry < 1000 && !view.stereo; ++retry) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        view = scheduler.acquire(size_t(lane), firstFrame, dynamic.get());
+    }
+    assert(view.stereo && view.stereo[0] == -float(firstFrame) / 32768.0f);
+    assert(!scheduler.acquire(size_t(lane), 0, dynamic.get()).stereo);
+    scheduler.release(view);
+    scheduler.unclaim(lane);
+
     scheduler.stop();
     std::remove(path);
     std::remove(otherPath);

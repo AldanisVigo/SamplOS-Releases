@@ -29,4 +29,16 @@ int main() {
     l=.4f; r=-.2f;
     limiter.processPrepared(l,r,48000);
     assert(l==.4f && r==-.2f);
+
+    InsertChain<1> delay;
+    delay.slots[0] = {Type::Delay, false, 1.f, 1.f};
+    delay.slots[0].timeExtra[1] = 1.f;
+    delay.updateEqCoefficients(48000);
+    const int leftDelay = int((.020f + .320f) * 48000);
+    for (int frame = 0; frame <= int(State::length); ++frame) {
+        l = r = frame == 0 ? 1.f : 0.f;
+        delay.processPrepared(l, r, 48000);
+        assert(l == (frame == leftDelay ? 1.f : 0.f));
+        assert(r == (frame == int(State::length) ? 1.f : 0.f));
+    }
 }

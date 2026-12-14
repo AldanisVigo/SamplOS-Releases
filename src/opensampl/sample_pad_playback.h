@@ -15,8 +15,12 @@ inline float envelopeLevel(double seconds, float attack, float decay, float sust
 inline float liveOnsetGain(double seconds, float attack) noexcept {
     return attack > 0.f ? 1.f : std::min(1.f, float(seconds / .00035));
 }
-inline float releaseTail(double remainingSeconds, float release, bool loop) noexcept {
-    return loop || release <= 0.f ? 1.f : std::clamp(float(remainingSeconds / release), 0.f, 1.f);
+inline float releaseTail(double remainingSourceFrames, double step, double outputRate,
+                         float release, bool loop) noexcept {
+    if (loop || release <= 0.f) return 1.f;
+    const double releaseSourceFrames = step * outputRate * release;
+    if (remainingSourceFrames >= releaseSourceFrames) return 1.f;
+    return std::max(0.f, float(remainingSourceFrames / releaseSourceFrames));
 }
 inline float fadeGain(double elapsed, double length, float in, float out) noexcept {
     if (length <= 0.) return 1.f;

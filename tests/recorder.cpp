@@ -186,6 +186,14 @@ static void ring() {
     assert(frames.push(block.data(), 1) == 0 && frames.overflows == 1); // Full ring drops the newest.
     frames.flush();
     assert(!frames.pull(out.data(), 4, 4) && frames.buffered() == 0);
+
+    // Advance to slot 14, then push and pull a stereo block across the wrap.
+    assert(frames.push(block.data(), 6) == 6);
+    assert(frames.pull(out.data(), 4, 4));
+    assert(frames.pull(out.data(), 2, 4));
+    assert(frames.push(block.data(), 4) == 4);
+    assert(frames.pull(out.data(), 4, 4));
+    assert(std::equal(out.begin(), out.end(), block.begin()) && frames.buffered() == 0);
 }
 
 static void recorder() {

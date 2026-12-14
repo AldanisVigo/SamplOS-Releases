@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "drivers/usb_audio.h"
+#include "drivers/pcm_recovery.h"
 #include "drivers/platform.h"
 #include <alsa/asoundlib.h>
 #include <pthread.h>
@@ -10,6 +11,7 @@
 #include <cstring>
 #include <sstream>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -20,6 +22,40 @@ struct Stream {
     unsigned rate = 0, channels = 0, width = 0;
     snd_pcm_uframes_t period = 0;
 };
+
+constexpr unsigned playback_chunk_frames = 32;
+using UsbPlaybackChunk = std::array<float, UsbAudioOutput::channels * playback_chunk_frames>;
+
+// A period from the ring, converted to the PCM's rate and sample format.
+// Stereo and mono devices only need the two mix channels in the sinc filter.
+template <unsigned Channels, class Ring>
+void render_period(SincResampler<Channels>& resampler, Ring& ring, UsbPlaybackChunk& chunk,
+                   std::vector<float>& staged, std::vector<uint8_t>& raw, const Stream& playback) {
+    const auto samples = Channels * playback.period;
+    while (staged.size() < samples) {
+        ring.pull(chunk.data(), playback_chunk_frames, UsbAudioOutput::prime_frames);
+        for (unsigned n = 0; n < playback_chunk_frames; ++n)
+            resampler.feed(chunk.data() + UsbAudioOutput::channels * n,
+                           [&](const float* frame) { staged.insert(staged.end(), frame, frame + Channels); });
+    }
+    if (std::all_of(staged.begin(), staged.begin() + samples, [](float sample) { return sample == 0.f; })) {
+        std::fill(raw.begin(), raw.end(), uint8_t{0});
+    } else {
+        const unsigned carried = std::min(playback.channels, Channels);
+        const unsigned frame_bytes = playback.channels * playback.width;
+        for (snd_pcm_uframes_t frame = 0; frame < playback.period; ++frame) {
+            const float* in = staged.data() + Channels * frame;
+            uint8_t* bytes = raw.data() + frame * frame_bytes;
+            if (playback.channels == 1) {
+                pcm_store(0.5f * (in[0] + in[1]), bytes, playback.width);
+                continue;
+            }
+            for (unsigned channel = 0; channel < playback.channels; ++channel)
+                pcm_store(channel < carried ? in[channel] : 0.0f, bytes + channel * playback.width, playback.width);
+        }
+    }
+    staged.erase(staged.begin(), staged.begin() + samples);
+}
 
 // Opens one direction of the gadget, or any PCM, at the computer's rate, or
 // at `fallback` when there is no rate control. The gadget offers exactly one
@@ -192,10 +228,10 @@ void UsbAudioInput::run(std::string requested) {
         if (!capture.pcm) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
         int ready = snd_pcm_wait(capture.pcm, 50);
         snd_pcm_sframes_t count = ready < 0 ? ready : snd_pcm_readi(capture.pcm, raw.data(), capture.period);
-        if (count == -EAGAIN || count == 0) continue;
+        if (count == -EINTR || count == -EAGAIN || count == 0) continue;
         if (count < 0) {
             ++xruns;
-            if ((count != -EPIPE && count != -ESTRPIPE) || snd_pcm_prepare(capture.pcm) < 0 || snd_pcm_start(capture.pcm) < 0) {
+            if (restart_pcm(capture.pcm, int(count), SND_PCM_STREAM_CAPTURE) < 0) {
                 close(); set_state(UsbStreamState::Failed); // Retried at the next check.
             }
             continue;
@@ -252,7 +288,7 @@ void UsbAudioOutput::start(const std::string& device) {
 void UsbAudioOutput::stop() {
     running.store(false);
     if (thread.joinable()) thread.join();
-    accepting.store(false);
+    accepted_channels.store(0, std::memory_order_release);
     set_state(UsbStreamState::Stopped);
     stream_rate.store(0); stream_channels.store(0); stream_width.store(0); trim_ppm.store(0);
 }
@@ -263,15 +299,18 @@ std::string UsbAudioOutput::requested() const {
 }
 
 void UsbAudioOutput::push(const int32_t* frames, unsigned count, const UsbStems* stems) {
-    if (!accepting.load(std::memory_order_acquire)) return;
+    const unsigned carried = accepted_channels.load(std::memory_order_acquire);
+    if (!carried) return;
     if (stems) count = std::min(count, usb_stem_frames);
+    const unsigned stem_count = stems ? carried - 2 : 0;
     for (unsigned done = 0; done < count;) {
         unsigned n = std::min(count - done, usb_stem_frames);
         for (unsigned i = 0; i < n; ++i) {
             float* frame = block.data() + channels * i;
-            frame[0] = float(double(frames[2 * (done + i)]) / 2147483648.0);
-            frame[1] = float(double(frames[2 * (done + i) + 1]) / 2147483648.0);
-            for (unsigned s = 0; s < usb_stem_count; ++s) frame[2 + s] = stems ? stems->track[s][done + i] : 0.0f;
+            frame[0] = float(frames[2 * (done + i)]) / 2147483648.0f;
+            frame[1] = float(frames[2 * (done + i) + 1]) / 2147483648.0f;
+            for (unsigned s = 0; s < stem_count; ++s) frame[2 + s] = stems->track[s][done + i];
+            std::fill(frame + 2 + stem_count, frame + channels, 0.0f);
         }
         ring.push(block.data(), n);
         done += n;
@@ -280,52 +319,26 @@ void UsbAudioOutput::push(const int32_t* frames, unsigned count, const UsbStems*
 
 void UsbAudioOutput::run(std::string requested) {
     raise_priority();
-    constexpr unsigned chunk_frames = 32;
     Stream playback;
-    SincResampler<channels> resampler; // 38 KB of history: fine on this thread's stack
+    std::variant<SincResampler<2>, SincResampler<channels>> resampler;
     std::vector<uint8_t> raw;
-    std::vector<float> staged; // Converted frames not yet encoded, `channels` samples each.
-    std::array<float, channels * chunk_frames> chunk;
+    std::vector<float> staged; // Converted frames not yet encoded.
+    UsbPlaybackChunk chunk;
     snd_pcm_uframes_t pending = 0, offset = 0; // Encoded frames in `raw` still to write, and where they start.
     long open_rate = 0;
     unsigned open_device = 0;
     std::string open_pcm;
     double fill_sum = 0; unsigned fill_count = 0;
     auto close = [&] {
-        accepting.store(false, std::memory_order_release);
+        accepted_channels.store(0, std::memory_order_release);
         ring.flush(); ring.pull(chunk.data(), 1, prime_frames); // Applies the flush: nothing is left buffered.
         if (playback.pcm) { snd_pcm_drop(playback.pcm); snd_pcm_close(playback.pcm); playback.pcm = nullptr; }
         stream_rate.store(0); stream_channels.store(0); stream_width.store(0); trim_ppm.store(0);
     };
-    // One period from the ring: converted to the computer's rate, then encoded.
-    auto render_period = [&] {
-        while (staged.size() < channels * playback.period) {
-            ring.pull(chunk.data(), chunk_frames, prime_frames); // Silence while priming.
-            for (unsigned n = 0; n < chunk_frames; ++n)
-                resampler.feed(chunk.data() + channels * n, [&](const float* frame) { staged.insert(staged.end(), frame, frame + channels); });
-        }
-        const auto end = staged.begin() + channels * playback.period;
-        if (std::all_of(staged.begin(), end, [](float sample) { return sample == 0.f; })) {
-            std::fill_n(raw.data(), size_t(playback.period) * playback.channels * playback.width, uint8_t{0});
-            staged.erase(staged.begin(), end);
-            pending = playback.period; offset = 0;
-            return;
-        }
-        const unsigned carried = std::min(playback.channels, requested == "usb-interface" ? 2u : channels);
-        for (snd_pcm_uframes_t frame = 0; frame < playback.period; ++frame) {
-            const float* in = staged.data() + channels * frame;
-            uint8_t* bytes = raw.data() + size_t(frame) * playback.channels * playback.width;
-            if (playback.channels == 1) { pcm_store(0.5f * (in[0] + in[1]), bytes, playback.width); continue; }
-            for (unsigned channel = 0; channel < playback.channels; ++channel)
-                pcm_store(channel < carried ? in[channel] : 0.0f, bytes + channel * playback.width, playback.width);
-        }
-        staged.erase(staged.begin(), staged.begin() + channels * playback.period);
-        pending = playback.period; offset = 0;
-    };
     // An underrun or suspend restarts the stream; anything else closes it until the next check.
     auto recover = [&](snd_pcm_sframes_t error) {
-        ++xruns; pending = 0;
-        if ((error != -EPIPE && error != -ESTRPIPE) || snd_pcm_prepare(playback.pcm) < 0) { close(); set_state(UsbStreamState::Failed); }
+        ++xruns;
+        if (restart_pcm(playback.pcm, int(error), SND_PCM_STREAM_PLAYBACK) < 0) { close(); set_state(UsbStreamState::Failed); }
     };
     auto next_check = Clock::now();
     while (running.load()) {
@@ -345,17 +358,23 @@ void UsbAudioOutput::run(std::string requested) {
                 if (open_stream(target.pcm, SND_PCM_STREAM_PLAYBACK, target.rate, input_rate, playback)) {
                     open_pcm = target.pcm; open_rate = target.rate; open_device = input_rate; ++opens;
                     raw.assign(playback.period * playback.channels * playback.width, 0);
-                    staged.clear(); staged.reserve(channels * (playback.period + chunk_frames * 2));
+                    const unsigned carried = requested == "usb-interface" ? 2u : std::clamp(playback.channels, 2u, channels);
+                    if (carried == 2) resampler.emplace<SincResampler<2>>();
+                    else resampler.emplace<SincResampler<channels>>();
+                    std::visit([&](auto& converter) { converter.reset(input_rate, playback.rate); }, resampler);
+                    // Allow one converted input chunk beyond a full output period, including drift trim.
+                    const auto extra = unsigned(std::ceil(playback_chunk_frames * double(playback.rate) /
+                                                          (0.99 * (input_rate ? input_rate : playback.rate))));
+                    staged.clear(); staged.reserve((carried == 2 ? 2u : channels) * (playback.period + extra));
                     pending = 0; fill_sum = 0; fill_count = 0;
-                    resampler.reset(input_rate, playback.rate);
                     ring.flush();
                     stream_rate.store(playback.rate); stream_channels.store(playback.channels); stream_width.store(playback.width);
-                    accepting.store(true, std::memory_order_release);
+                    accepted_channels.store(carried, std::memory_order_release);
                     set_state(UsbStreamState::Running);
                 } else set_state(UsbStreamState::Failed);
             } else if (playback.pcm && fill_count) {
                 double factor = drift_trim(fill_sum / fill_count, prime_frames);
-                resampler.trim(factor);
+                std::visit([&](auto& converter) { converter.trim(factor); }, resampler);
                 trim_ppm.store(int(std::lround((factor - 1.0) * 1e6)));
                 fill_sum = 0; fill_count = 0;
             }
@@ -366,12 +385,16 @@ void UsbAudioOutput::run(std::string requested) {
         // stopped recording: check at once rather than letting the ring overflow.
         if (ready == 0) next_check = Clock::now();
         snd_pcm_sframes_t room = ready < 0 ? ready : snd_pcm_avail_update(playback.pcm);
+        if (room == -EINTR || room == -EAGAIN) continue;
         if (room < 0) { recover(room); continue; }
         while (room > 0 && playback.pcm) {
-            if (!pending) render_period();
+            if (!pending) {
+                std::visit([&](auto& converter) { render_period(converter, ring, chunk, staged, raw, playback); }, resampler);
+                pending = playback.period; offset = 0;
+            }
             auto written = snd_pcm_writei(playback.pcm, raw.data() + offset * playback.channels * playback.width,
                                           std::min<snd_pcm_uframes_t>(pending, snd_pcm_uframes_t(room)));
-            if (written == -EAGAIN || written == 0) break;
+            if (written == -EINTR || written == -EAGAIN || written == 0) break;
             if (written < 0) { recover(written); break; }
             offset += snd_pcm_uframes_t(written); pending -= snd_pcm_uframes_t(written); room -= written;
             fill_sum += ring.buffered(); ++fill_count;

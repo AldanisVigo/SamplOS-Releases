@@ -127,6 +127,8 @@ struct State {
     float deEsserCoeff = 0.f, limiterRelease = 0.f;
     float insertInput = 0.f, insertWet = 0.f, insertReduction = 0.f;
     float limiterAmount = -1.f, limiterCeiling = 1.f;
+    float driveAmount = -1.f;
+    opensampl_fx::DriveCoefficients drive;
     float compressorRate = 0.f, attackMs = 0.f, releaseMs = 0.f;
     float attackCoeff = 0.f, releaseCoeff = 0.f;
     float compInputPeak=0.f,compOutputPeak=0.f,compReductionDb=0.f;
@@ -337,9 +339,12 @@ private:
                     break;
                 }
                 case Type::Saturation: {
-                    opensampl_fx::ProcessorState sharedState {};
-                    opensampl_fx::ProcessorParameters params; params.amount=amount;
-                    opensampl_fx::processShared(opensampl_fx::Effect::Drive,x,y,sharedState,params);break;
+                    if (st.driveAmount != amount) {
+                        st.driveAmount = amount;
+                        st.drive = opensampl_fx::driveCoefficients(amount);
+                    }
+                    opensampl_fx::processDrive(x, y, st.drive);
+                    break;
                 }
                 case Type::Gate: {
                     opensampl_fx::GateState gate {st.envelope};
@@ -408,10 +413,8 @@ private:
                 st.insertWet = std::max(displayed, st.insertWet * .9998f);
                 float reduction = input > 1.e-5f ? wet * (1.f - std::min(1.f, processed / input)) : 0.f;
                 if (s.type == Type::Saturation) {
-                    const float boost = 1.f + 9.f * amount;
-                    const float normalization = std::tanh(boost);
-                    reduction = std::max(opensampl_fx::saturationLoad(l * boost, x * normalization, wet),
-                                         opensampl_fx::saturationLoad(r * boost, y * normalization, wet));
+                    reduction = std::max(opensampl_fx::saturationLoad(l * st.drive.boost, x * st.drive.normalization, wet),
+                                         opensampl_fx::saturationLoad(r * st.drive.boost, y * st.drive.normalization, wet));
                 }
                 st.insertReduction = std::max(reduction, st.insertReduction * .9997f);
             }

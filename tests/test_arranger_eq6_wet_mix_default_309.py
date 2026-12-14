@@ -14,7 +14,7 @@ class ArrangerEq6WetMixDefault(unittest.TestCase):
         source = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
         self.assertIn('arrangerChannelFx[size_t(trackId)].processPrepared(left, right, float(audio_rate))', source)
         self.assertRegex(source, r'for \(auto& chain : arrangerChannelFx\) \{\s*chain\.updateEqCoefficients\(float\(audio_rate\)\);')
-        self.assertIn('slot.eq6[k]=arrangerEq6Params[ch][fx][k].load', source)
+        self.assertIn('slot.eq6[k] = arrangerEq6Params[ch][fx][k].load', source)
 
     def test_project_saved_mix_remains_authoritative(self):
         source = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()

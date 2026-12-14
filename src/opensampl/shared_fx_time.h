@@ -16,7 +16,9 @@ inline void processTimeFx(bool delay, float& l, float& r, State& st,
     constexpr unsigned mask = State::length - 1;
     const unsigned at = st.cursor;
     const auto readHistory = [&](const auto& ring, unsigned offset) {
-        const unsigned distance = ((offset - 1) & mask) + 1;
+        // Wrap the read index. Clamp the requested delay so a stereo offset
+        // near the maximum delay cannot turn into a short echo.
+        const unsigned distance = std::clamp(offset, 1u, State::length);
         return distance <= st.timeHistory ? ring[(at - distance) & mask] : 0.f;
     };
     float wetL = 0.f, wetR = 0.f;

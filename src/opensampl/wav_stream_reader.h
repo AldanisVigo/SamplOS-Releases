@@ -50,29 +50,67 @@ inline float decode(const unsigned char* p, uint16_t encoding, uint16_t bits) {
     }
     return std::clamp(value, -1.0f, 1.0f);
 }
-// Use only on a loader or disk worker thread. Returns interleaved stereo.
-inline bool readFrames(const WavDescriptor& d, uint64_t start, size_t count,
-                       std::vector<float>& output) {
-    if (!d.valid() || start > d.frames() || count > d.frames() - start ||
-        count > (std::numeric_limits<size_t>::max() / 2)) return false;
-    std::ifstream input(d.path, std::ios::binary);
-    if (!input) return false;
-    const uint64_t offset = d.dataOffset + start * d.blockAlign;
-    if (offset > uint64_t(std::numeric_limits<std::streamoff>::max())) return false;
-    input.seekg(std::streamoff(offset));
-    if (!input) return false;
-    output.resize(count * 2);
-    constexpr size_t maxFrames = 4096;
-    std::array<unsigned char, maxFrames * 8> bytes{};
-    for (size_t base = 0; base < count; base += maxFrames) {
-        const size_t n = std::min(maxFrames, count - base);
-        if (!input.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(n * d.blockAlign))) return false;
-        for (size_t i = 0; i < n; ++i) {
-            const auto* p = bytes.data() + i * d.blockAlign;
-            output[(base + i) * 2] = decode(p, d.encoding, d.bits);
-            output[(base + i) * 2 + 1] = decode(p + (d.channels == 2 ? d.bits / 8 : 0), d.encoding, d.bits);
-        }
+// Use only on a loader or disk worker thread. Open lazily and reuse the file
+// position for adjacent reads in the same read-ahead request.
+class WavFrameReader {
+public:
+    explicit WavFrameReader(const WavDescriptor& source) : source(source) {}
+
+    // The caller supplies storage for count interleaved stereo frames.
+    bool read(uint64_t start, size_t count, float* output) {
+        return seek(start, count) && decodeFrames(count, output);
     }
-    return true;
+
+    bool read(uint64_t start, size_t count, std::vector<float>& output) {
+        if (!seek(start, count)) return false;
+        output.resize(count * 2);
+        return decodeFrames(count, output.data());
+    }
+
+private:
+    bool seek(uint64_t start, size_t count) {
+        if (!source.valid() || start > source.frames() || count > source.frames() - start ||
+            count > std::numeric_limits<size_t>::max() / 2) return false;
+        const uint64_t offset = source.dataOffset + start * source.blockAlign;
+        if (offset > uint64_t(std::numeric_limits<std::streamoff>::max())) return false;
+        if (!input.is_open()) {
+            input.open(source.path, std::ios::binary);
+            if (!input) return false;
+        }
+        if (input && offset == nextOffset) return true;
+        input.clear();
+        input.seekg(std::streamoff(offset));
+        nextOffset = offset;
+        return bool(input);
+    }
+
+    bool decodeFrames(size_t count, float* output) {
+        constexpr size_t maxFrames = 4096;
+        std::array<unsigned char, maxFrames * 8> bytes;
+        const bool stereo = source.channels == 2;
+        const auto sampleBytes = source.bits / 8;
+        for (size_t base = 0; base < count; base += maxFrames) {
+            const size_t frames = std::min(maxFrames, count - base);
+            if (!input.read(reinterpret_cast<char*>(bytes.data()), std::streamsize(frames * source.blockAlign)))
+                return false;
+            for (size_t i = 0; i < frames; ++i) {
+                const auto* p = bytes.data() + i * source.blockAlign;
+                const float left = decode(p, source.encoding, source.bits);
+                *output++ = left;
+                *output++ = stereo ? decode(p + sampleBytes, source.encoding, source.bits) : left;
+            }
+        }
+        nextOffset += count * source.blockAlign;
+        return true;
+    }
+
+    const WavDescriptor& source;
+    std::ifstream input;
+    uint64_t nextOffset = 0;
+};
+
+inline bool readFrames(const WavDescriptor& descriptor, uint64_t start, size_t count,
+                       std::vector<float>& output) {
+    return WavFrameReader(descriptor).read(start, count, output);
 }
 } // namespace opensampl_stream

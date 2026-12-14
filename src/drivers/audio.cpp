@@ -2,10 +2,9 @@
 #include "drivers/audio.h"
 #include <alsa/asoundlib.h>
 #include "drivers/codec_power.h"
+#include "drivers/pcm_recovery.h"
 #include "drivers/platform.h"
 #include <algorithm>
-#include <cmath>
-#include <cstdio>
 #include <iostream>
 #include <pthread.h>
 #include <sstream>
@@ -17,9 +16,12 @@ void check(int error, const char* action) {
     if (error < 0) throw std::runtime_error(std::string(action) + ": " + snd_strerror(error));
 }
 float block_peak(const AudioBlock& block) {
-    double peak = 0;
-    for (auto sample : block) peak = std::max(peak, std::abs(sample / 2147483648.0));
-    return float(peak);
+    int32_t lowest = 0, highest = 0;
+    for (int32_t sample : block) {
+        lowest = std::min(lowest, sample);
+        highest = std::max(highest, sample);
+    }
+    return float(std::max(-int64_t(lowest), int64_t(highest))) / 2147483648.0f;
 }
 // The ASoC codec behind an open playback PCM (drivers/codec_power.h); none for USB, "null" and the like.
 CodecLink codec_of(snd_pcm_t* pcm) {
@@ -49,8 +51,9 @@ void AudioDevice::configure(snd_pcm_t* pcm, bool capture, const AudioFormat& for
     check(snd_pcm_hw_params_set_period_size(pcm, hw, audio_frames, 0), "Set 128-frame period");
     snd_pcm_uframes_t buffer = audio_frames * (format.periods + 1);
     check(snd_pcm_hw_params_set_buffer_size_near(pcm, hw, &buffer), "Set PCM buffer");
-    if (buffer < audio_frames * 2) throw std::runtime_error("PCM buffer is too small");
     check(snd_pcm_hw_params(pcm, hw), "Apply PCM format");
+    check(snd_pcm_hw_params_get_buffer_size(hw, &buffer), "Read negotiated PCM buffer");
+    if (buffer < audio_frames * 2) throw std::runtime_error("PCM buffer is too small");
     snd_pcm_sw_params_t* sw; snd_pcm_sw_params_alloca(&sw);
     check(snd_pcm_sw_params_current(pcm, sw), "Read PCM software settings");
     check(snd_pcm_sw_params_set_start_threshold(pcm, sw, capture ? 1 : buffer - audio_frames), "Set PCM prefill");
@@ -95,14 +98,6 @@ AudioDevice::~AudioDevice() {
     if (input) { snd_pcm_drop(input); snd_pcm_close(input); }
     if (output) { snd_pcm_drop(output); free_quietly(output); snd_pcm_close(output); }
 }
-int AudioDevice::recover(snd_pcm_t* pcm, int error, bool capture) {
-    // Avoid snd_pcm_recover's potentially unbounded suspend/resume loop.
-    if (error == -EINTR) return 0;
-    if (error != -EPIPE && error != -ESTRPIPE) return error;
-    int result = snd_pcm_prepare(pcm);
-    if (result >= 0 && capture) result = snd_pcm_start(pcm);
-    return result;
-}
 void AudioDevice::run(std::atomic<bool>& running, std::atomic<bool>& failed, AudioStats& stats, Render render, void* context,
                       const std::atomic<bool>* reopen) {
     stats.rate.store(opened.rate); stats.periods.store(opened.periods);
@@ -113,60 +108,69 @@ void AudioDevice::run(std::atomic<bool>& running, std::atomic<bool>& failed, Aud
     try {
         if (input && snd_pcm_start(input) < 0) { snd_pcm_close(input); input = nullptr; }
         stats.capture_active.store(input != nullptr);
-        AudioBlock captured {}, incoming {}, outgoing {};
+        const AudioBlock silent {};
+        AudioBlock captured {}, captureFade {}, outgoing {};
         unsigned collected = 0;
         constexpr unsigned captureFadeFrames = 32;
         std::array<int32_t, audio_channels> captureTail {};
         bool previousCapture = false;
         while (going()) {
-            incoming.fill(0);
             bool completeCapture = false;
             if (input) for (unsigned attempt = 0; attempt < 8; ++attempt) {
                 auto count = snd_pcm_readi(input, captured.data() + collected * audio_channels, audio_frames - collected);
+                if (count == -EINTR) continue;
                 if (count == -EAGAIN || count == 0) break;
                 if (count < 0) {
-                    ++stats.capture_xruns; collected = 0;
-                    if (recover(input, int(count), true) < 0) { snd_pcm_close(input); input = nullptr; stats.capture_active.store(false); }
+                    stats.capture_xruns.fetch_add(1, std::memory_order_relaxed);
+                    collected = 0;
+                    if (restart_pcm(input, int(count), SND_PCM_STREAM_CAPTURE) < 0) {
+                        snd_pcm_close(input); input = nullptr; stats.capture_active.store(false);
+                    }
                     break;
                 }
-                collected += unsigned(count); stats.capture_frames.fetch_add(uint64_t(count));
+                collected += unsigned(count);
+                stats.capture_frames.fetch_add(uint64_t(count), std::memory_order_relaxed);
                 if (collected == audio_frames) {
-                    incoming = captured;
                     collected = 0;
                     completeCapture = true;
                     break;
                 }
             }
-            if (input && !completeCapture) ++stats.capture_gap_blocks;
+            if (input && !completeCapture) stats.capture_gap_blocks.fetch_add(1, std::memory_order_relaxed);
             // An absent capture block stays silent apart from a short ramp
             // out of the last sample. Ramp back in without delaying valid input.
             if (completeCapture != previousCapture) {
+                auto& ramp = completeCapture ? captured : captureFade;
                 for (unsigned frame = 0; frame < captureFadeFrames; ++frame) {
                     const unsigned gain = completeCapture ? frame + 1 : captureFadeFrames - frame - 1;
                     for (unsigned channel = 0; channel < audio_channels; ++channel) {
-                        auto& sample = incoming[frame * audio_channels + channel];
+                        auto& sample = ramp[frame * audio_channels + channel];
                         const int32_t source = completeCapture ? sample : captureTail[channel];
                         sample = int32_t(int64_t(source) * gain / captureFadeFrames);
                     }
                 }
             }
-            if (completeCapture)
-                std::copy_n(incoming.end() - audio_channels, audio_channels, captureTail.begin());
+            if (completeCapture) std::copy_n(captured.end() - audio_channels, audio_channels, captureTail.begin());
+            const AudioBlock& incoming = completeCapture ? captured : previousCapture ? captureFade : silent;
+            stats.input_peak.store(&incoming == &silent ? 0.0f : block_peak(incoming), std::memory_order_relaxed);
             previousCapture = completeCapture;
-            stats.input_peak.store(block_peak(incoming));
             outgoing.fill(0); render(context, incoming, outgoing);
-            float peak = block_peak(outgoing); stats.peak.store(peak);
-            if (peak > 0.0001f) ++stats.sounding_blocks;
+            const float peak = block_peak(outgoing);
+            stats.peak.store(peak, std::memory_order_relaxed);
+            if (peak > 0.0001f) stats.sounding_blocks.fetch_add(1, std::memory_order_relaxed);
             unsigned offset = 0;
             while (offset < audio_frames && going()) {
                 auto count = snd_pcm_writei(output, outgoing.data() + offset * audio_channels, audio_frames - offset);
                 if (count == -EAGAIN || count == 0) {
-                    int ready = snd_pcm_wait(output, 100);
-                    if (ready < 0) { ++stats.xruns; check(recover(output, ready, false), "Recover PCM wait"); }
-                } else if (count < 0) {
-                    ++stats.xruns; check(recover(output, int(count), false), "Recover playback");
-                } else { offset += unsigned(count); stats.frames.fetch_add(uint64_t(count)); }
+                    count = std::min(0, snd_pcm_wait(output, 100));
+                }
+                if (count == -EINTR) continue;
+                if (count < 0) {
+                    stats.xruns.fetch_add(1, std::memory_order_relaxed);
+                    check(restart_pcm(output, int(count), SND_PCM_STREAM_PLAYBACK), "Recover playback");
+                } else offset += unsigned(count);
             }
+            stats.frames.fetch_add(offset, std::memory_order_relaxed);
         }
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; failed.store(true); running.store(false); }
     stats.capture_active.store(false);
@@ -175,7 +179,7 @@ std::string AudioDevice::devices_json() {
     void** hints = nullptr;
     if (snd_device_name_hint(-1, "pcm", &hints) < 0) return "[]";
     std::ostringstream out; out << '['; bool first = true;
-    for (unsigned n = 0; hints[n] && n < 256; ++n) {
+    for (unsigned n = 0; n < 256 && hints[n]; ++n) {
         char* name = snd_device_name_get_hint(hints[n], "NAME");
         char* direction = snd_device_name_get_hint(hints[n], "IOID");
         char* description = snd_device_name_get_hint(hints[n], "DESC");

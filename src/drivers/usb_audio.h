@@ -142,8 +142,8 @@ public:
 
     UsbStreamState state() const { return UsbStreamState(current.load(std::memory_order_acquire)); }
     unsigned rate() const { return stream_rate.load(std::memory_order_relaxed); }
-    // How many stems the open stream carries: its channels after the first two.
-    unsigned stems() const { return std::min(std::max(stream_channels.load(std::memory_order_relaxed), 2u) - 2, usb_stem_count); }
+    // How many stems the stream accepts after its main mix.
+    unsigned stems() const { return std::max(accepted_channels.load(std::memory_order_relaxed), 2u) - 2; }
     UsbStreamStats stats() const;
     std::string json() const;
 
@@ -155,7 +155,9 @@ private:
     Ring& ring = *owned_ring;
     std::array<float, usb_stem_frames * channels> block {}; // Audio thread: push()'s staging
     std::thread thread;
-    std::atomic<bool> running {false}, accepting {false};
+    std::atomic<bool> running {false};
+    // Zero while idle, two for the mix only, plus the stems the PCM can carry.
+    std::atomic<unsigned> accepted_channels {0};
     std::atomic<uint8_t> current {uint8_t(UsbStreamState::Stopped)};
     std::atomic<unsigned> stream_rate {0}, stream_channels {0}, stream_width {0}, xruns {0}, opens {0};
     std::atomic<int> trim_ppm {0};

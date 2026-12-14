@@ -129,6 +129,16 @@ build/arranger-automation-copy: build/obj/tests/arranger_automation_copy.o $(fil
 
 -include build/obj/tests/arranger_automation_copy.d
 
+# Exercises the audio callback, SD writer and WAV finalization as one take.
+build/obj/tests/arranger_audio_recording.o: tests/arranger_audio_recording.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/arranger-audio-recording: build/obj/tests/arranger_audio_recording.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/arranger_audio_recording.d
+
 # Reference artwork supplied for the SamplOS effect rack.
 build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	@mkdir -p $(@D)

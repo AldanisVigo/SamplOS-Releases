@@ -62,6 +62,5 @@ public:
 private:
     static void configure(snd_pcm_t* pcm, bool capture, const AudioFormat& format);
     AudioFormat opened;
-    static int recover(snd_pcm_t* pcm, int error, bool capture);
     snd_pcm_t *output = nullptr, *input = nullptr;
 };

@@ -7,8 +7,8 @@ class InputFxRecordingContract(unittest.TestCase):
     def test_recording_switches_between_processed_and_adc(self):
         self.assertIn('opensampl_input_capture::process(', CPP)
         self.assertIn('arrangerRecordWet.load(std::memory_order_relaxed)', CPP)
-        self.assertIn('const int16_t recordL = captureFrame.recordL;', CPP)
-        self.assertIn('const int16_t recordR = captureFrame.recordR;', CPP)
+        self.assertIn('streamBlock[streamFrames * 2] = captureFrame.recordL;', CPP)
+        self.assertIn('streamBlock[streamFrames * 2 + 1] = captureFrame.recordR;', CPP)
         capture = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/arranger_input_capture.h').read_text()
         self.assertIn('wetRecording?pcm(l):static_cast<int16_t>(adcL>>16)', capture)
         self.assertIn('wetRecording?pcm(r):static_cast<int16_t>(adcR>>16)', capture)
