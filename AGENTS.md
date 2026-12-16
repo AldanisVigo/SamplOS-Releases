@@ -27,7 +27,22 @@ Requested installs/restarts are authorized without another save confirmation.
 Always retain crash, remote-stop and reboot recovery. Never overwrite mapped
 binaries. Distinguish device automation from physical controls and listening.
 
-Commit all outstanding source changes at completion. Use Conventional Commits.
+## Save fixes and project context
+
+For every fix, add a Markdown note under `docs/fixes/` with the symptom,
+cause, change, verification, and any follow-up. Put durable handoff context in
+the repository so a new session can resume from GitHub.
+
+Commit the fix and its documentation using Conventional Commits. After
+verification, push the changes to the private `AldanisVigo/SamplOS` repository
+without waiting for a separate request. Verify the remote and use a normal
+push that preserves existing history. Public releases and deployments require
+a separate request.
+
+Use `build/` or `.local/` for temporary dependencies, caches, and logs. Remove
+large temporary build files and redundant task checkouts after verifying the
+push and preserving requested deliverables. Keep credentials, private device
+or project data, raw transcripts, and generated binaries out of Git.
 
 Hardware interfaces are documented in `docs/HARDWARE.md`, using the pinned
 inMusic public source release. Keep driver-owned power/mute/reset GPIOs in
