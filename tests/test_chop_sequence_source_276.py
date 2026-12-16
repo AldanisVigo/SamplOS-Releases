@@ -16,5 +16,5 @@ class ChopSequenceSourceIsolation(unittest.TestCase):
         self.assertIn('captureSoundKit(next);', body)
     def test_arranger_voices_resolve_source_sequence(self):
         self.assertIn("triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)", SRC)
-        self.assertIn("note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop);", SRC)
+        self.assertIn("note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop,", SRC)
         self.assertIn('playbackSoundKits[size_t(soundSequence)]', SRC)

@@ -19,7 +19,7 @@ class PianoRollPitchMapping(unittest.TestCase):
     def test_sequencer_uses_transposed_key_without_changing_pad_tuning(self):
         trigger = CPP.split('const auto triggerMidiNotes =', 1)[1].split('const auto stepAtTick =', 1)[0]
         self.assertIn('midi_grid::sampler_pitch_for_note(note.lane, note.pitch)', trigger)
-        self.assertIn('triggerMidiNotes(pattern, sourceTick, -1, 0, renderedTick)', CPP)
+        self.assertIn('triggerMidiNotes(pattern, sourceTick, -1, 0, renderedTick, songSegmentStart)', CPP)
         self.assertIn('triggerMidiNotes(pattern, int(patternTick), clip.track, clip.id, renderedTick)', CPP)
         self.assertIn('60 + notePitch - drum_key_for_pad(pad)',GRID)
 if __name__=='__main__': unittest.main()

@@ -785,10 +785,12 @@ private:
         unsigned generation = 0, pad = 0;
         int sequence = -1, track = -1, midiChannel = -1;
         PadNoteOrigin origin = PadNoteOrigin::Other;
+        int64_t songSegmentStart = -1;
         bool operator==(const GlideLane& other) const {
             return clip == other.clip && midiPort == other.midiPort && generation == other.generation &&
                 pad == other.pad && sequence == other.sequence && track == other.track &&
-                midiChannel == other.midiChannel && origin == other.origin;
+                midiChannel == other.midiChannel && origin == other.origin &&
+                songSegmentStart == other.songSegmentStart;
         }
     };
     struct GlidePitch {
@@ -1280,6 +1282,7 @@ private:
         bool progressionVoice = false; // 16 Levels progression voice budget
         int arrangerTrack = -1; // -1: direct pad/sequence bus; 0..31: Arranger channel
         uint64_t arrangerClipId = 0; // source clip identity for independent fades
+        int64_t songSegmentStart = -1;
         unsigned pad = 0;
         int soundSequence = -1;
         unsigned gatePad = 0;
@@ -1762,7 +1765,7 @@ private:
  // Audio thread only
     bool transportWasPlaying = false;
     Voice* startVoice(unsigned pad, unsigned velocity, bool fromSequencer = false, int pitch = 60, int lengthTicks = 0, int durationMicro = 0, int arrangerTrack = -1, int soundSequence = -1, uint64_t arrangerClipId = 0, bool progressionVoice = false, int instrumentPitch = -1, int linkSourcePad = -1, int notePan = 0, opensampl::ChopSlice chop = {},
-                      const PadLayer* layer = nullptr, bool extraLayer = false, bool firstLayerVoice = true,
+                      int64_t songSegmentStart = -1, const PadLayer* layer = nullptr, bool extraLayer = false, bool firstLayerVoice = true,
                       uint32_t layerStrike = 0, PadNoteOrigin noteOrigin = PadNoteOrigin::Sequence,
                       unsigned layerIndex = 0, size_t midiPort = 0, int midiChannel = -1, int previousPitch = 60);
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool

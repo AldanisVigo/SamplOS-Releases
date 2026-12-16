@@ -64,7 +64,7 @@ void OpenSamplApp::renderExternalMidi(bool discard) {
     const auto startMonitoredNote = [&](const ExternalNote& event, int track, int pattern, int pad, int pitch,
                                         bool instrument, const KeygroupMidiChannel& channel, bool routed) {
         auto* voice = startVoice(unsigned(pad), unsigned(event.velocity), true, pitch,
-                                 16, 0, track, track >= 0 ? pattern : -1, 0, false, instrument ? event.note : -1, -1, 0, {},
+                                 16, 0, track, track >= 0 ? pattern : -1, 0, false, instrument ? event.note : -1, -1, 0, {}, -1,
                                  nullptr, false, true, 0, PadNoteOrigin::External, 0, event.port, event.channel);
         if (voice) forVoiceStrike(*voice, [&](Voice& member) {
             member.durationSeconds = -1.0;

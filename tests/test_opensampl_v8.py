@@ -15,7 +15,7 @@ class V8SourceTests(unittest.TestCase):
     def test_sequencer_gated_voices(self):
         self.assertIn("voice.sequenced = fromSequencer", C)
         self.assertIn("const int pitch = midi_grid::drum_key_for_pad(int(pad));", C)
-        self.assertIn("startVoice(pad, velocity, true, 60, 16, 0, -1, pattern, 0, false, pitch)", C)
+        self.assertIn("startVoice(pad, velocity, true, 60, 16, 0, -1, pattern, 0, false, pitch,", C)
     def test_browser_snapshot(self):
         self.assertIn("std::atomic_store(&browserFiles", C)
         self.assertIn("std::atomic_load(&browserFiles)", C)

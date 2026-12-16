@@ -1920,7 +1920,8 @@ void OpenSamplApp::flashPlaybackPad(unsigned pad, int sequence) {
 int OpenSamplApp::rememberGlidePitch(const GlideLane& lane, int pitch) {
     uint64_t hash = lane.clip;
     for (const uint64_t field : {uint64_t(lane.pad), uint64_t(lane.sequence), uint64_t(lane.track),
-                                 uint64_t(lane.origin), uint64_t(lane.midiPort), uint64_t(lane.midiChannel)})
+                                 uint64_t(lane.origin), uint64_t(lane.midiPort), uint64_t(lane.midiChannel),
+                                 uint64_t(lane.songSegmentStart)})
         hash ^= field + 0x9e3779b97f4a7c15ULL + (hash << 6) + (hash >> 2);
     auto& bucket = glidePitches[size_t(hash % glidePitches.size())];
     auto* oldest = &bucket.front();
@@ -1957,7 +1958,7 @@ void OpenSamplApp::resetPadLfo(Slot& slot) {
 }
 
 OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, bool fromSequencer, int pitch, int lengthTicks, int durationMicro, int arrangerTrack, int soundSequence, uint64_t arrangerClipId, bool progressionVoice, int instrumentPitch, int linkSourcePad, int notePan, opensampl::ChopSlice chop,
-                                         const PadLayer* layer, bool extraLayer, bool firstLayerVoice, uint32_t layerStrike,
+                                         int64_t songSegmentStart, const PadLayer* layer, bool extraLayer, bool firstLayerVoice, uint32_t layerStrike,
                                          PadNoteOrigin noteOrigin, unsigned layerIndex, size_t midiPort, int midiChannel, int previousPitch) {
     if (!velocity) return nullptr;
     const auto soundKit = soundSequence >= 0 && soundSequence < 128
@@ -1976,7 +1977,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     const auto lastPitch = [&] {
         if (!portamentoMs) return pitch;
         return rememberGlidePitch({arrangerClipId, midiPort, stopGeneration.load(std::memory_order_relaxed),
-                                  pad, instrumentSequence, arrangerTrack, midiChannel, noteOrigin}, pitch);
+                                  pad, instrumentSequence, arrangerTrack, midiChannel, noteOrigin, songSegmentStart}, pitch);
     };
     const auto keygroup = !instrument && !chop.active() ?
         (sound ? sound->keygroup : std::atomic_load(&slots[pad].keygroup)) : nullptr;
@@ -2017,7 +2018,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                     const auto i = eligible[n];
                     auto* voice = startVoice(pad, velocity, fromSequencer, pitch, lengthTicks, durationMicro,
                                              arrangerTrack, soundSequence, arrangerClipId, progressionVoice,
-                                             instrumentPitch, linkSourcePad, notePan, chop, &zone.samples.layers[i],
+                                             instrumentPitch, linkSourcePad, notePan, chop, songSegmentStart, &zone.samples.layers[i],
                                              true, !lead, strike, noteOrigin, unsigned(index * 4 + i),
                                              midiPort, midiChannel, previousPitch);
                     if (!lead) lead = voice;
@@ -2087,7 +2088,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
                 const auto index = eligible[n];
                 auto* voice = startVoice(pad, velocity, fromSequencer, pitch, lengthTicks, durationMicro,
                                          arrangerTrack, soundSequence, arrangerClipId, progressionVoice,
-                                         instrumentPitch, linkSourcePad, notePan, chop,
+                                         instrumentPitch, linkSourcePad, notePan, chop, songSegmentStart,
                                          &layered->layers[index], index != 0, started == nullptr, strike,
                                          noteOrigin, index, midiPort, midiChannel, previousPitch);
                 if (!started) started = voice;
@@ -2125,7 +2126,8 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
             if (!previous.active || previous.chop || previous.instrument || previous.pad != pad ||
                 previous.layerIndex != layerIndex || previous.muteGroupSequence != instrumentSequence ||
                 previous.arrangerTrack != arrangerTrack || previous.arrangerClipId != arrangerClipId ||
-                previous.noteOrigin != noteOrigin || previous.muteGroupFade >= 0) continue;
+                previous.noteOrigin != noteOrigin || previous.songSegmentStart != songSegmentStart ||
+                previous.muteGroupFade >= 0) continue;
             if (noteOrigin == PadNoteOrigin::External &&
                 (previous.externalPort != midiPort || previous.externalChannel != midiChannel)) continue;
 
@@ -2268,6 +2270,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         ? std::atomic_load(&playbackInsertKits[size_t(soundSequence)]) : nullptr;
     voice.arrangerTrack = arrangerTrack;
     voice.arrangerClipId = arrangerClipId;
+    voice.songSegmentStart = songSegmentStart;
     // Playback mode belongs to the source sequence's pad, not the currently
     // selected sequence. A one-shot ignores sequenced note-off entirely.
     // PAD HOLD follows the MIDI note length, independently for each voice.
@@ -2458,7 +2461,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         const int target = sound ? sound->linkedPad : slots[pad].linkedPad.load(std::memory_order_relaxed);
         if (target >= 0 && target < 128 && unsigned(target) != pad)
             startVoice(unsigned(target), velocity, fromSequencer, 60, lengthTicks, durationMicro,
-                       arrangerTrack, soundSequence, arrangerClipId, progressionVoice, -1, int(pad));
+                       arrangerTrack, soundSequence, arrangerClipId, progressionVoice, -1, int(pad), 0, {}, songSegmentStart);
     }
     return &voice;
 }
@@ -3542,7 +3545,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     repeatedPitches.fill(-1);
     uint64_t repeatRenderTick = 0, repeatClipId = 0;
     int repeatedPattern = -1;
-    const auto triggerMidiNotes = [&](int pattern, int tick, int track, uint64_t clipId, uint64_t renderedTick) {
+    const auto triggerMidiNotes = [&](int pattern, int tick, int track, uint64_t clipId, uint64_t renderedTick,
+                                      int64_t songSegmentStart = -1) {
         if (pattern < 0 || size_t(pattern) >= midiNotesForBlock->byPattern.size()) return false;
         const auto& onsets = midiNotesForBlock->byPattern[size_t(pattern)];
         const int pair = tick / midi_grid::swing_pair_microticks;
@@ -3561,7 +3565,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 if (trackPlaysLocally(track))
                     startVoice(unsigned(note.lane), unsigned(note.velocity), true,
                                midi_grid::sampler_pitch_for_note(note.lane, note.pitch), note.length,
-                               note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop);
+                               note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop,
+                               songSegmentStart);
                 sendSequencedNote(track, note.pitch, note.velocity,
                                   note.durationMicro > 0 ? note.durationMicro : note.length * 16);
             }
@@ -3897,7 +3902,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             auto* voice = startVoice(pad, velocity, levelStrike, padPitch,
                                      levelStrike ? (hit.duration + 15) / 16 : 0, levelStrike ? hit.duration : 0,
                                      repeatTrack, repeatTrack >= 0 ? pattern : -1,
-                                     0, false, instrumentNote, -1, 0, {},
+                                     0, false, instrumentNote, -1, 0, {}, -1,
                                      nullptr, false, true, 0, PadNoteOrigin::Other);
             if (voice && (voice->instrument || slots[pad].gated.load(std::memory_order_relaxed)))
                 forVoiceStrike(*voice, [&](Voice& member) {
@@ -4234,7 +4239,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     // The normal pad's voice index is known to work on the
                     // device. Preserve the performance pitch and MIDI gate.
                     sounding = startVoice(unsigned(source), unsigned(hit.velocity), true, hit.pitch,
-                                          0, 0, performanceUsbTrack, performanceUsbSequence, 0, false, -1, -1, 0, {},
+                                          0, 0, performanceUsbTrack, performanceUsbSequence, 0, false, -1, -1, 0, {}, -1,
                                           nullptr, false, true, 0, hit.pitchedPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) forVoiceStrike(*sounding, [&](Voice& member) {
                         member.durationSeconds = hit.duration < 0 ? -1.0 : double(hit.duration) * 60.0 /
@@ -4243,7 +4248,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 } else {
                     sounding = startVoice(unsigned(source),unsigned(hit.velocity),true,hit.pitch,
                                std::max(1,(hit.duration+15)/16),std::max(1,hit.duration),
-                               performanceUsbTrack, performanceUsbSequence, 0, hit.progression, -1, -1, 0, {},
+                               performanceUsbTrack, performanceUsbSequence, 0, hit.progression, -1, -1, 0, {}, -1,
                                nullptr, false, true, 0, hit.pitchedPad ? PadNoteOrigin::Levels : PadNoteOrigin::Other);
                     if (sounding) {
                         if (hit.duration < 0) forVoiceStrike(*sounding, [](Voice& member) { member.durationSeconds = -1.0; });
@@ -4441,21 +4446,37 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 if (!playlistModeForBlock) {
                     int pattern = transportPattern;
                     int sourceTick = tick;
+                    int64_t songSegmentStart = -1;
                     if (songClips) {
                         const auto after = std::upper_bound(songClips->begin(), songClips->end(), absolute,
                             [](int64_t position, const auto& clip) { return position < clip.position; });
                         if (after != songClips->begin()) {
                             const auto& clip = *std::prev(after);
                             pattern = opensampl_playlist::sequenceIndex(clip.source);
-                            sourceTick = int(opensampl_playlist::sourceTick(clip, absolute - clip.position));
-                            if (clickEnabled && sourceTick >= 0 && pattern >= 0) {
-                                clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
-                                clickTick = sourceTick;
+                            const int64_t local = absolute - clip.position;
+                            sourceTick = int(opensampl_playlist::sourceTick(clip, local));
+                            if (sourceTick >= 0 && pattern >= 0) {
+                                const int64_t repeatTick = local % clip.loopLength;
+                                songSegmentStart = absolute - repeatTick;
+                                midiOutDurationLimit = int(std::min<int64_t>(clip.loopLength - repeatTick,
+                                                                            midi_grid::max_record_microticks));
+                                if (repeatTick == 0) {
+                                    // Retire only the outgoing Song voices, before striking the new downbeat.
+                                    for (unsigned i = 0; i < activeVoiceCount; ++i) {
+                                        const unsigned index = activeVoiceIndices[i];
+                                        if (voices[index].active && voices[index].songSegmentStart >= 0)
+                                            retireVoice(index, true);
+                                    }
+                                }
+                                if (clickEnabled) {
+                                    clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
+                                    clickTick = sourceTick;
+                                }
                             }
                         }
                     }
                     if (sourceTick >= 0) {
-                        const bool hasNotes = triggerMidiNotes(pattern, sourceTick, -1, 0, renderedTick);
+                        const bool hasNotes = triggerMidiNotes(pattern, sourceTick, -1, 0, renderedTick, songSegmentStart);
                         const int step = stepAtTick(sourceTick % (songClips ? sequenceBarTicks(pattern) : barTicks));
                         if (step >= 0 && !hasNotes) {
                             for (unsigned pad = 0; pad < 128; ++pad) {
@@ -4463,7 +4484,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                 const auto velocity = patterns[size_t(pattern)][pad][size_t(step)].load(std::memory_order_relaxed);
                                 if (velocity) {
                                     const int pitch = midi_grid::drum_key_for_pad(int(pad));
-                                    startVoice(pad, velocity, true, 60, 16, 0, -1, pattern, 0, false, pitch);
+                                    startVoice(pad, velocity, true, 60, 16, 0, -1, pattern, 0, false, pitch, -1, 0, {},
+                                               songSegmentStart);
                                     sendSequencedNote(-1, pitch, velocity, 256);
                                 }
                             }
