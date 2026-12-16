@@ -398,6 +398,7 @@ void OpenSamplApp::restoreEditState(const EditSnapshot& state) {
         std::lock_guard<std::mutex> lock(editMutex);
         midiEditor.endRecordingTake();
         midiEditor.notes = *state.notes;
+        if (page.load() == 2) prunePianoPadSelection();
         midiEditor.nextId = 1;
         for (auto& note : midiEditor.notes) {
             midiEditor.nextId = std::max(midiEditor.nextId, note.id + 1);
@@ -611,7 +612,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
                levelRecordRead.load() == levelRecordWrite.load() && routedInputRead.load() == routedInputWrite.load();
     };
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
-    if (historyScreen && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && !normalizeTarget && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
+    if (historyScreen && !pianoPadPickerOpen.load() && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitStage == SmartKitStage::Closed && timeCorrectPattern < 0 && !normalizeTarget && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
         generateStage == GenerateStage::Closed &&
         !settingsOpen && rollingStage == RollingStage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
         event.input.pressed && (undo || redo) && !isInsertReorderGesture(event)) {

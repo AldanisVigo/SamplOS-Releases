@@ -84,6 +84,15 @@ build/song-sequence-handoff: build/obj/tests/song_sequence_handoff.o $(filter-ou
 
 -include build/obj/tests/song_sequence_handoff.d
 
+build/obj/tests/piano_pad_view.o: tests/piano_pad_view.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/piano-pad-view: build/obj/tests/piano_pad_view.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/piano_pad_view.d
+
 build/obj/tests/pad_onset.o: tests/pad_onset.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@

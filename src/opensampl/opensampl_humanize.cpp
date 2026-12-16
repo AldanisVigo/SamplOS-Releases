@@ -43,8 +43,8 @@ bool OpenSamplApp::gridHumanizeSurface(const SurfaceEvent& event) {
     const bool hasNotes = std::any_of(updated.begin(), updated.end(), [pattern](const auto& note) {
         return note.pattern == pattern;
     });
-    const bool selected = std::any_of(updated.begin(), updated.end(), [pattern](const auto& note) {
-        return note.pattern == pattern && note.selected;
+    const bool selected = std::any_of(updated.begin(), updated.end(), [&](const auto& note) {
+        return note.pattern == pattern && gridShowsPad(note.lane) && note.selected;
     });
     int nextId = midiEditor.nextId;
     if (!hasNotes) {
@@ -58,7 +58,7 @@ bool OpenSamplApp::gridHumanizeSurface(const SurfaceEvent& event) {
     }
     bool changed = false;
     for (auto& note : updated)
-        if (note.pattern == pattern && (!selected || note.selected))
+        if (note.pattern == pattern && gridShowsPad(note.lane) && (!selected || note.selected))
             changed |= midi_grid::humanizeNote(note, end, amount, seed);
     if (changed) {
         midiEditor.checkpoint();
@@ -80,12 +80,14 @@ void OpenSamplApp::drawGridHumanize(juce::Graphics& g) {
     };
     label("Humanize", 12, 5, 296, 19.f, ink);
     int selected = 0;
+    bool filtered = false;
     {
         std::lock_guard<std::mutex> lock(editMutex);
+        filtered = gridMode.load() && pianoVisiblePads.any();
         for (const auto& note : midiEditor.notes)
-            if (note.pattern == gridHumanizePattern && note.selected) ++selected;
+            if (note.pattern == gridHumanizePattern && gridShowsPad(note.lane) && note.selected) ++selected;
     }
-    label(selected ? juce::String(selected) + " selected notes" : "All notes in sequence",
+    label(selected ? juce::String(selected) + " selected notes" : filtered ? "Notes on shown pads" : "All notes in sequence",
           20, 63, 280, 13.f, ink);
     label("K1 TIMING", 22, 100, 90, 10.f, muted);
     label("K2 VELOCITY", 115, 100, 90, 10.f, muted);

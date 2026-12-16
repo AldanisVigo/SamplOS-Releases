@@ -463,10 +463,18 @@ void OpenSamplApp::serviceSampleEdit() {
 void OpenSamplApp::cutGridNote(int pattern, int lane, int pitch, int at) {
     auto& notes = midiEditor.notes;
     const bool piano = gridMode.load();
-    auto hit = std::find_if(notes.rbegin(), notes.rend(), [&](const Note& n) {
-        return n.pattern == pattern && (piano ? n.pitch == pitch : n.lane == lane) &&
-               onset(n) < at && at < onset(n) + duration(n);
-    });
+    const auto crossesCut = [&](const Note& note) {
+        return note.pattern == pattern && gridShowsPad(note.lane) &&
+            (piano ? note.pitch == pitch : note.lane == lane) &&
+            onset(note) < at && at < onset(note) + duration(note);
+    };
+    auto hit = notes.rend();
+    if (piano && pianoVisiblePads.any()) {
+        hit = std::find_if(notes.rbegin(), notes.rend(), [&](const auto& note) {
+            return note.lane == lane && crossesCut(note);
+        });
+    }
+    if (hit == notes.rend()) hit = std::find_if(notes.rbegin(), notes.rend(), crossesCut);
     if (hit == notes.rend() || notes.size() >= maxProjectNotes ||
         at - onset(*hit) < midi_grid::minimumNoteMicroticks ||
         onset(*hit) + duration(*hit) - at < midi_grid::minimumNoteMicroticks) return;
@@ -489,7 +497,7 @@ int OpenSamplApp::drawGridNote(int pattern, int lane, int pitch, int tick) {
     const bool piano = gridMode.load();
     int end = std::min(at + std::max(minimum, gridZoom.load() * 16), sequenceLengthTicks(pattern));
     for (const auto& note : notes) {
-        if (note.pattern != pattern || (piano ? note.pitch != pitch : note.lane != lane)) continue;
+        if (note.pattern != pattern || note.lane != lane || (piano && note.pitch != pitch)) continue;
         const int start = onset(note);
         if (start <= at && at < start + duration(note)) return 0;
         if (start > at) end = std::min(end, start);
@@ -510,7 +518,7 @@ void OpenSamplApp::resizeDrawnNote(int delta) {
     const int start = onset(*drawn);
     int endLimit = sequenceLengthTicks(drawn->pattern);
     for (const auto& note : notes)
-        if (note.pattern == drawn->pattern && note.pitch == drawn->pitch && onset(note) > start)
+        if (note.pattern == drawn->pattern && note.lane == drawn->lane && note.pitch == drawn->pitch && onset(note) > start)
             endLimit = std::min(endLimit, onset(note));
     const int limit = endLimit - start;
     if (limit < midi_grid::minimumNoteMicroticks) return;

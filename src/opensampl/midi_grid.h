@@ -271,11 +271,19 @@ public:
 
     void setVelocity(int velocity) { checkpoint(); for(auto& n:notes) if(n.selected) n.velocity=std::clamp(velocity,1,127); }
     void copy() { clipboard.clear(); for(const auto& n:notes) if(n.selected) clipboard.push_back(n); }
-    void paste(int at) {
-        if(clipboard.empty()) return;
-        checkpoint(); clearSelection();
-        int origin=clipboard.front().start; for(const auto& n:clipboard) origin=std::min(origin,n.start);
-        for(auto n:clipboard) {n.id=nextId++; n.start=std::max(0,at+n.start-origin); n.selected=true; notes.push_back(n);}
+    void paste(int at) { paste(at, clipboard); }
+    void paste(int at, const std::vector<Note>& source) {
+        if (source.empty()) return;
+        checkpoint();
+        clearSelection();
+        int origin = source.front().start;
+        for (const auto& note : source) origin = std::min(origin, note.start);
+        for (auto note : source) {
+            note.id = nextId++;
+            note.start = std::max(0, at + note.start - origin);
+            note.selected = true;
+            notes.push_back(note);
+        }
     }
     void flip(Flip direction) {
         checkpoint(); int loT=INT32_MAX,hiT=0,loP=127,hiP=0;

@@ -534,6 +534,11 @@ SHIFT + B2 swaps the visible pad lanes. SHIFT + PAD FX opens the row icon picker
 ### Piano roll
 ![Piano keys show pitch at left. The active tool and cursor are visible above and inside the grid.](manual-images/piano-roll.png)
 
+### Show one pad or several
+In Piano Roll, press **SHIFT + PAD FX** to open Piano Roll Pads. Tap a pad to show it, then tap more pads to compare their notes. **SHIFT + pad** shows only that pad. **PAD BANK** browses banks A–H without losing the pads already picked. Press **B3** or push the encoder to apply, **B2** to show every pad, or **B1** to cancel.
+
+Notes use the pad colours shown in the picker. Pads at the same pitch get separate strips so their timing can be compared. The header shows the selected pad or the number of pads shown and the pad used for drawing. Tap a shown pad in the roll to make it the edit target when notes overlap. The filter applies to selection and note edits, including Select All, and all notes still play. With one pad shown, paste places the copied notes on that pad in the active sequence.
+
 ### Draw notes and set their length
 In Piano Roll, hold SHIFT and turn K1 until the header says DRAW. SHIFT + Pad 13 also switches between Cut and Draw. Turn the wheel to pick a time and use SHIFT + wheel to pick a pitch. Push the encoder or press B1 in an empty spot to add a note.
 
@@ -571,7 +576,7 @@ Choose CUT AT PLAYHEAD in either grid. With transport stopped, place the cursor 
 
 ### Select every note in the sequence
 
-In the Drum Grid or Piano Roll, hold **SHIFT** and turn **K1** to choose **Select All**, then press **B1**. This selects every note in the current sequence across all bars and rows, including notes outside the visible grid. Press **ERASE** to delete the selection, or use another tool on it. Press **SHIFT + −** to undo the deletion and **SHIFT + +** to redo it.
+In the Drum Grid or Piano Roll, hold **SHIFT** and turn **K1** to choose **Select All**, then press **B1**. This selects notes across all bars and rows of the current sequence, including notes outside the visible grid. In a filtered Piano Roll, it selects notes only on the shown pads. Press **ERASE** to delete the selection, or use another tool on it. Press **SHIFT + −** to undo the deletion and **SHIFT + +** to redo it.
 
 To snap existing notes to the grid, select them and press **SHIFT + Pad 14**. Press **B1 Apply** to Time Correct their starts or **B3 Cancel**. If TC is off, the prompt uses the last enabled division. Pitch, velocity and duration stay as recorded. Note Repeat records at its own division and applies real-time swing during playback.
 

@@ -30,6 +30,7 @@
 #include "opensampl/external_knob_fx.h"
 #include "opensampl/arrangement_callback_bridge.h"
 #include <array>
+#include <bitset>
 #include <functional>
 #include <deque>
 #include <chrono>
@@ -248,7 +249,21 @@ private:
     std::array<bool, 16> drumIconConsumedPads {};
     bool drumIconSurface(const SurfaceEvent&);
     void drawDrumIconPicker(juce::Graphics&);
-    void focusPianoRoll();
+    void focusPianoRoll(bool keepTime = false);
+    // editMutex protects the Piano Roll view and draft masks. An empty mask shows all pads.
+    std::bitset<128> pianoVisiblePads, pianoPadDraft;
+    int pianoTargetPad = 0, pianoDraftTarget = 0, pianoDraftBank = 0;
+    std::atomic<bool> pianoPadPickerOpen {false};
+    std::bitset<16> pianoPickerConsumedPads; // surface thread only
+    bool pianoPadPickerSurface(const SurfaceEvent&);
+    void drawPianoPadPicker(juce::Graphics&);
+    void applyPianoPadView();
+    void prunePianoPadSelection();
+    bool gridShowsPad(int lane) const;
+    int pianoDrawPad() const;
+    void pasteGridNotes(int tick, int pattern);
+    static juce::String pianoPadLabel(int pad);
+    static juce::Colour pianoPadColour(int pad);
     std::atomic<int> gridPitchTop {63}; // highest visible piano pitch
     std::vector<int> gridSelectionBeforeDrag; // Sorted IDs from before an additive gesture.
     void moveGridSelection(int microsteps, int grid = 0);

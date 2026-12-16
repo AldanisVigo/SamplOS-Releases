@@ -6133,6 +6133,7 @@ void OpenSamplApp::changeParameter(int delta) {
         if (!selecting && (tool == gridMoveTool || (!shift && tool == gridPanTool) ||
                            (shift && tool == gridLengthTool))) {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             if (std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
                     [pattern](const midi_grid::Note& note) { return note.selected && note.pattern == pattern; })) {
                 if (tool == gridMoveTool) moveGridSelectionBySteps(delta, shift);
@@ -6168,6 +6169,10 @@ void OpenSamplApp::changeParameter(int delta) {
             std::lock_guard<std::mutex> lock(editMutex);
             for (auto& note : midiEditor.notes) {
                 if (note.pattern != pattern) continue;
+                if (!gridShowsPad(note.lane)) {
+                    note.selected = false;
+                    continue;
+                }
                 const int noteRow = piano ? note.pitch : note.lane - bankStart;
                 const int onset = note.start * 16 + note.fine;
                 const int duration = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
@@ -8770,7 +8775,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             return;
         }
     }
-    if (gridEditToolSurface(event) || gridHumanizeSurface(event) || classicSongSurface(event)) return;
+    if (gridEditToolSurface(event) || gridHumanizeSurface(event) || classicSongSurface(event) ||
+        pianoPadPickerSurface(event)) return;
     if (manualOpen && manualSurface(event)) return;
     // The copy gesture owns its destination pads before shifted pad shortcuts.
     // Consume both edges so selecting a destination never plays it.
@@ -10532,6 +10538,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     break;
                 case 13: {
                     std::lock_guard<std::mutex> lock(editMutex);
+                    if (page.load() == 2) prunePianoPadSelection();
                     const int pattern = activePattern.load();
                     if (page.load() == 2 && !editTakeActive() && std::any_of(midiEditor.notes.begin(),
                         midiEditor.notes.end(), [pattern](const auto& note) {
@@ -10566,10 +10573,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             if (page.load() == 2 && !sequenceSelector.load()) {
                 std::lock_guard<std::mutex> lock(editMutex);
                 const int pattern = activePattern.load();
-                for (auto& note : midiEditor.notes)
-                    note.selected = note.pattern == pattern && note.lane == int(pad);
-                gridSelecting.store(false);
-                publishMidi();
+                if (gridShowsPad(int(pad))) {
+                    for (auto& note : midiEditor.notes)
+                        note.selected = note.pattern == pattern && note.lane == int(pad);
+                    if (gridMode.load() && pianoVisiblePads.any()) pianoTargetPad = int(pad);
+                    gridSelecting.store(false);
+                    publishMidi();
+                }
             }
             padVelocity[pad].store(unsigned(event.midi.value), std::memory_order_relaxed);
             held[pad].store(true, std::memory_order_release);
@@ -11447,6 +11457,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         bool hasSelectedNotes = false;
         {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             const int pattern = activePattern.load();
             hasSelectedNotes = std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
                 [pattern](const midi_grid::Note& n) { return n.selected && n.pattern == pattern; });
@@ -11497,6 +11508,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 bool transposed = false;
                 if (gridMode.load()) {
                     std::lock_guard<std::mutex> lock(editMutex);
+                    prunePianoPadSelection();
                     const int pattern = activePattern.load();
                     const bool selected = std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
                         [pattern](const midi_grid::Note& n) { return n.selected && n.pattern == pattern; });
@@ -11541,6 +11553,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             gridK1Remainder = 0;
         } else if (delta != 0 || gridTool.load() == gridPanTool) {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             const int pattern = activePattern.load();
             const bool selected = std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(),
                 [pattern](const midi_grid::Note& n) { return n.selected && n.pattern == pattern; });
@@ -11603,9 +11616,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             const int tick = gridCursor.load();
             const int pitch = gridMode.load() ? gridPitchTop.load() - gridRow.load() :
                 midi_grid::drum_key_for_pad(activeBank.load()*16 + gridLanePage.load()*8 + gridRow.load());
-            const int lane = gridMode.load() ? selectedPad.load() :
-                activeBank.load()*16 + gridLanePage.load()*8 + gridRow.load();
             std::lock_guard<std::mutex> lock(editMutex);
+            const int lane = gridMode.load() ? pianoDrawPad() :
+                activeBank.load()*16 + gridLanePage.load()*8 + gridRow.load();
             if (gridTool.load() == gridCutTool) {
                 const int at = playing.load() && !playlistMode.load() ? midiTick.load() : tick * 16;
                 cutGridNote(pattern, lane, pitch, at);
@@ -11625,13 +11638,22 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         const int row = piano ? gridPitchTop.load() - gridRow.load() : gridLanePage.load() * 8 + gridRow.load();
         const int lane = activeBank.load() * 16 + row;
         std::lock_guard<std::mutex> lock(editMutex);
+        prunePianoPadSelection();
         auto& notes = midiEditor.notes;
-        auto hit = std::find_if(notes.rbegin(), notes.rend(), [=](const midi_grid::Note& note) {
-            if (note.pattern != pattern || (piano ? note.pitch != row : note.lane != lane)) return false;
+        const auto hitsCursor = [&](const midi_grid::Note& note) {
+            if (note.pattern != pattern || !gridShowsPad(note.lane) ||
+                (piano ? note.pitch != row : note.lane != lane)) return false;
             const int onset = note.start * 16 + note.fine;
             const int duration = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
             return onset < (tick + zoom) * 16 && (piano ? onset + duration > tick * 16 : onset >= tick * 16);
-        });
+        };
+        auto hit = notes.rend();
+        if (piano && pianoVisiblePads.any()) {
+            hit = std::find_if(notes.rbegin(), notes.rend(), [&](const auto& note) {
+                return note.lane == pianoTargetPad && hitsCursor(note);
+            });
+        }
+        if (hit == notes.rend()) hit = std::find_if(notes.rbegin(), notes.rend(), hitsCursor);
         if (hit == notes.rend() && !piano && !additive && gridTool.load() != gridMoveTool &&
             gridTool.load() != gridLengthTool) {
             if (!editTakeActive()) {
@@ -11906,6 +11928,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             is_button(event.input, SurfaceButton::Minus) ||
             is_button(event.input, SurfaceButton::Plus)) {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             auto& e=midiEditor;
             const int tick=gridCursor.load();
             const int pattern=activePattern.load();
@@ -11919,7 +11942,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             } else {
                 switch(gridTool.load()) {
                     case 0: e.copy(); break;
-                    case 1: e.paste(tick); break;
+                    case 1: pasteGridNotes(tick, pattern); break;
                     case 2: e.strum(4); break;
                     case 3: e.strum(4,true); break;
                     case 4: e.flip(midi_grid::Flip::X); break;
@@ -11930,8 +11953,16 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                     case 9: e.chop(16); break;
                     case 10: e.randomize(unsigned(tick+pattern*257+e.nextId*65537),2,8,4); break;
                     case 11: e.eraseSelected(); break;
-                    case 12: for(auto& n:e.notes) if(n.pattern==pattern && n.start<tick+16 && n.start+n.length>tick && (gridMode.load()?n.pitch==pitch:n.lane==lane)) n.selected=true; break;
-                    case gridSelectAllTool: e.selectAllInPattern(pattern); break;
+                    case 12:
+                        for (auto& note : e.notes)
+                            if (note.pattern == pattern && gridShowsPad(note.lane) && note.start < tick + 16 &&
+                                note.start + note.length > tick && (gridMode.load() ? note.pitch == pitch : note.lane == lane))
+                                note.selected = true;
+                        break;
+                    case gridSelectAllTool:
+                        e.selectAllInPattern(pattern);
+                        prunePianoPadSelection();
+                        break;
                     case gridLengthTool:
                     case gridMoveTool: e.clearSelection(); return;
                     case gridRangeTool:
@@ -11945,11 +11976,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                         return;
                     case gridCutTool:
                         if (!editTakeActive())
-                            cutGridNote(pattern, lane, pitch,
+                            cutGridNote(pattern, gridMode.load() ? pianoDrawPad() : lane, pitch,
                                 playing.load() && !playlistMode.load() ? midiTick.load() : tick * 16);
                         break;
                     case gridDrawTool:
-                        if (gridMode.load() && !editTakeActive()) drawGridNote(pattern, selectedPad.load(), pitch, tick);
+                        if (gridMode.load() && !editTakeActive()) drawGridNote(pattern, pianoDrawPad(), pitch, tick);
                         break;
                 }
             }
@@ -12584,6 +12615,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load()==2) {
         if (shiftHeld.load() && gridMode.load()) {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             auto& e = midiEditor;
             const int pattern = activePattern.load();
             const bool any = std::any_of(e.notes.begin(), e.notes.end(), [pattern](const midi_grid::Note& n) {
@@ -12703,6 +12735,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             midiEditor.clearSelection();
         } else if (!editTakeActive()) {
             std::lock_guard<std::mutex> lock(editMutex);
+            prunePianoPadSelection();
             if (midiEditor.eraseSelected(activePattern.load())) {
                 gridDrawNoteId = 0;
                 publishMidi();
@@ -13472,6 +13505,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         label("B3 REPLACE", 219, 164, 84, 11.f, opensampl_popup::accent);
         return;
     }
+    if (pianoPadPickerOpen.load() && page.load() == 2 && gridMode.load()) { drawPianoPadPicker(g); return; }
     if (gridEditPattern >= 0) { drawGridEditTool(g); return; }
     if (gridHumanizePattern >= 0) { drawGridHumanize(g); return; }
     if (mixerPresetOpen) { drawMixerPresets(g); return; }
@@ -14422,8 +14456,18 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             "RANDOM", "DELETE", "SELECT REGION", "CUT AT PLAYHEAD", "DRAW", "HUMANIZE", "SELECT ALL", "SELECT RANGE", "VELOCITY", "LEGATO", "PAN", "NOTE LENGTH", "MOVE"
         };
         text("TOOL: " + juce::String(gridToolLabels[std::clamp(gridTool.load(), 0, gridToolCount - 1)]),
-             10, 27, 225, 17, 12, accent);
-        text("PAD " + juce::String(pad%16+1), 248, 29, 62, 14, 10, dim, juce::Justification::centredRight);
+             10, 27, 185, 17, 12, accent);
+        if (!fromStudio && gridMode.load()) {
+            std::lock_guard<std::mutex> lock(editMutex);
+            const int count = int(pianoVisiblePads.count());
+            const auto view = count == 0 ? juce::String("ALL PADS") :
+                count == 1 ? "PAD " + pianoPadLabel(pianoTargetPad) :
+                juce::String(count) + " PADS / " + pianoPadLabel(pianoTargetPad);
+            text(view, 190, 29, 120, 14, 10, count ? pianoPadColour(pianoTargetPad) : dim,
+                 juce::Justification::centredRight);
+        } else {
+            text("PAD " + juce::String(pad%16+1), 248, 29, 62, 14, 10, dim, juce::Justification::centredRight);
+        }
     } else {
         if (pg == 0) {
             juce::Path footer;
@@ -14495,7 +14539,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         controls[0] = gridTool.load() == gridPanTool ? "K1 PAN" : "K1 NUDGE";
         shifted[0] = "S: TOOLS";
         controls[1] = "K2 TEMPO"; controls[2] = "K3 LENGTH";
-        shifted[2] = "S+P5 DUCK";
+        shifted[2] = gridMode.load() && !fromStudio ? "S+FX PADS" : "S+P5 DUCK";
         controls[3] = gridTool.load() == gridHumanizeTool ? "B1 HUMANIZE" :
             gridTool.load() == gridSelectAllTool ? "B1 SELECT ALL" :
             gridTool.load() == gridMoveTool || gridTool.load() == gridLengthTool ? "B1 CLEAR" :
@@ -15594,10 +15638,25 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 studioDisplayNotes.push_back(note);
             }
         }
+        // Split coincident pitches into coloured strips for the pads that actually
+        // have notes on that row. A single pad gets the full row.
+        const bool colourByPad = piano && !fromStudio;
+        const int pitchTop = gridPitchTop.load();
+        std::array<std::bitset<128>, 16> rowPads {};
+        if (colourByPad) {
+            for (const auto& note : midiEditor.notes) {
+                const int row = pitchTop - note.pitch;
+                if (row < 0 || row >= visibleRows || note.pattern != pattern || !gridShowsPad(note.lane)) continue;
+                const int start = note.start * 16 + note.fine;
+                const int length = note.durationMicro > 0 ? note.durationMicro : std::max(1, note.length) * 16;
+                if (start < (startTick + visibleTicks) * 16 && start + length > startTick * 16)
+                    rowPads[size_t(row)].set(size_t(note.lane));
+            }
+        }
         const int lowest = std::max(0, highest - 7);
         for(int row=0;row<visibleRows;++row) {
             const int lane=fromStudio ? lowest + row : gridLanePage.load()*8+row;
-            const int pitch=fromStudio ? lowest + 7 - row : gridPitchTop.load()-row;
+            const int pitch=fromStudio ? lowest + 7 - row : pitchTop - row;
             const int y=top+row*cellH;
             if (!fromStudio && !piano && lane >= 16) continue;
             const bool focused = row == focusRow;
@@ -15631,8 +15690,17 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             const float pixelsPerTick = float(cellW) / float(zoom);
             const float viewportLeft = float(left);
             const float viewportRight = float(left + 16 * cellW);
+            const int noteHeight = cellH - 4;
+            const int bandCount = colourByPad ? std::clamp(int(rowPads[size_t(row)].count()), 1, noteHeight) : 1;
+            std::array<int, 128> padBands {};
+            if (bandCount > 1) {
+                int band = 0;
+                for (size_t pad = 0; pad < padBands.size(); ++pad)
+                    if (rowPads[size_t(row)][pad]) padBands[pad] = band++ % bandCount;
+            }
             for (const auto& n : (fromStudio ? studioDisplayNotes : midiEditor.notes)) {
-                if (n.pattern != pattern || (piano ? n.pitch != pitch : n.lane != (fromStudio ? lane : bankStart + lane))) continue;
+                if (n.pattern != pattern || (piano ? n.pitch != pitch : n.lane != (fromStudio ? lane : bankStart + lane)) ||
+                    (colourByPad && !gridShowsPad(n.lane))) continue;
                 const float start = float(n.start) + float(n.fine) / 16.0f;
                 const float end = start + (n.durationMicro > 0 ? float(n.durationMicro) / 16.0f : float(std::max(1, n.length)));
                 if (end <= float(startTick) || start >= float(startTick + visibleTicks)) continue;
@@ -15651,15 +15719,23 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     ? cold.interpolatedWith(mid, heat / 0.35f)
                     : heat < 0.72f ? mid.interpolatedWith(warm, (heat - 0.35f) / 0.37f)
                                    : warm.interpolatedWith(hot, (heat - 0.72f) / 0.28f);
-                g.setColour(velocityColour);
-                g.fillRect(x0, float(y + 2), noteWidth, float(cellH - 4));
+                const int band = colourByPad ? padBands[size_t(n.lane)] : 0;
+                const int noteY = y + 2 + band * noteHeight / bandCount;
+                const int height = y + 2 + (band + 1) * noteHeight / bandCount - noteY;
+                const auto fill = colourByPad ? pianoPadColour(n.lane) : velocityColour;
+                g.setColour(fill);
+                g.fillRect(x0, float(noteY), noteWidth, float(height));
+                if (colourByPad && height >= 6 && noteWidth >= 14.0f) {
+                    text(pianoPadLabel(n.lane), int(std::ceil(x0)) + 1, noteY, int(noteWidth) - 3, height,
+                         7, fill.contrasting());
+                }
                 if (!fromStudio && (n.selected || n.id == gridDrawNoteId)) {
                     g.setColour(juce::Colours::white);
-                    g.drawRect(x0, float(y + 2), noteWidth, float(cellH - 4), 1.0f);
+                    g.drawRect(x0, float(noteY), noteWidth, float(height), 1.0f);
                 }
-                if (noteWidth >= 3.0f) {
+                if (noteWidth >= 3.0f && height > 2) {
                     g.setColour(juce::Colours::black.withAlpha(0.5f));
-                    g.fillRect(x1 - 1.0f, float(y + 3), 1.0f, float(cellH - 6));
+                    g.fillRect(x1 - 1.0f, float(noteY + 1), 1.0f, float(height - 2));
                 }
             }
             if(row==focusRow) {
@@ -18852,6 +18928,8 @@ bool OpenSamplApp::resetEmptyProject() {
     drumIconPickerOpen = false;
     {
         std::lock_guard<std::mutex> lock(editMutex);
+        pianoPadPickerOpen.store(false);
+        pianoVisiblePads.reset();
         midiEditor.notes.clear();
         midiEditor.nextId = 1;
         setRecordGridTicks(0);
@@ -20020,6 +20098,8 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     {
         std::lock_guard<std::mutex> lock(editMutex);
         undoSteps.clear(); redoSteps.clear();
+        pianoPadPickerOpen.store(false);
+        pianoVisiblePads.reset();
         midiEditor.notes = std::move(loadedMidi);
         midiEditor.nextId = int(midiEditor.notes.size()) + 1;
         setRecordGridTicks(loadedQuantize);
@@ -21402,7 +21482,10 @@ void OpenSamplApp::service(Hardware& hardware) {
         { std::lock_guard<std::mutex> lock(editMutex);
           midiEditor.endRecordingTake();
           changed = midiEditor.undo(undoRequest > 0);
-          if (changed) publishMidi(); }
+          if (changed) {
+              if (page.load() == 2) prunePianoPadSelection();
+              publishMidi();
+          } }
         if (!changed) undoPatternStep(undoRequest > 0);
     }
     serviceExpansionBrowser();

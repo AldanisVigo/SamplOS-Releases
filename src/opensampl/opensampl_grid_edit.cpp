@@ -96,21 +96,22 @@ bool OpenSamplApp::gridEditToolSurface(const SurfaceEvent& event) {
         const int start = (gridRangeStart - 1) * barLength;
         const int end = gridRangeEnd * barLength;
         for (auto& note : editor.notes)
-            note.selected = inPattern(note) && onset(note) >= start && onset(note) < end &&
+            note.selected = inPattern(note) && gridShowsPad(note.lane) && onset(note) >= start && onset(note) < end &&
                 (!gridRangeRowOnly || (piano ? note.pitch == pitch : note.lane == lane));
         return true;
     }
 
     if (tool == gridPanTool) {
+        prunePianoPadSelection();
         if (editor.panSelected(pattern, gridPan)) publishMidi();
         return true;
     }
     const int end = sequenceLengthTicks(pattern);
     const bool hasSelection = std::any_of(editor.notes.begin(), editor.notes.end(), [&](const auto& note) {
-        return inPattern(note) && note.selected;
+        return inPattern(note) && gridShowsPad(note.lane) && note.selected;
     });
     const auto target = [&](const auto& note) {
-        return inPattern(note) && onset(note) < end && (!hasSelection || note.selected);
+        return inPattern(note) && gridShowsPad(note.lane) && onset(note) < end && (!hasSelection || note.selected);
     };
     auto updated = editor.notes;
     int nextId = editor.nextId;
@@ -198,12 +199,15 @@ void OpenSamplApp::drawGridEditTool(juce::Graphics& g) {
         field(2, "K3 ROWS", gridRangeRowOnly ? "Current row" : "All rows");
     } else {
         int selected = 0;
+        bool filtered = false;
         {
             std::lock_guard<std::mutex> lock(editMutex);
+            filtered = gridMode.load() && pianoVisiblePads.any();
             for (const auto& note : midiEditor.notes)
-                if (note.pattern == gridEditPattern && note.selected) ++selected;
+                if (note.pattern == gridEditPattern && gridShowsPad(note.lane) && note.selected) ++selected;
         }
-        label(selected ? juce::String(selected) + " selected notes" : pan ? "Select some notes first" : "All notes in sequence",
+        label(selected ? juce::String(selected) + " selected notes" : pan ? "Select some notes first" :
+              filtered ? "Notes on shown pads" : "All notes in sequence",
               20, 61, 280, 13.f, ink);
         if (pan) {
             field(0, "K1 / WHEEL", gridPan == 0 ? juce::String("Center") :
@@ -224,19 +228,31 @@ void OpenSamplApp::drawGridEditTool(juce::Graphics& g) {
 }
 
 
-void OpenSamplApp::focusPianoRoll() {
+void OpenSamplApp::focusPianoRoll(bool keepTime) {
     std::lock_guard<std::mutex> lock(editMutex);
+    prunePianoPadSelection();
     const int pattern = activePattern.load(), barTicks = sequenceBarTicks(pattern) / 16;
+    const int windowLength = 16 * gridZoom.load();
+    const int windowStart = gridCursor.load() / windowLength * windowLength;
+    const int windowEnd = windowStart + windowLength;
+    const auto shown = [&](const auto& note) { return note.pattern == pattern && gridShowsPad(note.lane); };
+    const auto onPage = [&](const auto& note) {
+        const int start = onset(note);
+        const int length = note.durationMicro > 0 ? note.durationMicro : note.length * microticksPerGridTick;
+        return shown(note) && start < windowEnd * microticksPerGridTick &&
+            start + length > windowStart * microticksPerGridTick;
+    };
+    const bool focusCurrentPage = keepTime && std::any_of(midiEditor.notes.begin(), midiEditor.notes.end(), onPage);
     int first = std::numeric_limits<int>::max();
     for (const auto& note : midiEditor.notes)
-        if (note.pattern == pattern) first = std::min(first, note.start);
+        if (focusCurrentPage ? onPage(note) : shown(note)) first = std::min(first, note.start);
     if (first == std::numeric_limits<int>::max()) return;
     const int end = (first / barTicks + 1) * barTicks;
     std::array<int, 128> counts {};
     int firstPitch = -1;
     int bestStart = first;
     for (const auto& note : midiEditor.notes) {
-        if (note.pattern != pattern || note.start >= end) continue;
+        if (focusCurrentPage ? !onPage(note) : !shown(note) || note.start >= end) continue;
         ++counts[size_t(note.pitch)];
         if (firstPitch < 0 || note.start < bestStart) {
             firstPitch = note.pitch;
@@ -258,7 +274,7 @@ void OpenSamplApp::focusPianoRoll() {
     int focus = std::clamp(firstPitch, bestTop - rows + 1, bestTop);
     for (int pitch = bestTop - rows + 1; pitch <= bestTop; ++pitch)
         if (counts[size_t(pitch)] > counts[size_t(focus)]) focus = pitch;
-    gridCursor.store(first);
+    if (!keepTime) gridCursor.store(first);
     gridPitchTop.store(bestTop);
     gridRow.store(bestTop - focus);
     gridSelecting.store(false);
