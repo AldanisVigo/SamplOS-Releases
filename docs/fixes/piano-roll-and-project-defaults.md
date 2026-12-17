@@ -7,3 +7,7 @@ New projects start at 90 BPM with 1/16 Time Correct, record quantize, metronome,
 ## Verification
 
 The Linux ARM64 build passed its audio self-test and seven native suites covering Piano Roll pad filtering and navigation, recording quantize and project persistence, Song mode sequence handoffs, MIDI output and sync, external MIDI recording, 16 Levels ratchet recording, and Arranger audio recording. The Python suite ran 404 tests with 7 skips.
+
+## MPC SD installation
+
+Used SSH to install and verify test build `2fbfdc9ba96f` on the MPC Sample SD card. All payload files passed their checksum checks. The root and nested launchers were preserved, and the external VST2 folder remained disabled. The previous build is backed up on the card under `.samplos-before-seq-defaults.ONN3eF/sample-base`.
