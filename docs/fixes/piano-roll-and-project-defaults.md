@@ -11,3 +11,5 @@ The Linux ARM64 build passed its audio self-test and seven native suites coverin
 ## MPC SD installation
 
 Used SSH to install and verify test build `2fbfdc9ba96f` on the MPC Sample SD card. All payload files passed their checksum checks. The root and nested launchers were preserved, and the external VST2 folder remained disabled. The previous build is backed up on the card under `.samplos-before-seq-defaults.ONN3eF/sample-base`.
+
+After the project was saved, SamplOS was restarted from the SD launcher. The running binary matched the installed SHA-256, the app service was active, and its control status reported 90 BPM. Hardware shortcut and recording-default checks are ready for the user.
