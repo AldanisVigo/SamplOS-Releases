@@ -13,3 +13,9 @@ The Linux ARM64 build passed its audio self-test and seven native suites coverin
 Used SSH to install and verify test build `2fbfdc9ba96f` on the MPC Sample SD card. All payload files passed their checksum checks. The root and nested launchers were preserved, and the external VST2 folder remained disabled. The previous build is backed up on the card under `.samplos-before-seq-defaults.ONN3eF/sample-base`.
 
 After the project was saved, SamplOS was restarted from the SD launcher. The running binary matched the installed SHA-256, the app service was active, and its control status reported 90 BPM. Hardware shortcut and recording-default checks are ready for the user.
+
+## Checking the tempo after recovery
+
+On the MPC, the new build initially reported 90 BPM. After the recovery snapshot loaded, Main and the control interface both showed the 130 BPM stored in that snapshot. Recovered sessions restore project settings just like other loaded projects.
+
+To check the defaults on hardware, open Projects with B2 from Main. In Projects, press SHIFT + B2 and follow the prompts to save any current work and create a new project. The Main header then shows the new project's tempo.
