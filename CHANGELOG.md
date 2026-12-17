@@ -3,6 +3,7 @@
 ## v0.1.0-beta.157-instruments.28
 
 - **Stems and SmartKit.** The installer ZIP includes the worker and all four stem models. Extract the ZIP and copy the `autorun` and `SamplOS` folders to the SD card root. Merge `SamplOS` with the existing folder when updating to preserve projects and recordings.
+- **On-board manual.** Press SHIFT + Pad 8 to open Settings, then choose User Manual. The illustrated guide works offline and covers bundled Stems and SmartKit, fractional BPM, and the Piano Roll pad filter and colors.
 
 ## v0.1.0-beta.157-instruments.27
 
