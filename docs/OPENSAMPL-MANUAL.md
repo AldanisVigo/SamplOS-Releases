@@ -10,7 +10,7 @@ There is still a risk of device damage, including bricking, especially if you us
 Use SamplOS at your own risk. To the extent permitted by applicable law, the SamplOS developers and distributors assume no responsibility for any bricked or damaged MPC Sample device resulting from the installation or use of the software.
 
 ### Choose an install ZIP
-Open Downloads on the SamplOS page and choose Download ZIP. The installer is available without an account. Check the firmware and installation steps in the ZIP’s README.txt. Instruments and effects are available separately in the plugin catalog.
+Open Downloads on the SamplOS page and choose Download ZIP. The installer is available without an account. The installer is available without an account. Check the firmware and installation steps in the ZIP’s README.txt. Instruments and effects are available separately in the plugin catalog.
 
 ### Copy the install to the card
 Back up your microSD card. If the MPC Sample already reads it, keep its format and volume name. Extract the ZIP, then copy its autorun and SamplOS folders to the card root. Merge SamplOS with any existing SamplOS folder to keep projects and recordings. On firmware 1.4.0.8, also copy the separate autorun.sh to the card root and follow the Developer Mode steps in README.txt. For an update, replace both startup items that apply to your firmware. Leave projects, recordings, expansions, and optional packs in place. SamplOS renames the legacy data folder to SamplOS when that name is available. If both folders exist, keep both.
@@ -41,6 +41,17 @@ During playback, Main and the sequence grid flash the pads hit by the selected s
 Q controls whether recording is quantized. TC shows whether a time-correction division is set. Full Level plays live pads at full velocity. CPU and MEM report device usage.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.28
+
+- **Stems and SmartKit.** The installer ZIP includes the worker and all four stem models. Extract the ZIP and copy the `autorun` and `SamplOS` folders to the SD card root. Merge `SamplOS` with the existing folder when updating to preserve projects and recordings.
+
+### v0.1.0-beta.157-instruments.27
+
+- **Fractional BPM.** Project Timing and Sequence Timing have separate whole-BPM and hundredths fields. Use the encoder to enter values such as 90.03 BPM.
+- **Piano Roll.** SEQ opens Piano Roll and SHIFT + B1 switches to Drum Grid. In Piano Roll, SHIFT + PAD FX opens the picker. Filter one or more pads and use the matching colors on notes, pad tiles, and MPC pad lights.
+- **New-project defaults.** New projects start at 90 BPM with 1/16 Time Correct, record quantize, metronome, and count-in enabled. Saved and recovered projects restore their own settings.
+- **Song mode.** Improved note handoffs when moving between sequences.
 
 ### v0.1.0-beta.157-instruments.26
 
