@@ -5,3 +5,5 @@ The first pad-filter test build displayed the four pad rows upside down. The pic
 The pad numbers used for note filtering are unchanged. The render regression checks the visible positions of A1 and A16 alongside the existing pad-selection and overlapping-note checks.
 
 The ARM64 render regression and the stripped application self-test passed. The full suite finished with 397 passed and 7 skipped.
+
+The corrected test build at `98f11c9` was installed and launched from the MPC SD card. SSH verified the running binary hash and a responsive control interface. The previous Piano Roll test package is backed up on the card.
