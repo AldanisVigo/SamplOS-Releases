@@ -1,0 +1,9 @@
+# Piano Roll and new-project defaults
+
+The standalone MPC's SEQ button opens Piano Roll. SHIFT + B1 switches to Drum Grid and back. The shifted button legend names the destination. Returning to the editor with SEQ picks Piano Roll again, including from the Arranger or the sequence selector.
+
+New projects start at 90 BPM with 1/16 Time Correct, record quantize, metronome, and count-in enabled. Sequences follow the project tempo until a sequence tempo is assigned. Starting a new project after opening an existing one applies the same defaults as a fresh launch. Saved projects continue to restore their own tempo, grid division, and recording controls.
+
+## Verification
+
+The Linux ARM64 build passed its audio self-test and seven native suites covering Piano Roll pad filtering and navigation, recording quantize and project persistence, Song mode sequence handoffs, MIDI output and sync, external MIDI recording, 16 Levels ratchet recording, and Arranger audio recording. The Python suite ran 404 tests with 7 skips.

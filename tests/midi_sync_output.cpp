@@ -24,6 +24,7 @@ void check(bool condition, const char* message) {
 
 void exerciseLiveOutput() {
     auto app = std::make_unique<OpenSamplApp>();
+    app->bpm.store(130); // The fixed render windows below assume this tempo.
     Ports ports;
     AudioBlock input{}, output{};
     constexpr int channel = 3;

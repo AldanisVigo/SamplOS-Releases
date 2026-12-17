@@ -31,7 +31,7 @@ The strip above the workspace shows the current assignments. The smaller line sh
 ### Make a first beat
 Press SAMPLE SELECT. Browse with the wheel, push to open a folder, tap a destination pad and push on a WAV to assign it. Repeat for more pads.
 
-Press SEQ for the grid. Push on empty drum cells to add hits or use SEQ REC and PLAY to record your pads. Press STOP. Open the Arranger with SHIFT + Pad 12 and press B1 to place the current sequence. Press PLAY to hear it.
+Press SEQ to open Piano Roll, then SHIFT + B1 to open Drum Grid. Push on empty drum cells to add hits or use SEQ REC and PLAY to record your pads. Press STOP. Open the Arranger with SHIFT + Pad 12 and press B1 to place the current sequence. Press PLAY to hear it.
 
 ### Main status
 Press SAMPLE to return to Main. Tap pads to choose and audition sounds. PAD BANK changes the active bank. Main shows the selected waveform, Time Signature, Full Level, Q, TC and the count-in icon.
@@ -522,7 +522,7 @@ Use B3 in the grid to pick the time-correction division. The T options are tripl
 ![Drum grid rows represent pad lanes. The focused cell shows where the encoder will act.](manual-images/drum-grid.png)
 
 ### Move around the grid
-Press SEQ to open the sequencer. SHIFT + B1 switches between Drum Grid (pad lanes) and Piano Roll (pitches). Both views edit the same sequence. Turn the wheel to move the cursor in time. Hold SHIFT and turn to move through rows. The Move and Note Length tools provide dedicated controls for changing selected notes.
+Press SEQ to open Piano Roll (pitches). Press SHIFT + B1 to switch to Drum Grid (pad lanes), then press it again to return to Piano Roll. Both views edit the same sequence. Turn the wheel to move the cursor in time. Hold SHIFT and turn to move through rows. The Move and Note Length tools provide dedicated controls for changing selected notes.
 
 B2 cycles time zoom. SHIFT + fader changes time zoom directly. With no notes selected, the fader changes the number of visible rows.
 
@@ -613,7 +613,7 @@ With notes selected, K1 nudges timing in fine steps. Minus and Plus move selecte
 In Piano Roll, K2 transposes the selection and SHIFT + B2 duplicates it one octave up. With no selection, K2 changes sequence tempo. K3 changes sequence length.
 
 ### Record, quantize and undo
-New projects start at **130 BPM**, with **TC Off**, **record quantize Off**, and **Swing 50%**. Sequences inherit the project tempo until you assign a sequence tempo. Saved projects restore their own settings.
+New projects start at **90 BPM** with **TC 1/16**, **record quantize On**, **metronome On**, **count-in On**, and **Swing 50%**. Sequences inherit the project tempo until you assign a sequence tempo. Saved projects restore their own settings.
 
 Press SEQ REC to arm, PLAY to run the sequence and STOP when finished. B3 cycles TC through 1/4, 1/8, 1/16, 1/32, 1/64, 1/128 and Off. SHIFT + B3 toggles record quantize. Choose a division and turn record quantize on to snap incoming hits. Changing the division leaves recorded notes in place.
 

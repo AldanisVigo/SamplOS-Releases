@@ -464,7 +464,7 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
     const auto textPreference = displayTextPreference();
     if (textPreference.existsAsFile() && textPreference.getSize() <= 16)
         largeDisplayText.store(textPreference.loadFileAsString().trim() != "Standard");
-    setRecordGridTicks(0);
+    setRecordGridTicks(defaultRecordGridTicks);
     // Arranger channel gain is multiplicative. Value-initialized atomics are
     // zero, which silences BOTH pattern voices and disk-backed audio clips.
     // Start every track at unity; user mixer adjustments still override it.
@@ -9746,7 +9746,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             sequenceCopySource.store(-1);
             sequenceCopyConfirm.store(-1);
             arrangerMixerOpen.store(false);
-            page.store(2);
+            openPianoRoll();
             return;
         }
         if (event.pad == 11 && (event.midi.status & 0xf0) == 0x90 &&
@@ -12014,7 +12014,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (allowsPattern(arrangerTrackType(playlistTrack.load()))) {
             if (const auto* clip = playlist.find(playlistSelected.load()); clip && clip->track == playlistTrack.load())
                 selectArrangerClip(clip->id);
-            page.store(2);
+            openPianoRoll();
         }
         return;
     }
@@ -12049,7 +12049,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     }
     else if (is_button(event.input, SurfaceButton::Seq)) {
         if (event.input.pressed && page.load() == 1) leaveManualChopAudition();
-        arrangerMixerOpen.store(false); page.store(shiftHeld.load() ? 7 : 2);
+        arrangerMixerOpen.store(false);
+        if (shiftHeld.load()) page.store(7);
+        else openPianoRoll();
     }
     else if (is_button(event.input, SurfaceButton::Mute)) {
         if (page.load() == 7) {
@@ -14547,7 +14549,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             gridTool.load() == gridCutTool ? "B1 CUT" :
             gridTool.load() == gridDrawTool && gridMode.load() ? "B1 DRAW" : "B1 APPLY";
         controls[4] = "B2 ZOOM"; controls[5] = "B3 QUANT";
-        shifted[3] = "S: PIANO/DRUM";
+        shifted[3] = gridMode.load() ? "S: DRUM" : "S: PIANO";
         shifted[1] = gridMode.load() && gridTool.load() == gridCutTool ? "S+P13 DRAW" : "S+P13 CUT";
         shifted[5] = "S: REC Q";
         shifted[4] = "S: LANES";
@@ -18895,6 +18897,8 @@ bool OpenSamplApp::resetEmptyProject() {
     projectCurrentFile = juce::File();
     projectNameDraft = "NEW PROJECT";
     bpm.store(defaultProjectBpm);
+    metronomeEnabled.store(true);
+    countInEnabled.store(true);
     projectMeter.store(0);
     activePattern.store(0);
     activeBank.store(0);
@@ -18932,9 +18936,8 @@ bool OpenSamplApp::resetEmptyProject() {
         pianoVisiblePads.reset();
         midiEditor.notes.clear();
         midiEditor.nextId = 1;
-        setRecordGridTicks(0);
-        lastRecordGridTicks = 16;
-        recordQuantizeEnabled.store(false);
+        setRecordGridTicks(defaultRecordGridTicks);
+        recordQuantizeEnabled.store(true);
         midiEditor.undoStack.clear();
         midiEditor.redoStack.clear();
         undoSteps.clear();

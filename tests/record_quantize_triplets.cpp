@@ -35,6 +35,15 @@ int main() {
         ~RemoveTestCard() { root.deleteRecursively(); }
     } cleanup{root};
     auto app = std::make_unique<OpenSamplApp>(nullptr, root);
+    const auto checkNewProject = [&] {
+        check(app->bpm.load() == 90 && app->tempoForSequence(0) == 90, "new projects should start at 90 BPM");
+        check(app->recordQuantizeEnabled.load() && app->recordGridTicks.load() == 16 &&
+              app->midiEditor.quantizeTicks == 16 && app->lastRecordGridTicks == 16,
+              "new projects should start with record quantize and 1/16 TC");
+        check(app->metronomeEnabled.load() && app->countInEnabled.load(),
+              "new projects should start with metronome and count-in enabled");
+    };
+    checkNewProject();
     const auto press = [&](SurfaceButton button) {
         for (const bool down : {true, false}) {
             const MidiEvent event{0x90, surface_buttons[size_t(button)].number, uint8_t(down ? 127 : 0)};
@@ -42,6 +51,7 @@ int main() {
         }
     };
     press(SurfaceButton::Seq);
+    app->setRecordGridTicks(0); // Check the full B3 cycle starting at Off.
     for (const int expected : recordDivisions) {
         press(SurfaceButton::TopRight);
         check(app->recordGridTicks.load() == expected, "B3 must offer all straight and triplet divisions");
@@ -54,6 +64,10 @@ int main() {
     check(!app->midiEditor.notes.empty(), "record a pad strike");
     const auto& note = app->midiEditor.notes.back();
     check(note.start * 16 + note.fine == 683, "recorded pad hit must land on the triplet");
+    app->bpm.store(111);
+    app->recordQuantizeEnabled.store(false);
+    app->metronomeEnabled.store(false);
+    app->countInEnabled.store(false);
     app->projectNameDraft = "Triplets";
     check(app->saveProject(), "save triplet grid");
     const auto file = app->projectCurrentFile;
@@ -61,6 +75,9 @@ int main() {
     app = std::make_unique<OpenSamplApp>(nullptr, root);
     check(app->loadProjectFile(file) && app->recordGridTicks.load() == eighthTriplet &&
           app->lastRecordGridTicks == eighthTriplet, "restore the selection and last division");
+    check(app->bpm.load() == 111 && !app->recordQuantizeEnabled.load() &&
+          !app->metronomeEnabled.load() && !app->countInEnabled.load(),
+          "a saved project must keep its tempo and recording settings");
     check(app->levelsPitchScale.load() == 14, "legacy projects default to the Chromatic Pitch layout");
     app->levelsPitchScale.store(1);
     app->projectNameDraft = "Pitch Scale";
@@ -70,4 +87,6 @@ int main() {
     app = std::make_unique<OpenSamplApp>(nullptr, root);
     check(app->loadProjectFile(scaleProject) && app->levelsPitchScale.load() == 1 &&
           app->recordGridTicks.load() == eighthTriplet, "restore the Pitch scale and keep triplet timing");
+    check(app->resetEmptyProject(), "start a new project after opening a saved project");
+    checkNewProject();
 }

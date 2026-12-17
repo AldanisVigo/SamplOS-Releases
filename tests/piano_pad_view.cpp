@@ -9,9 +9,6 @@ int main() {
     auto app = std::make_unique<OpenSamplApp>();
     Session session;
     app->attach(session);
-    app->page.store(2);
-    app->gridMode.store(1);
-    app->gridCursor.store(16);
     app->midiEditor.add(0, 60, 16, 16, 80, 0);  // A1
     app->midiEditor.add(1, 60, 16, 16, 90, 0);  // A2 at the same pitch and time
     app->midiEditor.add(16, 60, 16, 16, 100, 0); // B1 at the same pitch and time
@@ -32,6 +29,31 @@ int main() {
         button(which);
         button(SurfaceButton::Shift, false);
     };
+    const auto seq = [&] {
+        button(SurfaceButton::Seq);
+        button(SurfaceButton::Seq, false);
+        check(app->page.load() == 2 && app->gridMode.load() == 1, "SEQ should open Piano Roll");
+    };
+    const auto drumGrid = [&] {
+        shifted(SurfaceButton::TopLeft);
+        check(app->gridMode.load() == 0, "SHIFT+B1 should switch to Drum Grid");
+    };
+    seq();
+    drumGrid();
+    button(SurfaceButton::Sample);
+    seq();
+    drumGrid();
+    shifted(SurfaceButton::Seq);
+    check(app->sequenceSelector.load(), "SHIFT+SEQ should still open the sequence selector");
+    seq();
+    drumGrid();
+    button(SurfaceButton::Shift);
+    tap(11);
+    button(SurfaceButton::Shift, false);
+    check(app->page.load() == 7, "open the Arranger before returning to the sequencer");
+    seq();
+    check(app->gridCursor.load() == 16, "Piano Roll should focus the first note when opened");
+
     const auto open = [&] {
         shifted(SurfaceButton::PadFx);
         check(app->pianoPadPickerOpen.load(), "SHIFT+PAD FX should open the Piano Roll pad picker");

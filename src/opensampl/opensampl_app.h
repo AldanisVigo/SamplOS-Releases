@@ -202,10 +202,11 @@ private:
     std::array<int,128> recordedNoteId {}; // surface thread: active note per pad
     std::array<int,128> recordedDurationLimit {};
     std::array<uint64_t,128> recordedStartTick {}; // surface thread: monotonic MIDI render clock
-    std::atomic<bool> recordQuantizeEnabled {false}; // independent of grid division
+    static constexpr int defaultRecordGridTicks = 16; // 1/16 notes
+    std::atomic<bool> recordQuantizeEnabled {true}; // independent of grid division
     std::atomic<int> swingPercent {midi_grid::straight_swing};
-    std::atomic<int> recordGridTicks {0}; // mirror of the editor division for the audio thread
-    int lastRecordGridTicks = 16; // protected by editMutex
+    std::atomic<int> recordGridTicks {defaultRecordGridTicks}; // mirror of the editor division for the audio thread
+    int lastRecordGridTicks = defaultRecordGridTicks; // protected by editMutex
     void setRecordGridTicks(int ticks);
     std::atomic<bool> fullLevelEnabled {false};
     std::array<std::atomic<int>, 128> sequenceSpeedPercent {}; // 50, 100, 200; 0 initializes as 100
@@ -213,7 +214,7 @@ private:
 
     std::atomic<bool> midiHasNotes {false};
     void publishMidi();
-    std::atomic<int> gridMode {0}; // 0 drum grid, 1 piano roll
+    std::atomic<int> gridMode {1}; // 0 drum grid, 1 piano roll
     std::atomic<int> gridLanePage {0}; // 8 lanes per view
     std::atomic<int> gridCursor {0}; // 1/64-note ticks
     static constexpr int gridCutTool = 13, gridDrawTool = 14, gridHumanizeTool = 15,
@@ -249,6 +250,7 @@ private:
     std::array<bool, 16> drumIconConsumedPads {};
     bool drumIconSurface(const SurfaceEvent&);
     void drawDrumIconPicker(juce::Graphics&);
+    void openPianoRoll();
     void focusPianoRoll(bool keepTime = false);
     // editMutex protects the Piano Roll view and draft masks. An empty mask shows all pads.
     std::bitset<128> pianoVisiblePads, pianoPadDraft;
@@ -1661,7 +1663,7 @@ private:
     std::map<int, std::string> arrangerMarkers;
     opensampl_lyrics::Editor markerEditor {24};
     std::array<bool, 16> timingConsumedPads {};
-    static constexpr int defaultProjectBpm = 130;
+    static constexpr int defaultProjectBpm = 90;
     std::atomic<int> bpm {defaultProjectBpm};
     // Surface-thread tap history. Three taps (two intervals) establish tempo;
     // subsequent taps average up to four recent intervals.
@@ -1670,8 +1672,8 @@ private:
     std::array<std::atomic<int>, 128> sequenceBars {}; // per-pattern length, initialized to 1 bar
     int seqK2Last = -1, seqK3Last = -1; // absolute controllers; surface thread only
     int seqK3Remainder = 0;
-    std::atomic<bool> metronomeEnabled {false};
-    std::atomic<bool> countInEnabled {false};
+    std::atomic<bool> metronomeEnabled {true};
+    std::atomic<bool> countInEnabled {true};
     std::atomic<bool> sequenceRecordReady {false}; // opens at first sequencer beat
     std::atomic<bool> countInGraceWindow {false}; // final 50 ms of count-in; audio-thread published
     std::atomic<int> countInRemaining {0}; // UI: beats remaining

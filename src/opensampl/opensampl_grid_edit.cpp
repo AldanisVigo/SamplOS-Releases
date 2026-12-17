@@ -228,6 +228,12 @@ void OpenSamplApp::drawGridEditTool(juce::Graphics& g) {
 }
 
 
+void OpenSamplApp::openPianoRoll() {
+    gridSelecting.store(false);
+    gridMode.store(1);
+    page.store(2);
+}
+
 void OpenSamplApp::focusPianoRoll(bool keepTime) {
     std::lock_guard<std::mutex> lock(editMutex);
     prunePianoPadSelection();
