@@ -42,7 +42,19 @@ class ReleaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             binary = Path(temp) / "sample-base"
             binary.write_bytes(b"\x7fELF not really")
-            files = make_release.collect(binary, "v0.1.0", "0123456789ab", "opensampl")
+            stem_runtime = Path(temp) / "runtime"
+            for name in make_release.STEM_FILES:
+                path = stem_runtime / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"test payload")
+            files = make_release.collect(binary, "v0.1.0", "0123456789ab", "opensampl", stem_runtime)
+            (stem_runtime / "Models/vocals.onnx").unlink()
+            with self.assertRaisesRegex(ValueError, "Models/vocals.onnx"):
+                make_release.collect(binary, "v0.1.0", "0123456789ab", "opensampl", stem_runtime)
+        self.assertEqual({name for name in files if name.startswith(make_release.STEM_PREFIX)},
+                         {make_release.STEM_PREFIX + name for name in make_release.STEM_FILES})
+        self.assertNotIn("tools/install_stem_pack.py", files)
+        self.assertIn(b"Copy the autorun and SamplOS folders", files["README.txt"])
         self.assertIn(b'/autorun/sample-base', files["autorun.sh"])
         self.assertIn(b'/sd-boot.sh', files["autorun.sh"])
         self.assertIn(b'6.18.59-imb-2026-10-26-rt9', files["autorun/sample-base/sd-worker.sh"])

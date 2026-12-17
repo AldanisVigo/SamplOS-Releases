@@ -13,12 +13,12 @@ Use SamplOS at your own risk. To the extent permitted by applicable law, the Sam
 Open Downloads on the SamplOS page and choose Download ZIP. The installer is available without an account. Check the firmware and installation steps in the ZIP’s README.txt. Instruments and effects are available separately in the plugin catalog.
 
 ### Copy the install to the card
-Back up your microSD card. If the MPC Sample already reads it, keep its format and volume name. Extract the ZIP, then copy its entire autorun folder to the card root. On firmware 1.4.0.8, also copy the separate autorun.sh to the card root and follow the Developer Mode steps in README.txt. For an update, replace both startup items that apply to your firmware. Leave projects, recordings, expansions, and optional packs in place. SamplOS renames the legacy data folder to SamplOS when that name is available. If both folders exist, keep both.
+Back up your microSD card. If the MPC Sample already reads it, keep its format and volume name. Extract the ZIP, then copy its autorun and SamplOS folders to the card root. Merge SamplOS with any existing SamplOS folder to keep projects and recordings. On firmware 1.4.0.8, also copy the separate autorun.sh to the card root and follow the Developer Mode steps in README.txt. For an update, replace both startup items that apply to your firmware. Leave projects, recordings, expansions, and optional packs in place. SamplOS renames the legacy data folder to SamplOS when that name is available. If both folders exist, keep both.
 
 Eject the card from the computer. With the MPC powered off, insert the card and turn it on.
 
 ### Use SamplOS with SampleBoot
-Keep the card's current volume name. With SampleBoot installed, copy the ZIP's autorun folder and separate autorun.sh into autorun/mods/SamplOS/ on the card. Keep SampleBoot's own startup files at the card root. Start the MPC and select SamplOS from SampleBoot's menu. Keep SamplOS and Expansions at the card root for projects, recordings and expansion samples. To update this installation, replace the SamplOS files inside its mod folder.
+Keep the card's current volume name. With SampleBoot installed, copy the ZIP's autorun folder and separate autorun.sh into autorun/mods/SamplOS/ on the card. Copy or merge the ZIP's SamplOS folder at the card root with the Stem Runtime. Keep SampleBoot's own startup files at the card root. Start the MPC and select SamplOS from SampleBoot's menu. Keep SamplOS and Expansions at the card root for projects, recordings and expansion samples. To update this installation, replace the SamplOS files inside its mod folder.
 
 ### Main screen
 ![The waveform and trim markers sit above the 16 pads. Sequence timing is on the left and CPU and memory are on the right.](manual-images/main.png)
@@ -485,7 +485,7 @@ PLAY auditions the entire source WAV, STOP ends audition, and B2 plays just the 
 ### Separate and assign stems
 In Sample Edit, choose STEMS. Turn the wheel to focus a stem, push to include or exclude it, and use minus or plus to change its destination. SHIFT + a pad assigns that physical pad in the active bank.
 
-B3 starts separation. Follow the progress message and use B3 again to cancel while working. The finished files go to SamplOS/Stems. If models are missing, install the separate stem runtime under SamplOS/StemRuntime on the card.
+B3 starts separation. Follow the progress message and use B3 again to cancel while working. The finished files go to SamplOS/Stems. The installer ZIP includes the worker and models in SamplOS/StemRuntime. Copy the SamplOS folder to the card root along with autorun. Merge the SamplOS folder when updating to keep existing projects and recordings.
 
 ## Sequences and timing
 

@@ -9,12 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZIP_DEFLATED, ZipFile
 
-STEM_FILES = (
-    "stem-worker", "lib/libonnxruntime.so.1",
-    "Models/vocals.onnx", "Models/drums.onnx", "Models/bass.onnx", "Models/other.onnx",
-    "LICENSE-Spleeter", "LICENSE-ONNXRuntime", "ThirdPartyNotices-ONNXRuntime.txt",
-    "MODEL-SOURCE.txt",
-)
+from make_release import STEM_FILES, STEM_PREFIX
+
 AI_FILES = (
     "sat-generate", "sat-generate-a55", "LICENSE.md", "NOTICE", "LICENSE_T5.md",
     "LICENSE-sa3.cpp", "LICENSE-ggml",
@@ -51,21 +47,23 @@ def package(boot, stem, ai, ai_update, output):
         readme = boot_zip.read("README.txt").decode()
         readme = readme.replace(
             "Copy the entire autorun folder to the top level of the card. Verify that",
-            "Copy autorun and OpenSampl to the top level of the card. On an existing\n"
-            "   card, merge the OpenSampl folder to keep your projects. Verify that",
+            "Copy autorun and SamplOS to the top level of the card. On an existing\n"
+            "   card, merge the SamplOS folder to keep your projects. Verify that",
         )
-        start = readme.index("Optional sample separation")
+        start = readme.find("Optional sample separation")
+        if start < 0:
+            start = readme.index("Stem separation\n")
         end = readme.index("To return to the stock app", start)
         readme = readme[:start] + FEATURES + readme[end:]
         with TemporaryDirectory(prefix=".full-install-", dir=output.parent) as temp:
             staged = Path(temp) / output.name
             with ZipFile(staged, "w", compression=ZIP_DEFLATED, compresslevel=3) as archive:
                 for name in boot_zip.namelist():
-                    if name not in {"README.txt", "tools/install_stem_pack.py"}:
+                    if name not in {"README.txt", "tools/install_stem_pack.py"} and not name.startswith(STEM_PREFIX):
                         copy_entry(boot_zip, archive, name)
                 archive.writestr("README.txt", readme)
                 for name in STEM_FILES:
-                    archive.write(stem / name, "SamplOS/StemRuntime/" + name)
+                    archive.write(stem / name, STEM_PREFIX + name)
                 for name in AI_FILES:
                     origin = update_zip if name == "sat-generate-a55" else ai_zip
                     copy_entry(origin, archive, "SamplOS/AI/" + name)

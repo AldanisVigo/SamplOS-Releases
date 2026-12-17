@@ -25,6 +25,13 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "autorun/sample-base"
+STEM_PREFIX = "SamplOS/StemRuntime/"
+STEM_FILES = (
+    "stem-worker", "lib/libonnxruntime.so.1",
+    "Models/vocals.onnx", "Models/drums.onnx", "Models/bass.onnx", "Models/other.onnx",
+    "LICENSE-Spleeter", "LICENSE-ONNXRuntime", "ThirdPartyNotices-ONNXRuntime.txt",
+    "MODEL-SOURCE.txt",
+)
 APP = "demos"
 SETUP_LOG = "/run/sample-base-sd.log"
 SOURCE_URL = "https://github.com/keremimo/sample-base"
@@ -74,7 +81,7 @@ def readme(version, commit, app=APP):
     return text.replace("{version}", version).replace("{commit}", commit).replace("{source}", SOURCE_URL).encode()
 
 
-def collect(binary, version, commit, app=APP):
+def collect(binary, version, commit, app=APP, stem_runtime=None):
     """Every file of the zip, as {path in zip: bytes}."""
     base = device()
     if not binary.is_file():
@@ -95,7 +102,13 @@ def collect(binary, version, commit, app=APP):
     files["README.txt"] = readme(version, commit, app)
     if app == "opensampl":
         files["autorun.sh"] = (ROOT / "install/autorun-root.sh").read_bytes()
-        files["tools/install_stem_pack.py"] = (ROOT / "tools/install_stem_pack.py").read_bytes()
+        if stem_runtime is None:
+            raise ValueError("SamplOS installers require a complete --stem-runtime folder")
+        for name in STEM_FILES:
+            source = stem_runtime / name
+            if not source.is_file() or source.stat().st_size == 0:
+                raise ValueError(f"Stem Runtime is missing {name}")
+            files[STEM_PREFIX + name] = source.read_bytes()
         manual = (ROOT / "docs/OPENSAMPL-MANUAL.md").read_text()
         files["MANUAL.md"] = manual.encode()
         files["CHANGELOG.md"] = (ROOT / "CHANGELOG.md").read_bytes()
@@ -121,7 +134,7 @@ def write_zip(files, output, timestamp):
         for name in sorted(files):
             info = zipfile.ZipInfo(name, date)
             info.compress_type = zipfile.ZIP_DEFLATED
-            mode = 0o755 if name.endswith(".sh") or name.endswith("/sample-base") else 0o644
+            mode = 0o755 if name.endswith(".sh") or name in (PACKAGE + "/sample-base", STEM_PREFIX + "stem-worker") else 0o644
             info.external_attr = (0o100000 | mode) << 16
             info.create_system = 3
             archive.writestr(info, files[name])
@@ -136,15 +149,18 @@ def main():
     parser.add_argument("version", help="release version, such as v0.1.0")
     parser.add_argument("--binary", default=str(ROOT / "build/sample-base.release"), help="stripped build to ship")
     parser.add_argument("--app", choices=(APP, "opensampl"), default=APP)
+    parser.add_argument("--stem-runtime", type=Path, help="verified stem worker, library, models and notices for SamplOS")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "dist")
     parser.add_argument("--allow-dirty", action="store_true", help="package uncommitted changes (not for sending)")
     arguments = parser.parse_args()
+    if arguments.app == "opensampl" and arguments.stem_runtime is None:
+        parser.error("--app opensampl requires --stem-runtime")
     if not VERSION.fullmatch(arguments.version):
         raise SystemExit("Version must look like v0.1.0 or v0.1.0-alpha.1")
     if git("status", "--porcelain", "--untracked-files=no") and not arguments.allow_dirty:
         raise SystemExit("Commit first: a release names the commit its source is at")
     commit = git("rev-parse", "--short=12", "HEAD")
-    files = collect(Path(arguments.binary), arguments.version, commit, arguments.app)
+    files = collect(Path(arguments.binary), arguments.version, commit, arguments.app, arguments.stem_runtime)
     for name, data in files.items():
         scan(name, data)
     product = "SamplOS" if arguments.app == "opensampl" else "sample-base-demos"

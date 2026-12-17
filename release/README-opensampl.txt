@@ -5,9 +5,10 @@ Requires MPC Sample firmware 1.3.0.12 or the 1.4.0.8 launch test and a
 microSD card. You can keep its existing volume name.
 
 1. Extract the ZIP on your computer.
-2. Copy the entire autorun folder to the top level of the card. Verify that
-   autorun/autorun.sh, autorun/autorun.json, autorun/autorun.check and
-   autorun/sample-base/ are on the card. Keep their names and contents.
+2. Copy the autorun and SamplOS folders to the top level of the card. Merge
+   the SamplOS folder on an existing card so its projects and recordings stay
+   in place. Verify that autorun/sample-base/ and SamplOS/StemRuntime/ are on
+   the card. Keep the supplied startup files and their names.
 3. Eject the card, insert it into the powered-off MPC Sample, then turn it
    on. On 1.3.0.12 the stock app starts briefly before SamplOS.
    On 1.4.0.8 also copy the separate autorun.sh to the card root. In the
@@ -27,6 +28,7 @@ Using SampleBoot
 ----------------
 With SampleBoot installed, copy the ZIP's autorun folder and separate
 autorun.sh into a folder such as autorun/mods/SamplOS/ on the card.
+Copy or merge the ZIP's SamplOS folder at the card root for StemRuntime.
 Leave SampleBoot's startup files at the card root. Select SamplOS in the
 SampleBoot menu. Keep SamplOS and Expansions at the card root so projects,
 recordings, and expansion samples remain there when changing OS or version.
@@ -69,13 +71,12 @@ Routing panel for separate track input channels, monitoring, record arm,
 and output destinations. Older builds cannot open projects saved with
 custom track MIDI input settings from this release.
 
-Optional sample separation
---------------------------
-With the card attached to your computer, run the included helper:
-  python3 tools/install_stem_pack.py "/path/to/SampQOL-Stems-Grid64.zip" "/Volumes/YOUR_CARD"
-Use the path of the original SampQOL ZIP you already have and your card. This copies the standalone worker, model files and
-its library to SamplOS/StemRuntime. Sample Edit > Stems uses those files
-locally and saves WAVs under SamplOS/Stems.
+Stem separation
+---------------
+The ZIP includes the four-stem worker and models in SamplOS/StemRuntime.
+After copying the folders to the SD card, open Sample Edit > Stems to
+separate a sample or use SmartKit. Separation runs on the MPC and saves
+WAVs under SamplOS/Stems.
 
 To return to the stock app from SamplOS, press SHIFT+Pad8 for Settings,
 then B3 (Stock). Confirm with B3 after saving any work.
