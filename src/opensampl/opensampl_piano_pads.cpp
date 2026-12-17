@@ -149,7 +149,7 @@ void OpenSamplApp::drawPianoPadPicker(juce::Graphics& g) {
         const int pad = pianoDraftBank * 16 + lane;
         const bool shown = pianoPadDraft.none() || pianoPadDraft[size_t(pad)];
         const bool target = pianoPadDraft.any() && pad == pianoDraftTarget;
-        const int x = 12 + (lane % 4) * 75, y = 54 + (lane / 4) * 32;
+        const int x = 12 + (lane % 4) * 75, y = 54 + (3 - lane / 4) * 32;
         const auto colour = pianoPadColour(pad);
         const auto panel = opensampl_popup::surface;
         g.setColour(shown ? panel.interpolatedWith(colour, .24f) : panel);

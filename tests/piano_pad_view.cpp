@@ -66,6 +66,15 @@ int main() {
     };
 
     open();
+    {
+        juce::Image image(juce::Image::ARGB, 320, 240, true);
+        juce::Graphics graphics(image);
+        app->draw(graphics);
+        check(image.getPixelAt(18, 177) == OpenSamplApp::pianoPadColour(0),
+              "A1 should be drawn at the bottom left, matching its physical pad");
+        check(image.getPixelAt(243, 101) == OpenSamplApp::pianoPadColour(15),
+              "A16 should be drawn at the top right, matching its physical pad");
+    }
     tap(0);
     check(!app->held[0].load() && app->trigger[0].load() == 0, "picker taps must not audition or record");
     button(SurfaceButton::TopRight);
