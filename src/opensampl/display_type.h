@@ -34,7 +34,7 @@ inline juce::FontOptions type(const juce::String& family, float height, int styl
 }
 
 inline void transportRhythm(juce::Graphics& g, bool metronome, bool moving, bool countIn,
-                            int remainingCount, int bpm, juce::Colour accent, float xOffset = 0.f) {
+                            int remainingCount, float bpm, juce::Colour accent, float xOffset = 0.f) {
     if (metronome || remainingCount > 0) {
         g.setColour(juce::Colour(0xffe5b35c));
         juce::Path body;
@@ -48,7 +48,7 @@ inline void transportRhythm(juce::Graphics& g, bool metronome, bool moving, bool
         if (moving || remainingCount > 0) {
             const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now().time_since_epoch()).count();
-            const double beats = double(nowMs) * double(std::max(1, bpm)) / 60000.0;
+            const double beats = double(nowMs) * double(std::max(1.f, bpm)) / 60000.0;
             swing = float(std::sin(beats * juce::MathConstants<double>::pi)) * 5.f;
         }
         g.drawLine(xOffset + 203.f, 18.f, xOffset + 203.f + swing, 7.f, 1.6f);

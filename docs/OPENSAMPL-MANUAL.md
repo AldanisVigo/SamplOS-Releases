@@ -491,9 +491,9 @@ B3 starts separation. Follow the progress message and use B3 again to cancel whi
 
 ### Project timing
 On Main, the sequence grid, or the Arranger, hold TAP TEMPO for about a
-second to open Project Timing. Turn the encoder to adjust BPM. Press it to
-select Time Signature, then turn it to choose a meter. Press B2 to apply
-or B1 to cancel. The project meter sets Arranger bars and count-in.
+second to open Project Timing. Turn the encoder to edit the whole BPM. Push
+it to select the hundredths field and turn it to edit values like 90.03 BPM.
+Push again to select Time Signature. Press B2 to apply or B1 to cancel. The project meter sets Arranger bars and count-in.
 Individual sequences keep their own time signatures. In Arranger, the metronome follows the playing pattern clip’s meter and accents its downbeat. The Arranger ruler continues to use the project meter.
 
 ### Sequence timing
@@ -507,7 +507,7 @@ To delete a sequence, press ERASE in the selector and tap its lit pad. Check the
 Sequence notes, sounds, inserts, tempo and meter belong to that sequence. Choose the right sequence before assigning samples or an instrument.
 
 ### Tempo, meter and swing
-With playback stopped, SHIFT + Pad 5 opens MotherDucky on Main and Sequence Timing in the grid. Main opens on Time Signature. The grid opens on Tempo. Push the encoder to switch fields, turn to edit, then press B2 to apply. B3 puts sequence tempo back on Follow Project.
+With playback stopped, SHIFT + Pad 5 opens MotherDucky on Main and Sequence Timing in the grid. Main opens on Time Signature. The grid opens on whole BPM. Push the encoder to cycle through whole BPM, hundredths, and time signature. Turn to edit and press B2 to apply. B3 puts sequence tempo back on Follow Project.
 
 K3 on Main adjusts swing without rewriting notes. Tap TAP TEMPO at least three times to set the project BPM. Hold the button to open Project Timing. A sequence with an explicit tempo override keeps its own tempo. K2 in the sequencer adjusts sequence tempo and K3 sets length.
 

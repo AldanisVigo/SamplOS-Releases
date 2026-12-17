@@ -69,14 +69,14 @@ void OpenSamplApp::visitEditControls(const std::function<void(std::atomic<int>&)
                                    const std::function<void(std::atomic<bool>&)>& toggle,
                                    const std::function<void(std::atomic<uint8_t>&)>& byte) {
     visitAtoms(sequenceBars, integer);
-    visitAtoms(sequenceTempo, integer);
+    visitAtoms(sequenceTempo, parameter);
     visitAtoms(sequenceMeter, integer);
     visitAtoms(sequenceSpeedPercent, integer);
     visitAtoms(sequenceCreated, toggle);
     visitAtoms(song, byte);
     integer(songLength);
     toggle(songMode);
-    integer(bpm);
+    parameter(bpm);
     integer(projectMeter);
     integer(recordGridTicks);
     integer(swingPercent);

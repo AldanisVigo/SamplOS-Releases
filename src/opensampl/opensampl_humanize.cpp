@@ -34,7 +34,7 @@ bool OpenSamplApp::gridHumanizeSurface(const SurfaceEvent& event) {
     std::lock_guard<std::mutex> lock(editMutex);
     const int end = sequenceLengthTicks(pattern);
     const midi_grid::HumanizeAmount amount {
-        (gridHumanizeTimingMs * tempoForSequence(pattern) * 1024 + 30000) / 60000,
+        int(std::lround(gridHumanizeTimingMs * tempoForSequence(pattern) * 1024.0 / 60000.0)),
         gridHumanizeVelocity,
         gridHumanizeLength
     };

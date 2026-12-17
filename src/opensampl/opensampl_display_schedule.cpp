@@ -58,7 +58,7 @@ bool OpenSamplApp::display_changed() {
     const int sequence = std::clamp(activePattern.load(std::memory_order_relaxed), 0, 127);
     IdleDisplay state;
     state.values = {mainCpuPercent.load(), mainMemoryPercent.load(), pad, bank, sequence,
-        tempoForSequence(audibleSequence()), sequenceMeter[size_t(sequence)].load(),
+        int(std::lround(tempoForSequence(audibleSequence()) * 100.f)), sequenceMeter[size_t(sequence)].load(),
         fullLevelEnabled.load(), recordQuantizeEnabled.load(), recordGridTicks.load(),
         notice.load(), metronomeEnabled.load(), countInEnabled.load()};
     state.sample = reinterpret_cast<uintptr_t>(std::atomic_load(&slots[size_t(pad)].sample).get());

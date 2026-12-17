@@ -13,7 +13,8 @@ struct AnalogReadout {
     int note = -1, targetNote = -1, correctionCents = 0;
     int bitcrusherSampleRate = 0, ampCabinetIndex = 0, tapeReelFrame = 0;
     float noiseReductionDb = 0.f;
-    int tempo = 0, bank = 0;
+    float tempo = 0.f;
+    int bank = 0;
     float frequencyOverride = 0.f;
     float filterMix = 1.f, filterSampleRate = 48000.f;
     bool padFilter = false;

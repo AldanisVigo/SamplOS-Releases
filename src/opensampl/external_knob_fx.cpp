@@ -569,7 +569,7 @@ juce::String ExternalFx::insertName(int type) const {
     return "Missing FX";
 }
 
-bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, int tempo, bool bypassed,
+bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, float tempo, bool bypassed,
                                  size_t rack, size_t slot, const SamplOSArrangementFrameV2* arrangement) const {
     const auto* plugin = find(externalBase + type);
     if (plugin && plugin->editor) {

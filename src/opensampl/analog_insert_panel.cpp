@@ -210,7 +210,7 @@ void drawRackStatus(juce::Graphics& g, int x, int centerY, int width, const Anal
     g.setGradientFill({juce::Colour(0xff101010), float(left), float(top),
                        juce::Colour(0xff171310), float(left), float(top + 21), false});
     g.fillRect(left, top, right - left, 21);
-    const auto tempo = (state.tempo > 0 ? juce::String(state.tempo) : juce::String("--")) + " BPM";
+    const auto tempo = (state.tempo > 0 ? juce::String(state.tempo, std::lround(state.tempo * 100.f) % 100 == 0 ? 0 : 2) : juce::String("--")) + " BPM";
     g.setFont(juce::Font(opensampl_display::type(11.f)));
     g.setColour(ink);
     g.drawFittedText(tempo, left, top + 1, half, 19, juce::Justification::centred, 1);

@@ -1632,9 +1632,10 @@ private:
     static constexpr std::array<Meter, 9> meters {{
         {4,4}, {2,4}, {3,4}, {5,4}, {6,8}, {7,8}, {9,8}, {12,8}, {3,8}
     }};
-    std::array<std::atomic<int>, 128> sequenceTempo {}; // 0 follows project tempo
+    std::array<std::atomic<float>, 128> sequenceTempo {}; // 0 follows project tempo
     std::array<std::atomic<int>, 128> sequenceMeter {}; // index into meters
-    int tempoForSequence(int pattern) const;
+    float tempoForSequence(int pattern) const;
+    static juce::String tempoText(float tempo);
     int sequenceBarTicks(int pattern) const;
     int projectBarTicks() const;
     bool projectTimingAvailable() const;
@@ -1658,13 +1659,13 @@ private:
     void drawSectionEditor(juce::Graphics&);
     enum class TimingEditor { Closed, Sequence, Marker, Project };
     std::atomic<TimingEditor> timingEditor {TimingEditor::Closed};
-    int timingField = 0, draftTempo = 0, draftMeter = 0, editingMarkerBar = 0;
+    int timingField = 0, draftTempoHundredths = 0, draftMeter = 0, editingMarkerBar = 0;
     bool markerDeleteConfirm = false;
     std::map<int, std::string> arrangerMarkers;
     opensampl_lyrics::Editor markerEditor {24};
     std::array<bool, 16> timingConsumedPads {};
     static constexpr int defaultProjectBpm = 90;
-    std::atomic<int> bpm {defaultProjectBpm};
+    std::atomic<float> bpm {defaultProjectBpm};
     // Surface-thread tap history. Three taps (two intervals) establish tempo;
     // subsequent taps average up to four recent intervals.
     std::array<std::chrono::steady_clock::time_point, 5> tempoTaps {};
@@ -2076,7 +2077,7 @@ private:
     std::atomic<int> arrangerCaptureTrack {0};
     std::atomic<int64_t> arrangerCaptureTick {0};
     std::atomic<int64_t> arrangerCaptureEndTick {0}; // exclusive, zero for an unbounded take
-    std::atomic<int> arrangerCaptureBpm {120};
+    std::atomic<float> arrangerCaptureBpm {120};
     // SPSC ring: audio callback writes PCM, worker streams WAV to SD card.
     dsp::StereoFrameQueue<int16_t> streamRing {1u << 19};
     std::atomic<bool> streamStop {false}, streamFailed {false};

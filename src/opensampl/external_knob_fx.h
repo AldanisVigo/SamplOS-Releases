@@ -62,7 +62,7 @@ public:
     int stepInsert(int type, int delta, int builtIns = opensampl_fx::arrangerEffectCount) const;
     int insertAtPosition(int position) const;
     juce::String insertName(int type) const;
-    bool drawInsertPanel(juce::Graphics&, int type, float mix, int tempo, bool bypassed,
+    bool drawInsertPanel(juce::Graphics&, int type, float mix, float tempo, bool bypassed,
                          size_t rack = rackCount, size_t slot = 0,
                          const SamplOSArrangementFrameV2* arrangement = nullptr) const;
     bool handleEditorControl(int type, size_t rack, size_t slot, const SurfaceInput&, bool shift) const;

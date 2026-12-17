@@ -342,7 +342,7 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
     const auto frames = source->frames();
     const auto begin = size_t(std::floor(std::clamp(job.start, 0.f, 1.f) * (frames - 1)));
     const auto end = std::min(frames, std::max(begin + 1, size_t(std::ceil(std::clamp(job.end, 0.f, 1.f) * frames))));
-    const int tempo = ratio > 0.0 ? 0 : values[1] < 0 ? 0 : values[1] ? values[1] + 29 : bpm.load();
+    const float tempo = ratio > 0.0 ? 0 : values[1] < 0 ? 0 : values[1] ? values[1] + 29 : bpm.load();
     const int targetKey = ratio > 0.0 ? -1 : values[3] == -2 ? levelsRoot.load() : values[3];
     const bool needsBpm = tempo > 0 && values[0] == 0;
     const bool needsKey = targetKey >= 0 && values[2] < 0;
@@ -366,7 +366,7 @@ bool OpenSamplApp::startSampleStretch(unsigned pad, double ratio, double pitch) 
         auto result = saveSampleEdit(root, "SamplOS/Stretched", *source, pitchOnly ? "-pitch" : "-stretch",
             std::move(pcm), source->source.channels == 1 ? 1 : 2,
             pitchOnly ? "PITCH APPLIED  /  SHIFT+MINUS UNDO" : "STRETCH APPLIED  /  SHIFT+MINUS UNDO");
-        result.tempo = tempo;
+        result.tempo = int(std::lround(tempo));
         result.key = targetKey;
         return result;
     });
@@ -578,7 +578,7 @@ juce::String OpenSamplApp::cutPatternClip(const Clip& original, Tick at) {
     const Tick split = at - original.position;
     const std::array<Tick, 3> edges {{0, split, original.length}};
     const int bar = sequenceBarTicks(source);
-    const int tempo = sequenceTempo[size_t(source)].load();
+    const float tempo = sequenceTempo[size_t(source)].load();
     const int meter = sequenceMeter[size_t(source)].load();
     std::array<bool, 128> used {};
     std::array<bool, 128> incompatible {};

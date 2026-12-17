@@ -68,7 +68,7 @@ struct PluginInsertPanel {
         return panel;
     }
 
-    bool draw(juce::Graphics& g, float mix, int tempo, bool bypassed) const {
+    bool draw(juce::Graphics& g, float mix, float tempo, bool bypassed) const {
         if (!background.isValid()) return false;
         constexpr int x = 10, y = 73;
         g.drawImageAt(background, x, y);
@@ -100,7 +100,7 @@ struct PluginInsertPanel {
                        cx + std::sin(angle) * knobRadius * .69f, cy - std::cos(angle) * knobRadius * .69f, 2.5f);
         }
         if (quarterNotes > 0.f)
-            text(juce::String(juce::roundToInt(60000.f * quarterNotes / std::clamp(tempo, 30, 300))) + " ms",
+            text(juce::String(juce::roundToInt(60000.f * quarterNotes / std::clamp(tempo, 30.f, 300.f))) + " ms",
                  tempoLabel, 9.f, dim, juce::Justification::centredLeft);
         text("K2 MIX " + juce::String(juce::roundToInt(100.f * mix)) + "%", mixLabel, 11.f, foreground,
              juce::Justification::centred);

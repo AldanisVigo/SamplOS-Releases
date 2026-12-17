@@ -110,7 +110,7 @@ void OpenSamplApp::beginSampleMatch() {
             scale == GridScale::Minor || scale == GridScale::PentatonicMinor;
         sampleMatchTarget.tonality = minor ? Tonality::Minor : Tonality::Major;
     }
-    sampleMatchTarget.bpm = usesArrangerPlayback(5) ? bpm.load() : tempoForSequence(audibleSequence());
+    sampleMatchTarget.bpm = int(std::lround(usesArrangerPlayback(5) ? bpm.load() : tempoForSequence(audibleSequence())));
     sampleMatchRoot = browserRoot;
     sampleMatchFolder = browserDirectory;
     sampleMatches.clear();

@@ -1118,7 +1118,7 @@ bool OpenSamplApp::importArrangerAudio(const juce::File& file, int track, int64_
         audioClipImportError = "WAV EXCEEDS 5 MINUTE LIMIT";
         return false;
     }
-    const double beats = double(source.frames()) * double(std::max(1, bpm.load())) /
+    const double beats = double(source.frames()) * double(std::max(1.f, bpm.load())) /
                          (60.0 * double(source.sampleRate));
     opensampl_playlist::Clip clip;
     clip.kind = opensampl_playlist::Kind::Audio;
@@ -1766,7 +1766,7 @@ void OpenSamplApp::saveRecording() {
         const uint64_t streamed = streamWritten;
         if (streamFailed.load() || !streamed) { arrangerCapture.store(false); notice.store(2); return; }
         const int track = arrangerCaptureTrack.load();
-        const int tempo = arrangerCaptureBpm.load();
+        const float tempo = arrangerCaptureBpm.load();
         const int64_t length = std::max<int64_t>(1, int64_t(std::llround(
             double(streamed) * double(tempo) * 1024.0 / (60.0 * double(audio_rate)))));
         opensampl_playlist::Clip clip;
@@ -2332,9 +2332,9 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     if (voice.articulation) {
         const int rate = sound ? sound->articulationRate : slots[pad].articulationRate.load(std::memory_order_relaxed);
         const int hits = sound ? sound->articulationHits : slots[pad].articulationHits.load(std::memory_order_relaxed);
-        const int tempo = playlistMode.load() ? bpm.load() : tempoForSequence(instrumentSequence);
-        voice.articulationPeriod = voice.articulationNext = std::max(1u, audio_rate * 60 /
-            unsigned(std::max(1, tempo) * opensampl_sample_pad::repeatsPerBeat[size_t(rate)]));
+        const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(instrumentSequence);
+        voice.articulationPeriod = voice.articulationNext = std::max(1u, unsigned(double(audio_rate) * 60.0 /
+            (std::max(1.f, tempo) * opensampl_sample_pad::repeatsPerBeat[size_t(rate)])));
         voice.articulationHits = voice.articulation == 3 ? int((hits - 1) * velocity / 127) : hits - 1;
     }
     voice.durationSeconds = padHold || voice.instrument ? noteDuration : -1.0;
@@ -3017,7 +3017,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         const int mode = gesture.mode;
         const int key = std::clamp(gesture.key, 0, 15);
         const int velocity = std::clamp(gesture.velocity, 1, 127);
-        const int tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+        const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
         const double quarterFrames = double(audio_rate) * 60.0 / double(tempo);
         const int root = levelsRoot.load(std::memory_order_relaxed);
         // Keep the next free slot and only visit pending hits in the callback.
@@ -3225,7 +3225,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool recordWetForBlock = arrangerRecordWet.load(std::memory_order_relaxed);
     const bool processInputFx = monitorForBlock || (capturing && recordWetForBlock);
     if (mixFxStopped && !capturing && !monitorForBlock && !processLooper) {
-        const int lfoTempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+        const float lfoTempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
         sampleLfoFrame += audio_frames;
         sampleLfoBeats += double(audio_frames) * lfoTempo / (60. * audio_rate);
         sampleEqAnalyzerCursor = 0;
@@ -3413,7 +3413,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool followMidiClock = midiClockEnabled.load(std::memory_order_acquire) && !exportForBlock;
     const auto clockSample = followMidiClock ? midiClock.read() : opensampl_midi_link::ClockSnapshot{};
     const auto syncTempo = clockSample.renderTempo(blockTime, midiRenderTick.load(std::memory_order_relaxed));
-    const int projectTempo = syncTempo > 0. ? int(std::lround(clockSample.tempo())) : bpm.load(std::memory_order_relaxed);
+    const double projectTempo = syncTempo > 0. ? clockSample.tempo() : bpm.load(std::memory_order_relaxed);
     if (processLooper) prepareLooperFx(float(projectTempo), externalTracks.get());
     const float effectTempo = float(syncTempo > 0. || playlistMode.load() || mixExportActive.load()
         ? projectTempo : tempoForSequence(audibleSequence()));
@@ -3868,12 +3868,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     uint32_t touchedKnobTracks = 0;
     int transportPattern = audibleSequence();
     Meter meter {};
-    int barTicks = 0, transportTempo = 0, transportLength = 0;
+    int barTicks = 0, transportLength = 0;
+    double transportTempo = 0.;
     const auto updateTiming = [&] {
         meter = playlistModeForBlock ? meters[size_t(projectMeter.load())] : meters[size_t(sequenceMeter[size_t(transportPattern)].load())];
         barTicks = meter.beats * 4096 / meter.unit;
-        transportTempo = syncTempo > 0. ? int(std::lround(clockSample.tempo())) :
-            (playlistModeForBlock || songClips) ? projectTempo : tempoForSequence(transportPattern);
+        transportTempo = (syncTempo > 0. || playlistModeForBlock || songClips)
+            ? projectTempo : tempoForSequence(transportPattern);
         transportLength = playlistModeForBlock ? barTicks : sequenceLengthTicks(transportPattern);
     };
     updateTiming();
@@ -3971,7 +3972,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     unsigned probeFrames = 0, clampedFrames = 0;
     float masterInputPeak = 0.f, outputPeak = 0.f;
     const auto loopMeter = meters[size_t(projectMeter.load(std::memory_order_relaxed))];
-    const double looseLoopBeatFrames = double(audio_rate) * 240.0 / (std::max(30, projectTempo) * loopMeter.unit);
+    const double looseLoopBeatFrames = double(audio_rate) * 240.0 / (std::max(30.0, projectTempo) * loopMeter.unit);
     const bool externalMasterFx = !mixFxStopped && (externalMixerFx || externalKnobFx.active(knobFxForBlock));
     std::array<float, audio_frames> externalLeft {}, externalRight {}, externalClick;
     std::array<bool, audio_frames> externalFrame {};
@@ -11523,7 +11524,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 }
                 if (!transposed) {
                     const int sequence = activePattern.load();
-                    sequenceTempo[size_t(sequence)].store(std::clamp(tempoForSequence(sequence) + delta, 30, 300));
+                    sequenceTempo[size_t(sequence)].store(std::clamp(tempoForSequence(sequence) + float(delta), 30.f, 300.f));
                 }
             } else {
                 seqK3Remainder += delta;
@@ -13150,8 +13151,8 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
             if (opensampl_fx::isAdvancedDelay(artworkType)) {
                 const bool sync = arrangerAdvancedParams[index][slot][1].load() >= .5f;
                 readout.digitalValue = advancedValueLabel(artworkType, 0, depth, sync);
-                const int tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
-                delaySeconds = sync ? opensampl_fx::delayDivision(depth).quarterNotes * 60.f / float(std::max(30, tempo)) :
+                const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+                delaySeconds = sync ? opensampl_fx::delayDivision(depth).quarterNotes * 60.f / float(std::max(30.f, tempo)) :
                     opensampl_fx::freeDelaySeconds(depth);
             }
             using namespace opensampl_fx;
@@ -13301,7 +13302,7 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
         g.setFont(juce::Font(opensampl_display::type(17.f)));
         g.drawText("SamplOS", 9, 0, 103, 29, juce::Justification::centredLeft);
         g.setFont(juce::Font(opensampl_display::type(12.f)));
-        g.drawText(juce::String(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
+        g.drawText(tempoText(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
                    117, 0, 85, 29, juce::Justification::centred);
         g.drawImage(pageFrame, 0, navigationBottom, 320, 240 - navigationBottom, 0, 0, 320, 240);
     }
@@ -14426,7 +14427,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         g.setColour(mainRed.withAlpha(.85f));
         g.drawRoundedRectangle(260.f, 6.f, 52.f, 17.f, 4.f, 1.f);
     } else text("SamplOS", 9, 2, 105, 23, 15, accent);
-    text(juce::String(fromStudio ? int(studioTempo.load()) : (usesArrangerPlayback(pg) ? bpm.load() : tempoForSequence(audibleSequence()))) + " BPM", 117, 3, 73, 22, 12, referenceTheme ? mainWhite : dim, juce::Justification::centred);
+    text(tempoText(fromStudio ? float(studioTempo.load()) : (usesArrangerPlayback(pg) ? bpm.load() : tempoForSequence(audibleSequence()))) + " BPM", 117, 3, 73, 22, 12, referenceTheme ? mainWhite : dim, juce::Justification::centred);
     // Transport indicators occupy separate fixed slots: metronome 193-213,
     // count-in 214-221, transport 224-237, bank label 242-311.
     const bool isPlaying = playing.load();
@@ -15537,7 +15538,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 const auto& v = slot.stretchValues;
                 values[0] = v[0] ? juce::String(v[0]+29) :
                     analyzed && analyzedTune.bpm ? "AUTO " + juce::String(analyzedTune.bpm) : "AUTO";
-                values[1] = v[1] < 0 ? juce::String("KEEP") : v[1] ? juce::String(v[1]+29) : "PROJ " + juce::String(bpm.load());
+                values[1] = v[1] < 0 ? juce::String("KEEP") : v[1] ? juce::String(v[1]+29) : "PROJ " + tempoText(bpm.load());
                 values[2] = v[2] >= 0 ? juce::String(keys[v[2]]) :
                     analyzed && analyzedTune.root >= 0 ? "AUTO " + juce::String(keys[analyzedTune.root]) : "AUTO";
                 values[3] = v[3] >= 0 ? juce::String(keys[v[3]]) :
@@ -15928,7 +15929,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 const auto drawHardwarePanel = [&] {
                     const bool advancedDelay = opensampl_fx::isAdvancedDelay(type);
                     const float delaySeconds = advancedDelay ? (advanced(1) >= .5f ?
-                        opensampl_fx::delayDivision(amount).quarterNotes * 60.f / float(std::max(30, bpm.load())) :
+                        opensampl_fx::delayDivision(amount).quarterNotes * 60.f / float(std::max(30.f, bpm.load())) :
                         opensampl_fx::freeDelaySeconds(amount)) : .020f + amount * .320f;
                     const float setting = advancedDelay ? advanced(0) : type == 6 ? .05f + time(0) * .88f :
                         type >= opensampl_fx::arrangerNotchEffect && type <= opensampl_fx::arrangerAutoFilterEffect ? advanced(0) : time(0);
@@ -16762,7 +16763,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                             const int64_t localTick=int64_t((x-timelineX)/pxPerTick);
                             const double source=opensampl_playlist::audioSourceTick(c,double(localTick));
                             if (source<0) continue;
-                            const double seconds=double(source)*60.0/(1024.0*double(std::max(1,bpm.load())));
+                            const double seconds=double(source)*60.0/(1024.0*double(std::max(1.f,bpm.load())));
                             const double frame=seconds*double(preview.sampleRate);
                             if (frame<0 || frame>=double(preview.frames)) continue;
                             const size_t index=std::min(preview.peaks.size()-1,
@@ -17476,7 +17477,7 @@ void OpenSamplApp::audioPlaybackWorker() {
             [](const auto& snapshot) { return snapshot.use_count() == 1; }), retired.end());
         const auto clips = publishedPlaylist();
         const int64_t tick = audioWantedTick.load(std::memory_order_acquire);
-        const int tempo = std::max(30, bpm.load(std::memory_order_relaxed));
+        const float tempo = std::max(30.f, bpm.load(std::memory_order_relaxed));
         const auto cached = std::atomic_load(&audioWindows);
         auto next = std::make_shared<std::vector<AudioWindow>>();
         for (const auto& clip : *clips) {
@@ -17860,7 +17861,7 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
         endTick=std::max(endTick,clip.position+clip.length);
     }
     // The browser's preloaded WAV player has a 30-second audition budget.
-    const int tempo = playlist.clips().empty() ? tempoForSequence(activePattern.load()) : bpm.load();
+    const float tempo = playlist.clips().empty() ? tempoForSequence(activePattern.load()) : bpm.load();
     const double seconds = std::clamp(double(endTick) * 60.0 /
         (double(opensampl_arrangement::ticksPerBeat) * tempo) + 2.0, .5, 30.0);
     const int64_t frames = int64_t(std::ceil(seconds * audio_rate));
@@ -18457,7 +18458,7 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     else if (savesRouting) out << "OPENSAMPL 41\n";
     else if (usesTape) out << "OPENSAMPL 40\n";
     else out << "OPENSAMPL 39\n";
-    out << bpm.load() << ' ' << activePattern.load() << ' ' << activeBank.load() << '\n';
+    out << tempoText(bpm.load()).toStdString() << ' ' << activePattern.load() << ' ' << activeBank.load() << '\n';
     for (int i=0;i<128;++i) out << sequenceBars[size_t(i)].load() << (i==127 ? '\n' : ' ');
     for (int i=0;i<128;++i) out << int(sequenceCreated[size_t(i)].load()) << (i==127 ? '\n' : ' ');
     for (int pad = 0; pad < 128; ++pad) {
@@ -18705,7 +18706,7 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     out << '\n';
     out << "SEQUENCE_TIMING_V1\n";
     for (size_t i = 0; i < sequenceTempo.size(); ++i)
-        out << sequenceTempo[i].load() << ' ' << sequenceMeter[i].load() << '\n';
+        out << tempoText(sequenceTempo[i].load()).toStdString() << ' ' << sequenceMeter[i].load() << '\n';
     {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
         out << "ARRANGER_MARKERS_V1 " << arrangerMarkers.size() << '\n';
@@ -19084,9 +19085,10 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     if (projectFile.isSymbolicLink() || !browserWithin(projectFile, sdRoot())) return false;
     std::ifstream in(projectFile.getFullPathName().toStdString());
     std::string magic;
-    int version = 0, tempo = 0, chosen = 0, loadedBank = 0;
+    int version = 0, chosen = 0, loadedBank = 0;
+    float tempo = 0.f;
     if (!(in >> magic >> version >> tempo >> chosen >> loadedBank) ||
-        magic != "OPENSAMPL" || version < 7 || version > 73 || tempo < 30 || tempo > 300 ||
+        magic != "OPENSAMPL" || version < 7 || version > 73 || !std::isfinite(tempo) || tempo < 30 || tempo > 300 ||
         chosen < 0 || chosen >= (version >= 20 ? 128 : 8) || loadedBank < 0 || loadedBank >= 8) return false;
 
     progress(12, "Validating project data");
@@ -19669,15 +19671,16 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         for (auto& setting : loadedPadSolo)
             if (!(in >> setting) || !isFlag(setting)) return false;
     }
-    std::array<int, 128> loadedSequenceTempo {}, loadedSequenceMeter {};
+    std::array<float, 128> loadedSequenceTempo {};
+    std::array<int, 128> loadedSequenceMeter {};
     std::map<int, std::string> loadedMarkers;
     if (version >= 38) {
         std::string marker;
         if (!(in >> marker) || marker != "SEQUENCE_TIMING_V1") return false;
         for (size_t i = 0; i < loadedSequenceTempo.size(); ++i) {
-            int& tempo = loadedSequenceTempo[i];
+            float& tempo = loadedSequenceTempo[i];
             int& meter = loadedSequenceMeter[i];
-            if (!(in >> tempo >> meter) || (tempo != 0 && (tempo < 30 || tempo > 300)) ||
+            if (!(in >> tempo >> meter) || (!std::isfinite(tempo) || (tempo != 0 && (tempo < 30 || tempo > 300))) ||
                 meter < 0 || meter >= int(meters.size())) return false;
         }
         size_t count = 0;
@@ -20139,7 +20142,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     }
     for (int i=0;i<128;++i) {
         sequenceBars[size_t(i)].store(loadedBars[size_t(i)]);
-        sequenceTempo[size_t(i)].store(loadedSequenceTempo[size_t(i)]);
+        sequenceTempo[size_t(i)].store(std::round(loadedSequenceTempo[size_t(i)] * 100.f) / 100.f);
         sequenceMeter[size_t(i)].store(loadedSequenceMeter[size_t(i)]);
         sequenceCreated[size_t(i)].store(loadedCreated[size_t(i)] != 0);
     }
@@ -20189,7 +20192,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     motherDuckyColor.store(duckColor);
     for (size_t i = 0; i < duckTargets.size(); ++i) motherDuckyTargets[i].store(duckTargets[i]);
     projectMeter.store(loadedProjectMeter);
-    bpm.store(tempo); activePattern.store(chosen); activeBank.store(loadedBank);
+    bpm.store(std::round(tempo * 100.f) / 100.f); activePattern.store(chosen); activeBank.store(loadedBank);
     // The saved bank can be empty even though the chosen sequence has sounds.
     // Keep the bank when populated; otherwise show the first populated bank.
     if (sequenceKits[size_t(chosen)]) {
@@ -20833,7 +20836,7 @@ void OpenSamplApp::serviceMixExport() {
                 bouncing ? "TRACK IS EMPTY" : "ARRANGER IS EMPTY"));
             return;
         }
-        const int tempo = std::clamp(bpm.load(), 30, 300);
+        const float tempo = std::clamp(bpm.load(), 30.f, 300.f);
         const double framesPerTick = double(audio_rate) * 60.0 / (1024.0 * tempo);
         const auto effectTail = [&](size_t index) {
             double tail = 0.0;
@@ -21783,7 +21786,7 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         return usbMouseConnected ? "OK connected " + std::to_string(mouseX) + " " + std::to_string(mouseY)
                                  : "OK disconnected";
     }
-    if (action == "os-status") return "OK bpm=" + std::to_string(bpm.load()) + " bank=" + std::string(1, char('A' + activeBank.load())) + " pattern=" + std::to_string(activePattern.load()+1) + " files=" + std::to_string(files->size()) + " capture=" + std::to_string(captureState.load() == 1) + " song=" + std::to_string(songMode.load());
+    if (action == "os-status") return "OK bpm=" + tempoText(bpm.load()).toStdString() + " bank=" + std::string(1, char('A' + activeBank.load())) + " pattern=" + std::to_string(activePattern.load()+1) + " files=" + std::to_string(files->size()) + " capture=" + std::to_string(captureState.load() == 1) + " song=" + std::to_string(songMode.load());
     if (action == "os-rescan") { scanBrowser(); return "OK files=" + std::to_string(std::atomic_load(&browserFiles)->size()); }
     if (action == "os-pitch") {
         std::istringstream args(argument); int pad = 0, semitones = 0; std::string extra;
@@ -21910,8 +21913,14 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         return "OK cleared";
     }
     if (action == "os-bpm") {
-        try { const int tempo = std::stoi(argument); if (tempo < 30 || tempo > 300) return "ERR bpm range"; bpm.store(tempo); return "OK bpm"; }
-        catch (...) { return "ERR bpm"; }
+        try {
+            size_t parsed = 0;
+            const double tempo = std::stod(argument, &parsed);
+            if (parsed != argument.size() || !std::isfinite(tempo)) return "ERR bpm";
+            if (tempo < 30.0 || tempo > 300.0) return "ERR bpm range";
+            bpm.store(float(std::round(tempo * 100.0) / 100.0));
+            return "OK bpm";
+        } catch (...) { return "ERR bpm"; }
     }
     return {};
 }

@@ -142,7 +142,7 @@ void OpenSamplApp::drawInstrumentMixer(juce::Graphics& g, const InstrumentAssign
     };
     g.fillAll(juce::Colour(0xff0b0c11));
     label("SamplOS", 10, 0, 105, 28, 17.f, ink);
-    label(juce::String(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
+    label(tempoText(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
           135, 0, 83, 28, 12.f, dim);
     label("INSTRUMENT MIXER", 12, 49, 214, 22, 14.f, ink);
     label(instrumentDisplayName(instrument), 230, 49, 78, 22, 10.f, red);

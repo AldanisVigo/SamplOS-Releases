@@ -3,9 +3,13 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/popup_style.h"
 
-int OpenSamplApp::tempoForSequence(int pattern) const {
-    const int tempo = sequenceTempo[size_t(pattern)].load(std::memory_order_relaxed);
+float OpenSamplApp::tempoForSequence(int pattern) const {
+    const float tempo = sequenceTempo[size_t(pattern)].load(std::memory_order_relaxed);
     return tempo ? tempo : bpm.load(std::memory_order_relaxed);
+}
+
+juce::String OpenSamplApp::tempoText(float tempo) {
+    return juce::String(tempo, std::lround(tempo * 100.f) % 100 == 0 ? 0 : 2);
 }
 
 int OpenSamplApp::sequenceBarTicks(int pattern) const {
@@ -54,9 +58,8 @@ void OpenSamplApp::registerTempoTap(Clock::time_point now) {
         const double elapsedSeconds = std::chrono::duration<double>(
             now - tempoTaps[0]).count();
         if (elapsedSeconds > 0.0) {
-            const int tappedBpm = int(std::lround(
-                60.0 * double(tempoTapCount - 1) / elapsedSeconds));
-            bpm.store(std::clamp(tappedBpm, 30, 300));
+            const double tapped = std::clamp(60.0 * double(tempoTapCount - 1) / elapsedSeconds, 30.0, 300.0);
+            bpm.store(float(std::round(tapped * 100.0) / 100.0));
         }
     }
 }
@@ -66,7 +69,7 @@ void OpenSamplApp::serviceTempoHold() {
     tempoHeld = false;
     if (timingEditor != TimingEditor::Closed || !projectTimingAvailable()) return;
     tempoTapCount = 0;
-    draftTempo = bpm.load();
+    draftTempoHundredths = int(std::lround(bpm.load() * 100.f));
     draftMeter = projectMeter.load();
     timingField = 0;
     timingEditor = TimingEditor::Project;
@@ -108,9 +111,9 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
             if (playing.load()) return true;
             timingEditor = TimingEditor::Sequence;
             const size_t sequence = size_t(activePattern.load());
-            draftTempo = sequenceTempo[sequence].load();
+            draftTempoHundredths = int(std::lround(sequenceTempo[sequence].load() * 100.f));
             draftMeter = sequenceMeter[sequence].load();
-            timingField = currentPage == 0 ? 1 : 0;
+            timingField = currentPage == 0 ? 2 : 0;
         } else {
             timingEditor = TimingEditor::Marker;
             editingMarkerBar = std::clamp(playlistCursorBar.load(), 0, 255);
@@ -149,10 +152,14 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
         const int delta = event.input.delta;
         if (!timing) {
             if (!markerDeleteConfirm) markerEditor.move(delta);
-        } else if (timingField == 0) {
-            draftTempo = std::clamp((draftTempo ? draftTempo : bpm.load()) + delta, 30, 300);
-        } else {
+        } else if (timingField == 2) {
             draftMeter = std::clamp(draftMeter + delta, 0, int(meters.size()) - 1);
+        } else if (delta != 0) {
+            const int tempo = draftTempoHundredths ? draftTempoHundredths : int(std::lround(bpm.load() * 100.f));
+            const int whole = tempo / 100 * 100;
+            draftTempoHundredths = timingField == 0
+                ? std::clamp(tempo + delta * 100, 3000, 30000)
+                : std::clamp(tempo + delta, whole, std::min(whole + 99, 30000));
         }
         return true;
     }
@@ -167,10 +174,10 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
         return true;
     }
     if (timing) {
-        if (push) timingField = 1 - timingField;
-        if (alternate && !project) draftTempo = 0;
+        if (push) timingField = (timingField + 1) % 3;
+        if (alternate && !project) draftTempoHundredths = 0;
         if (apply && project) {
-            bpm.store(draftTempo);
+            bpm.store(float(draftTempoHundredths) / 100.f);
             tempoHeld = false;
             tempoTapCount = 0;
             projectMeter.store(draftMeter);
@@ -178,7 +185,7 @@ bool OpenSamplApp::timingMarkerSurface(const SurfaceEvent& event) {
             timingEditor = TimingEditor::Closed;
         } else if (apply) {
             const int pattern = activePattern.load();
-            sequenceTempo[size_t(pattern)].store(draftTempo);
+            sequenceTempo[size_t(pattern)].store(float(draftTempoHundredths) / 100.f);
             sequenceMeter[size_t(pattern)].store(draftMeter);
             gridCursor.store(std::min(gridCursor.load(), sequenceLengthTicks(pattern) / 16 - 1));
             midiTick.store(0);
@@ -217,17 +224,20 @@ void OpenSamplApp::drawTimingMarkerEditor(juce::Graphics& g) {
     const bool project = timingEditor == TimingEditor::Project;
     if (project || timingEditor == TimingEditor::Sequence) {
         text(project ? juce::String("Project Timing") : "Sequence " + juce::String(activePattern.load() + 1) + " Timing", 12, 7, 296, 30, 22, ink);
-        const auto field = [&](int index, const char* label, const juce::String& value) {
-            const int y = 58 + index * 49;
-            g.setColour(panel);
-            g.fillRoundedRectangle(12.f, float(y), 296.f, 42.f, 5.f);
-            text(label, 23, y, 115, 42, 15, timingField == index ? accent : muted);
-            text(value, 145, y, 152, 42, 17, timingField == index ? accent : ink);
-        };
-        field(0, "Tempo", draftTempo ? juce::String(draftTempo) + " BPM" :
-            "Project " + juce::String(bpm.load()) + " BPM");
+        const auto fieldInk = [&](int field) { return timingField == field ? accent : ink; };
+        const int tempo = draftTempoHundredths ? draftTempoHundredths : int(std::lround(bpm.load() * 100.f));
+        g.setColour(panel);
+        g.fillRoundedRectangle(12.f, 58.f, 296.f, 42.f, 5.f);
+        text(draftTempoHundredths ? "Tempo (BPM)" : "Follow Project", 23, 58, 115, 42, 15, muted);
+        text(juce::String(tempo / 100), 145, 58, 52, 42, 17, fieldInk(0));
+        const int fraction = tempo % 100;
+        text((fraction < 10 ? juce::String(".0") : juce::String(".")) + juce::String(fraction),
+             197, 58, 54, 42, 17, fieldInk(1));
+        g.setColour(panel);
+        g.fillRoundedRectangle(12.f, 107.f, 296.f, 42.f, 5.f);
         const auto meter = meters[size_t(draftMeter)];
-        field(1, "Time Signature", juce::String(meter.beats) + "/" + juce::String(meter.unit));
+        text("Time Signature", 23, 107, 115, 42, 15, muted);
+        text(juce::String(meter.beats) + "/" + juce::String(meter.unit), 145, 107, 152, 42, 17, fieldInk(2));
         text("PUSH: SELECT FIELD    WHEEL: CHANGE", 14, 165, 292, 20, 11, muted);
         text(project ? "B1 CANCEL       B2 APPLY" : "B1 CANCEL       B2 APPLY       B3 FOLLOW PROJECT", 14, 207, 292, 20, 11, accent);
         return;

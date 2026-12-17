@@ -58,8 +58,8 @@ struct GeneratorProcess {
 juce::String OpenSamplApp::generationContext() const {
     constexpr const char* notes[] {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     const int pattern = activePattern.load();
-    const int tempo = usesArrangerPlayback(page.load()) ? bpm.load() : tempoForSequence(pattern);
-    juce::String result = juce::String(tempo) + " BPM";
+    const float tempo = usesArrangerPlayback(page.load()) ? bpm.load() : tempoForSequence(pattern);
+    juce::String result = tempoText(tempo) + " BPM";
     const bool instrumental = bool(std::atomic_load(&sequenceInstruments[size_t(pattern)]));
     std::array<float, 12> histogram {};
     const auto sequenceNotes = std::atomic_load(&midiPlayback);

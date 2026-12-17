@@ -89,4 +89,67 @@ int main() {
           app->recordGridTicks.load() == eighthTriplet, "restore the Pitch scale and keep triplet timing");
     check(app->resetEmptyProject(), "start a new project after opening a saved project");
     checkNewProject();
+
+    const auto turn = [&](int delta) {
+        const MidiEvent event{0xb0, surface_controls[size_t(SurfaceControl::Wheel)].number, uint8_t(delta & 127)};
+        app->surface({event, surface_input(event)});
+    };
+    const auto shiftPadFive = [&] {
+        const MidiEvent shiftDown{0x90, surface_buttons[size_t(SurfaceButton::Shift)].number, 127};
+        const MidiEvent shiftUp{0x80, shiftDown.key, 0};
+        app->surface({shiftDown, surface_input(shiftDown)});
+        app->surface({{0x99, surface_pad_notes[4], 127}, {}, 4});
+        app->surface({{0x89, surface_pad_notes[4], 0}, {}, 4});
+        app->surface({shiftUp, surface_input(shiftUp)});
+    };
+    press(SurfaceButton::Sample);
+    app->tempoHeld = true;
+    app->tempoPress = OpenSamplApp::Clock::now() - std::chrono::seconds(2);
+    app->serviceTempoHold();
+    press(SurfaceButton::WheelPush);
+    turn(3);
+    press(SurfaceButton::WheelPush);
+    check(app->timingField == 2, "the encoder should cycle from whole BPM to hundredths and meter");
+    press(SurfaceButton::TopMiddle);
+    check(app->bpm.load() == 90.03f && app->tempoForSequence(0) == 90.03f,
+          "editing the fraction should set project tempo and inherited sequence tempo");
+
+    press(SurfaceButton::Seq);
+    shiftPadFive();
+    turn(1);
+    press(SurfaceButton::WheelPush);
+    turn(5);
+    press(SurfaceButton::TopMiddle);
+    check(app->tempoForSequence(0) == 91.08f && app->bpm.load() == 90.03f,
+          "a sequence should be able to edit both tempo fields independently of the project");
+    app->projectNameDraft = "Fractional Tempo";
+    check(app->saveProject(), "save fractional project and sequence tempos");
+    const auto fractionalProject = app->projectCurrentFile;
+    app = std::make_unique<OpenSamplApp>(nullptr, root);
+    check(app->loadProjectFile(fractionalProject) && app->bpm.load() == 90.03f && app->tempoForSequence(0) == 91.08f,
+          "fractional project and sequence tempos should survive reopening");
+
+    for (const bool arranger : {false, true}) {
+        Session session;
+        auto playback = std::make_unique<OpenSamplApp>(nullptr, root);
+        playback->attach(session);
+        check(playback->loadProjectFile(fractionalProject), "load the saved fractional tempo for playback");
+        playback->playlistMode.store(arranger);
+        playback->countInEnabled.store(false);
+        playback->playing.store(true);
+        AudioBlock in{}, out{};
+        constexpr int blocks = 3600;
+        for (int block = 0; block < blocks; ++block) playback->render(in, out);
+        const double tempo = arranger ? 90.03 : 91.08;
+        const double ticks = double(blocks) * audio_frames * tempo * 1024.0 / (60.0 * audio_rate);
+        check(std::abs(double(playback->midiRenderTick.load()) - ticks) <= 1.0,
+              "the rendered transport tick rate should use the full fractional tempo");
+    }
+
+    press(SurfaceButton::Seq);
+    shiftPadFive();
+    press(SurfaceButton::TopRight);
+    press(SurfaceButton::TopMiddle);
+    check(app->sequenceTempo[0].load() == 0.f && app->tempoForSequence(0) == 90.03f,
+          "Follow Project should restore inheritance of the full project tempo");
 }

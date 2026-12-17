@@ -144,7 +144,7 @@ bool OpenSamplApp::openClipEditor() {
         clipEditor.status = "Source WAV unavailable";
         return true;
     }
-    const double framesPerTick = 60.0 * wav.sampleRate / (1024.0 * std::max(1, bpm.load()));
+    const double framesPerTick = 60.0 * wav.sampleRate / (1024.0 * std::max(1.f, bpm.load()));
     const double begin = opensampl_playlist::audioSourceTick(*clip, 0.0);
     clipEditor.first = std::clamp<int64_t>(std::ceil(begin * framesPerTick), 0, wav.frames());
     clipEditor.last = std::clamp<int64_t>(

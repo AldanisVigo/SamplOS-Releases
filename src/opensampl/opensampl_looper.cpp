@@ -50,7 +50,7 @@ void OpenSamplApp::startLooper() {
     }
     const auto meter = meters[size_t(projectMeter.load())];
     const double seconds = loopBars[size_t(looperBarsIndex)] * meter.beats * 4.0 / meter.unit *
-        60.0 / std::max(30, bpm.load());
+        60.0 / std::max(30.f, bpm.load());
     const size_t frames = size_t(std::llround(seconds * audio_rate));
     try {
         auto next = std::make_shared<LooperTake>(frames, loopBars[size_t(looperBarsIndex)] * meter.beats, meter.beats);
