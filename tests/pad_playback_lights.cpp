@@ -44,7 +44,8 @@ int main() {
     };
     check(bright(0, 0, now) == 0b101, "Main must show only sequence one's hits");
     check(bright(0, 1, now) == 0b110, "Main must follow a switch to sequence two");
-    check(bright(2, 1, now) == 0b110, "the sequence grid must follow the current sequence");
+    app->gridMode.store(0);
+    check(bright(2, 1, now) == 0b110, "Drum Grid must follow the current sequence");
     check(bright(7, 1, now) == 0b111, "Arranger must show both sequences' hits");
     check(bright(7, 1, now + std::chrono::milliseconds(80)) == 0, "flashes must expire");
     app->playing.store(false);

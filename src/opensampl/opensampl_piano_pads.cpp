@@ -151,18 +151,16 @@ void OpenSamplApp::drawPianoPadPicker(juce::Graphics& g) {
         const bool target = pianoPadDraft.any() && pad == pianoDraftTarget;
         const int x = 12 + (lane % 4) * 75, y = 54 + (3 - lane / 4) * 32;
         const auto colour = pianoPadColour(pad);
-        const auto panel = opensampl_popup::surface;
-        g.setColour(shown ? panel.interpolatedWith(colour, .24f) : panel);
+        const auto fill = opensampl_popup::surface.interpolatedWith(colour, shown ? .72f : .18f);
+        g.setColour(fill);
         g.fillRoundedRectangle(float(x), float(y), 71.f, 28.f, 3.f);
-        if (shown) {
-            g.setColour(colour);
-            g.fillRect(x + 5, y + 6, 3, 16);
-        }
+        g.setColour(colour);
+        g.fillRect(x + 5, y + 6, 3, 16);
         if (target) {
             g.setColour(ink);
             g.drawRoundedRectangle(float(x) + .5f, float(y) + .5f, 70.f, 27.f, 3.f, 1.f);
         }
-        text(pianoPadLabel(pad), x + 12, y, 54, 28, 12, shown ? ink : muted,
+        text(pianoPadLabel(pad), x + 12, y, 54, 28, 12, shown ? fill.contrasting() : muted,
              juce::Justification::centred);
     }
     const auto summary = pianoPadDraft.none() ? juce::String("ALL PADS SHOWN")

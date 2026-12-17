@@ -13,7 +13,8 @@ class BankSourceTests(unittest.TestCase):
         self.assertIn('action == "os-bank"', CPP)
         self.assertIn('physicalPadBank[physical].load()', CPP)
     def test_physical_bank_leds_follow_current_context(self):
-        self.assertIn('const int indicatedBank = std::clamp(sequenceSelector.load()', CPP)
+        self.assertIn('const bool sequenceBank = sequenceSelector.load()', CPP)
+        self.assertIn('const int indicatedBank = std::clamp(sequenceBank', CPP)
         self.assertIn('sequenceSelectorBank.load() : activeBank.load()', CPP)
         self.assertIn('lights.bank(i, int(i) == indicatedBank)', CPP)
     def test_current_format_only(self):

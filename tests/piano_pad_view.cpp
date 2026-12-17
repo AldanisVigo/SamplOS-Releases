@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_app.h"
+#include "opensampl/popup_style.h"
 #include <stdexcept>
 
 int main() {
@@ -87,6 +88,27 @@ int main() {
         return seen;
     };
 
+    const auto checkPadLights = [&](int bank, unsigned pad, int level) {
+        SurfaceLights lights;
+        app->lights(lights, OpenSamplApp::Clock::now());
+        const auto colour = OpenSamplApp::pianoPadColour(bank * 16 + int(pad));
+        const auto scaled = [level](uint8_t channel) { return (channel * level + 127) / 255; };
+        bool correctPad = false, correctBank = false;
+        lights.update([&](const MidiPacket& packet) {
+            if (packet.size == 12 && packet.bytes[7] == pad)
+                correctPad = packet.bytes[8] == scaled(colour.getRed()) &&
+                    packet.bytes[9] == scaled(colour.getGreen()) && packet.bytes[10] == scaled(colour.getBlue());
+            if (packet.size == 3 && packet.bytes[1] == surface_bank_light_cc + bank)
+                correctBank = packet.bytes[2] == 127;
+            return true;
+        }, 128);
+        check(correctPad && correctBank, "pad and bank LEDs should match the active Piano Roll view");
+    };
+    checkPadLights(0, 0, 72);
+    session.held.store(1);
+    checkPadLights(0, 0, 127);
+    session.held.store(0);
+
     open();
     {
         juce::Image image(juce::Image::ARGB, 320, 240, true);
@@ -96,12 +118,16 @@ int main() {
               "A1 should be drawn at the bottom left, matching its physical pad");
         check(image.getPixelAt(243, 101) == OpenSamplApp::pianoPadColour(15),
               "A16 should be drawn at the top right, matching its physical pad");
+        check(image.getPixelAt(27, 177) == opensampl_popup::surface.interpolatedWith(OpenSamplApp::pianoPadColour(0), .72f),
+              "the pad tile should use the same hue as its note");
     }
     tap(0);
     check(!app->held[0].load() && app->trigger[0].load() == 0, "picker taps must not audition or record");
     button(SurfaceButton::TopRight);
     check(app->gridShowsPad(0) && !app->gridShowsPad(1) && !app->gridShowsPad(16), "show only A1");
     check(app->gridCursor.load() == 16, "switching the view should retain the editing position");
+    checkPadLights(0, 0, 72);
+    checkPadLights(0, 1, 22);
     check(coloursAtOverlap() == std::array<bool, 3>{true, false, false},
           "the renderer must hide the other pads at the same pitch and time");
     button(SurfaceButton::WheelPush);
@@ -110,8 +136,11 @@ int main() {
 
     open();
     button(SurfaceButton::PadBank);
+    checkPadLights(1, 0, 22);
     tap(0);
+    checkPadLights(1, 0, 72);
     button(SurfaceButton::TopRight);
+    checkPadLights(0, 0, 72);
     check(app->gridShowsPad(0) && app->gridShowsPad(16) && !app->gridShowsPad(1), "show A1 and B1 across banks");
     check(app->pianoDrawPad() == 16, "the last newly shown pad is the editing target");
     check(coloursAtOverlap() == std::array<bool, 3>{true, false, true},

@@ -12788,12 +12788,17 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     };
     lights.meter(0, segments(levelL));
     lights.meter(1, segments(levelR));
-    // Explicitly refresh all eight physical bank LEDs on every lighting pass.
-    // The selector navigates sequence banks independently of the sample bank.
-    const int indicatedBank = std::clamp(sequenceSelector.load()
-        ? sequenceSelectorBank.load() : activeBank.load(), 0, 7);
-    for (unsigned i = 0; i < 8; ++i)
-        lights.bank(i, int(i) == indicatedBank);
+    const int screen = page.load();
+    const bool piano = screen == 2 && gridMode.load();
+    const bool sequenceBank = sequenceSelector.load();
+    const bool pickingPianoPads = piano && !sequenceBank && pianoPadPickerOpen.load();
+    // Both selectors browse banks independently of the performance pads.
+    // The Piano Roll picker sets its bank together with its pad lights below.
+    if (!pickingPianoPads) {
+        const int indicatedBank = std::clamp(sequenceBank ? sequenceSelectorBank.load() : activeBank.load(), 0, 7);
+        for (unsigned i = 0; i < 8; ++i)
+            lights.bank(i, int(i) == indicatedBank);
+    }
     // Explicitly drive both record LEDs, including OFF, so inherited stock
     // LED states cannot leave them illuminated while idle.
     const int capture = captureState.load(std::memory_order_relaxed);
@@ -12911,8 +12916,17 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
         return;
     }
     const uint32_t active = session().held.load();
-    const unsigned bankStart = unsigned(activeBank.load()) * 16;
-    const int screen = page.load();
+    unsigned bankStart = unsigned(activeBank.load()) * 16;
+    std::bitset<128> shownPianoPads;
+    if (piano) {
+        const std::unique_lock<std::mutex> lock(editMutex, std::try_to_lock);
+        if (!lock.owns_lock()) return;
+        shownPianoPads = pickingPianoPads ? pianoPadDraft : pianoVisiblePads;
+        if (pickingPianoPads) {
+            bankStart = unsigned(pianoDraftBank) * 16;
+            for (unsigned i = 0; i < 8; ++i) lights.bank(i, i == bankStart / 16);
+        }
+    }
     const bool showPlayback = (screen == 0 || screen == 2 || screen == 7) && playing.load();
     // Main can keep the whole timeline audible, but its pad LEDs describe the
     // selected sequence. Arranger shows hits from all playing sequences.
@@ -12921,13 +12935,23 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     const auto timeMs = padLightTimeMs(now);
     for (unsigned pad = 0; pad < 16; ++pad) {
         const unsigned index = bankStart + pad;
+        const bool flashing = showPlayback &&
+            flashDeadlines[index].load(std::memory_order_relaxed) > timeMs;
+        const bool pressedOrPlaying = (active & (1u << pad)) || flashing;
+        if (piano) {
+            const bool shown = shownPianoPads.none() || shownPianoPads[index];
+            const bool emphasize = !pickingPianoPads && pressedOrPlaying;
+            const int level = !shown ? 22 : emphasize ? 127 : 72;
+            const auto colour = pianoPadColour(int(index));
+            const auto channel = [level](uint8_t value) { return uint8_t((value * level + 127) / 255); };
+            lights.pad(pad, {channel(colour.getRed()), channel(colour.getGreen()), channel(colour.getBlue())});
+            continue;
+        }
         const auto& slot = slots[index];
         const int colour = slot.padColour.load();
         const Rgb bright = padColours[size_t(colour)].bright;
-        const bool flashing = showPlayback &&
-            flashDeadlines[index].load(std::memory_order_relaxed) > timeMs;
         Rgb light {};
-        if ((active & (1u << pad)) || flashing) light = bright;
+        if (pressedOrPlaying) light = bright;
         else if (colour) light = {uint8_t(bright.r / 6), uint8_t(bright.g / 6), uint8_t(bright.b / 6)};
         else if (std::atomic_load(&slot.sample)) light = {0, 12, 22};
         lights.pad(pad, light);
