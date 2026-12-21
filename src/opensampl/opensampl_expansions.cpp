@@ -2,9 +2,13 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/mute_group.h"
 #include <map>
+#include <set>
+#include <sys/stat.h>
 
 namespace {
 constexpr int programLimit = 4 * 1024 * 1024;
+constexpr int expansionIndexLimit = 32 * 1024 * 1024;
+constexpr int expansionIndexVersion = 1;
 constexpr int previewFrames = 12 * 48000;
 constexpr size_t sampleBudget = 128 * 1024 * 1024;
 
@@ -38,24 +42,156 @@ bool flag(const juce::XmlElement& element, const char* key, bool fallback = fals
     return field.isEmpty() ? fallback : field == "1" || field.equalsIgnoreCase("true");
 }
 
-bool hasProgramType(const juce::File& file, const juce::String& type) {
+juce::String programTag(const juce::File& file) {
     juce::FileInputStream stream(file);
-    if (!stream.openedOk() || file.getSize() > programLimit) return false;
+    if (!stream.openedOk() || file.getSize() > programLimit) return {};
     std::array<char, 4096> bytes {};
     const int count = stream.read(bytes.data(), int(bytes.size()));
-    if (count <= 0) return false;
+    if (count <= 0) return {};
     const auto prefix = juce::String::fromUTF8(bytes.data(), count);
     const int start = prefix.indexOf("<Program ");
-    if (start < 0) return false;
-    const auto tag = prefix.substring(start).upToFirstOccurrenceOf(">", false, false);
+    return start < 0 ? juce::String{} : prefix.substring(start).upToFirstOccurrenceOf(">", false, false);
+}
+
+bool hasProgramType(const juce::String& tag, const juce::String& type) {
     return tag.containsIgnoreCase("type=\"" + type + "\"") || tag.containsIgnoreCase("type='" + type + "'");
 }
 
-std::vector<juce::File> packFiles(const juce::File& folder) {
+// Cache only the catalog. A directory stamp detects additions and removals,
+// and a program/manifest stamp detects metadata edits without opening the file.
+// WAV contents and artwork are read on demand by the existing media loader.
+juce::String fileStamp(const juce::File& path) {
+    struct stat info {};
+    if (::lstat(path.getFullPathName().toRawUTF8(), &info) != 0) return {};
+    if (!S_ISDIR(info.st_mode) && !S_ISREG(info.st_mode)) return {};
+#ifdef __APPLE__
+    const auto nanos = info.st_mtimespec.tv_nsec;
+#else
+    const auto nanos = info.st_mtim.tv_nsec;
+#endif
+    return juce::String(S_ISDIR(info.st_mode) ? "D:" : "F:") + juce::String(juce::int64(info.st_size)) +
+        ":" + juce::String(juce::int64(info.st_mtime)) + ":" + juce::String(juce::int64(nanos));
+}
+
+juce::String indexPath(const juce::File& file, const juce::File& root) {
+    if (file == juce::File()) return {};
+    if (file == root) return ".";
+    return file.getFullPathName().substring(root.getFullPathName().length() + 1);
+}
+
+juce::File indexFile(const juce::String& path, const juce::File& root) {
+    if (path.isEmpty() || juce::File::isAbsolutePath(path)) return {};
+    const auto file = path == "." ? root : root.getChildFile(path);
+    if ((file != root && !file.isAChildOf(root)) || indexPath(file, root) != path) return {};
+    return file;
+}
+
+class ExpansionIndex {
+public:
+    explicit ExpansionIndex(juce::File expansionRoot)
+        : root(std::move(expansionRoot)),
+          cache(root.getSiblingFile("SamplOS").getChildFile("Cache/expansion-index.xml")) {
+        document.setAttribute("version", expansionIndexVersion);
+    }
+
+    void watch(const juce::File& file) {
+        const auto path = indexPath(file, root);
+        if (!watched.insert(path).second) return;
+        const auto stamp = fileStamp(file);
+        if (stamp.isEmpty()) return;
+        auto* entry = inputs->createNewChildElement("Path");
+        entry->setAttribute("name", path);
+        entry->setAttribute("stamp", stamp);
+    }
+
+    template <typename Pack>
+    bool read(std::vector<Pack>& packs) const {
+        if (!inside(cache, root.getParentDirectory())) return false;
+        const auto xml = readXml(cache, expansionIndexLimit);
+        if (!xml || !xml->hasTagName("ExpansionIndex") ||
+            xml->getIntAttribute("version") != expansionIndexVersion) return false;
+        const auto* savedInputs = xml->getChildByName("Inputs");
+        const auto* savedPacks = xml->getChildByName("Packs");
+        if (!savedInputs || !savedPacks) return false;
+
+        std::set<juce::File> directories, programs;
+        for (const auto* entry : savedInputs->getChildWithTagNameIterator("Path")) {
+            const auto file = indexFile(entry->getStringAttribute("name"), root);
+            const auto stamp = entry->getStringAttribute("stamp");
+            // The cold scan records parents before their children, allowing
+            // one lstat per input and avoiding traversal through replaced symlinks.
+            if (file == juce::File() || (file != root && !directories.count(file.getParentDirectory())) ||
+                stamp.isEmpty() || fileStamp(file) != stamp) return false;
+            if (stamp.startsWith("D:")) directories.insert(file);
+            else if (file.hasFileExtension("xpm")) programs.insert(file);
+        }
+        if (!directories.count(root)) return false;
+
+        const auto mediaFile = [&](const juce::String& path) {
+            const auto file = indexFile(path, root);
+            return file != root && directories.count(file.getParentDirectory()) ? file : juce::File();
+        };
+        std::vector<Pack> result;
+        for (const auto* entry : savedPacks->getChildWithTagNameIterator("Pack")) {
+            if (result.size() >= 512) return false;
+            Pack pack;
+            pack.name = entry->getStringAttribute("name");
+            pack.folder = indexFile(entry->getStringAttribute("folder"), root);
+            const auto artworkPath = entry->getStringAttribute("artwork");
+            pack.artwork = mediaFile(artworkPath);
+            if (pack.folder == root || !directories.count(pack.folder) ||
+                (artworkPath.isNotEmpty() && pack.artwork == juce::File())) return false;
+            for (const auto* kit : entry->getChildWithTagNameIterator("Kit")) {
+                const auto program = indexFile(kit->getStringAttribute("program"), root);
+                if (pack.kits.size() >= 16000 || !programs.count(program) || !program.isAChildOf(pack.folder))
+                    return false;
+                const auto previewPath = kit->getStringAttribute("preview");
+                const auto preview = mediaFile(previewPath);
+                if (previewPath.isNotEmpty() && preview == juce::File()) return false;
+                pack.kits.push_back({kit->getStringAttribute("name"), program, preview, kit->getBoolAttribute("keygroup")});
+            }
+            if (pack.kits.empty()) return false;
+            result.push_back(std::move(pack));
+        }
+        packs = std::move(result);
+        return true;
+    }
+
+    template <typename Pack>
+    void write(const std::vector<Pack>& packs) {
+        if (!inside(cache, root.getParentDirectory()) || !cache.getParentDirectory().createDirectory()) return;
+        auto* savedPacks = document.createNewChildElement("Packs");
+        for (const auto& pack : packs) {
+            auto* entry = savedPacks->createNewChildElement("Pack");
+            entry->setAttribute("name", pack.name);
+            entry->setAttribute("folder", indexPath(pack.folder, root));
+            entry->setAttribute("artwork", indexPath(pack.artwork, root));
+            for (const auto& kit : pack.kits) {
+                auto* item = entry->createNewChildElement("Kit");
+                item->setAttribute("name", kit.name);
+                item->setAttribute("program", indexPath(kit.program, root));
+                item->setAttribute("preview", indexPath(kit.preview, root));
+                item->setAttribute("keygroup", kit.keygroup);
+            }
+        }
+        const juce::TemporaryFile temporary(cache);
+        if (document.writeTo(temporary.getFile()) && temporary.getFile().getSize() <= expansionIndexLimit)
+            temporary.overwriteTargetFileWithTemporary();
+    }
+
+private:
+    const juce::File root, cache;
+    juce::XmlElement document {"ExpansionIndex"};
+    juce::XmlElement* const inputs = document.createNewChildElement("Inputs");
+    std::set<juce::String> watched;
+};
+
+std::vector<juce::File> packFiles(const juce::File& folder, ExpansionIndex* index = nullptr) {
     std::vector<juce::File> result;
     if (folder.isSymbolicLink()) return result;
     const auto visit = [&](const auto& descend, const juce::File& directory, int depth) -> void {
         if (depth > 8 || result.size() >= 16000) return;
+        if (index) index->watch(directory);
         for (const auto& entry : juce::RangedDirectoryIterator(directory, false, "*",
                 juce::File::findFilesAndDirectories, juce::File::FollowSymlinks::no)) {
             const auto file = entry.getFile();
@@ -129,7 +265,7 @@ bool OpenSamplApp::writeCollectedKeygroup(
 }
 
 bool OpenSamplApp::isKeygroupProgram(const juce::File& file) {
-    return file.hasFileExtension("xpm") && hasProgramType(file, "Keygroup");
+    return file.hasFileExtension("xpm") && hasProgramType(programTag(file), "Keygroup");
 }
 
 juce::File OpenSamplApp::keygroupPack(const juce::File& program, const juce::File& root) {
@@ -145,12 +281,18 @@ juce::File OpenSamplApp::keygroupPack(const juce::File& program, const juce::Fil
     return program.getParentDirectory();
 }
 
-std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce::File& root) {
+std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce::File& root, bool refresh) {
     std::vector<ExpansionPack> packs;
     if (!root.isDirectory() || root.isSymbolicLink()) return packs;
+    ExpansionIndex index(root);
+    if (!refresh && index.read(packs)) return packs;
+    index.watch(root);
+    const auto manifests = root.getChildFile("Expansions");
+    if (manifests.isDirectory() && !manifests.isSymbolicLink()) index.watch(manifests);
     std::vector<juce::File> folders;
     for (const auto& directory : {root, root.getChildFile("Content")}) {
         if (!directory.isDirectory() || !inside(directory, root)) continue;
+        index.watch(directory);
         for (const auto& entry : juce::RangedDirectoryIterator(directory, false, "*",
                 juce::File::findDirectories, juce::File::FollowSymlinks::no)) {
             const auto folder = entry.getFile();
@@ -167,19 +309,25 @@ std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce
         const auto id = folder.getFileName();
         pack.name = id.startsWith("com.akaipro.mpc.expansion.") ?
             id.fromFirstOccurrenceOf("com.akaipro.mpc.expansion.", false, false) : id;
-        const auto files = packFiles(folder);
+        const auto files = packFiles(folder, &index);
         std::map<juce::String, juce::File> previews;
-        std::vector<juce::File> programs;
+        std::vector<ExpansionKit> programs;
         for (const auto& file : files) {
             if (file.hasFileExtension("wav") && previewFolder(file))
                 previews.emplace(file.getFileName().toLowerCase(), file);
-            else if (file.hasFileExtension("xpm") && (hasProgramType(file, "Drum") || isKeygroupProgram(file)))
-                programs.push_back(file);
+            else if (file.hasFileExtension("xpm")) {
+                index.watch(file);
+                const auto tag = programTag(file);
+                const bool keygroup = hasProgramType(tag, "Keygroup");
+                if (keygroup || hasProgramType(tag, "Drum"))
+                    programs.push_back({file.getFileNameWithoutExtension(), file, {}, keygroup});
+            }
         }
         if (programs.empty()) continue;
         for (const auto& manifest : {folder.getChildFile("Expansion.xml"), folder.getChildFile("expansion.xml"),
                                     root.getChildFile(id + ".xml"), root.getChildFile("Expansions/" + id + ".xml")}) {
             if (!inside(manifest, root)) continue;
+            if (manifest.existsAsFile()) index.watch(manifest);
             const auto xml = readXml(manifest, 256 * 1024);
             if (!xml || !xml->getTagName().equalsIgnoreCase("expansion")) continue;
             if (const auto name = value(*xml, "title"); name.isNotEmpty()) pack.name = name;
@@ -202,8 +350,8 @@ std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce
                 if (inside(candidate, root) && candidate.existsAsFile()) { pack.artwork = candidate; break; }
             }
         }
-        for (const auto& program : programs) {
-            ExpansionKit kit {program.getFileNameWithoutExtension(), program, {}, isKeygroupProgram(program)};
+        for (auto& kit : programs) {
+            const auto& program = kit.program;
             const auto direct = program.getSiblingFile(program.getFileName() + ".wav");
             if (inside(direct, root) && direct.existsAsFile()) kit.preview = direct;
             else {
@@ -221,6 +369,7 @@ std::vector<OpenSamplApp::ExpansionPack> OpenSamplApp::scanExpansions(const juce
     std::sort(packs.begin(), packs.end(), [](const auto& a, const auto& b) {
         return a.name.compareNatural(b.name) < 0;
     });
+    index.write(packs);
     return packs;
 }
 

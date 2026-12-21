@@ -5948,6 +5948,17 @@ int OpenSamplApp::sampleEditControlContext() const {
     return ((activePattern.load() * 128 + pad) * 16 + tab) * 128 + field;
 }
 
+void OpenSamplApp::selectPadMixerPad(int pad) {
+    const int selected = std::clamp(pad, 0, 127);
+    activeBank.store(selected / 16);
+    if (selectedPad.exchange(selected) != selected) {
+        // A different pad has its own insert chain and parameter layout.
+        externalKnobFx.clearPerformanceFocus();
+        insertDetail.store(false);
+        insertParameter.store(0);
+    }
+}
+
 void OpenSamplApp::changeParameter(int delta) {
     const auto files = std::atomic_load(&browserFiles);
     if (!delta) return;
@@ -6374,10 +6385,9 @@ void OpenSamplApp::changeParameter(int delta) {
                 capturePadInserts(unsigned(pad));
             } else insertSlot.store((slot + delta % padInsertSlots + padInsertSlots) % padInsertSlots);
         } else {
-            // In the Pad Mixer the main wheel always selects pads.
+            // Navigate the entire kit, including bank boundaries.
             // K1/K2 remain the dedicated gain/pan controls.
-            const int bank = activeBank.load();
-            selectedPad.store(bank * 16 + (pad % 16 + delta % 16 + 16) % 16);
+            selectPadMixerPad((pad + delta % 128 + 128) % 128);
         }
     }
     if (pg == 1)
@@ -10431,7 +10441,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 captureSoundKitPad(activePattern.load(), target);
                 typedDrumParametersDirty.store(true, std::memory_order_release);
             }
-            selectedPad.store(int(target));
+            selectPadMixerPad(int(target));
             return;
         }
         if (kind == 0x90 && event.midi.value && shiftHeld.load()) {
@@ -10567,7 +10577,9 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         if (kind == 0x90 && event.midi.value) {
             physicalPadBank[physical].store(activeBank.load());
             const unsigned pad = physical + unsigned(activeBank.load()) * 16u;
-            selectedPad.store(int(pad));
+            if (page.load() == 3 && !std::atomic_load(&sequenceInstruments[size_t(activePattern.load())]))
+                selectPadMixerPad(int(pad));
+            else selectedPad.store(int(pad));
             // In either sequencer grid, tapping a physical pad selects every
             // existing note for that pad in the active sequence. Selection is
             // editing state only: retain the usual pad audition/record path.
@@ -10641,8 +10653,13 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         if (event.input.pressed) {
             const int nextBank = (activeBank.load() + 1) % 8;
-            activeBank.store(nextBank);
-            selectedPad.store(nextBank * 16 + selectedPad.load() % 16);
+            const int nextPad = nextBank * 16 + selectedPad.load() % 16;
+            if (page.load() == 3 && !std::atomic_load(&sequenceInstruments[size_t(activePattern.load())]))
+                selectPadMixerPad(nextPad);
+            else {
+                activeBank.store(nextBank);
+                selectedPad.store(nextPad);
+            }
             if (page.load() == 5 && !browserForAudioTrack.load()) {
                 browserDestinationPad.store(selectedPad.load());
                 browserAssignmentNotice.store(0);
@@ -11847,6 +11864,15 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     if (shiftHeld.load() && is_button(event.input, SurfaceButton::Plus)) {
         pendingTakeUndo.store(1); return;
     }
+    // In the insert list the wheel selects slots, so +/- select pad channels.
+    // Keep the same shortcut on the Pad Mixer for easy channel navigation.
+    if (page.load() == 3 && !arrangerMixerOpen.load() && !insertDetail.load() &&
+        !std::atomic_load(&sequenceInstruments[size_t(activePattern.load())]) &&
+        (is_button(event.input, SurfaceButton::Minus) || is_button(event.input, SurfaceButton::Plus))) {
+        const int delta = is_button(event.input, SurfaceButton::Plus) ? 1 : -1;
+        selectPadMixerPad((selectedPad.load() + delta + 128) % 128);
+        return;
+    }
     // Progressions B1: switch strum direction without changing fader amount.
     if (page.load() == 9 && levelsMode.load() == 5 && !shiftHeld.load() &&
         is_button(event.input, SurfaceButton::TopLeft)) {
@@ -12069,10 +12095,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         } else {
             arrangerMixerOpen.store(false);
             page.store(3);
+            selectPadMixerPad(selectedPad.load());
             if (std::atomic_load(&sequenceInstruments[size_t(activePattern.load())])) {
                 mixerTab.store(1);
-                mixerInserts.store(false);
             } else mixerTab.store(2);
+            mixerInserts.store(false);
             insertDetail.store(false);
         }
     }
@@ -12127,7 +12154,10 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 playlistCursorBar.store(std::clamp(
                     int(flexerTakes[size_t(flexerSelectedTake)].start / projectBarTicks()), 0, 255));
         }
-        else { page.store(3); mixerTab.store(1); mixerInserts.store(true); insertDetail.store(false); }
+        else {
+            selectPadMixerPad(selectedPad.load());
+            page.store(3); mixerTab.store(1); mixerInserts.store(true); insertDetail.store(false);
+        }
     }
     else if (is_button(event.input, SurfaceButton::Play)) {
         if (arrangerCapture.load() || midiClockEnabled.load()) return;
@@ -12211,7 +12241,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
     }
     else if (is_button(event.input, SurfaceButton::WheelPush)) {
-        if (shiftHeld.load() && !(page.load()==4 && projectNaming.load())) { page.store(3); mixerTab.store(1); mixerInserts.store(false); insertDetail.store(false); return; }
+        if (shiftHeld.load() && !(page.load()==4 && projectNaming.load())) { page.store(3); mixerTab.store(1); mixerInserts.store(false); insertDetail.store(false); selectPadMixerPad(selectedPad.load()); return; }
         if (page.load() == 4) {
             if (projectOverwriteConfirm.load() || projectDeleteConfirm.load() || projectLoadConfirm.load() || projectNewConfirm.load()) { /* Modal owns the buttons. */ }
             else if (projectNaming.load()) projectNameEditor.commit();
@@ -12591,7 +12621,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     else if (is_button(event.input, SurfaceButton::TopLeft) && page.load() == 3) {
         if (shiftHeld.load()) { mixerInserts.store(!mixerInserts.load()); insertDetail.store(false); }
         else if (mixerInserts.load() && insertDetail.load()) insertDetail.store(false);
-        else { mixerInserts.store(false); insertDetail.store(false); mixerTab.store(0); }
+        else if (mixerInserts.load()) { mixerInserts.store(false); mixerTab.store(1); }
+        else mixerTab.store(0);
     }
     else if (is_button(event.input, SurfaceButton::TopMiddle) && page.load() == 3) {
         // B2 toggles mute on the selected pad, matching the Arranger Mixer.
@@ -14464,9 +14495,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const int fxType = insertType[size_t(pad)][size_t(fxSlot)].load();
         const juce::String name = opensampl_knob_fx::externalInsertType(fxType) ? externalKnobFx.insertName(fxType) :
             juce::String(fxNames[std::clamp(fxType, 0, 17)]);
-        text(inserts ? (insertDetail.load() ? name + " PARAMETERS" : "INSERT EFFECTS") : "MIXER", 10, 29, 205, 15, 11, fg);
+        const bool padChannels = !fromStudio && !arrangerMixerOpen.load();
+        text(inserts ? (insertDetail.load() ? name + " PARAMETERS" : "INSERT EFFECTS") :
+             (padChannels ? "PAD MIXER" : "MIXER"), 10, 29, 205, 15, 11, fg);
         const bool muteContext = !inserts && (mixerTab.load() == 2 || mixerControl.load() == 4);
-        const juce::String padStatus = "PAD " + juce::String(pad%16+1) +
+        const juce::String padStatus = "PAD " + (padChannels ? pianoPadLabel(pad) : juce::String(pad % 16 + 1)) +
             (muteContext ? (slots[size_t(pad)].muted.load() ? "  MUTED" : "  UNMUTED") :
              (inserts ? "  FX " + juce::String(fxSlot+1) : ""));
         text(padStatus, muteContext ? 169 : 211, 29, muteContext ? 141 : 99, 15, 10,
@@ -16416,10 +16449,11 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 text("PUSH: EDIT   RIGHT: BYPASS",13,207,150,13,9,dim);
                 text(playing.load() ? "STOP TO REORDER" : "SHIFT + / -: MOVE INSERT",
                      161,207,146,13,9,accent,juce::Justification::centredRight);
+                text("+/-: SELECT PAD    PAD BANK: NEXT BANK",13,222,294,12,9,dim);
             }
         } else if (tab == 1 || tab == 2) {
             // Eight channels per view. Show the selected pad's half of the bank.
-            const int first = bank * 16 + ((pad % 16) / 8) * 8;
+            const int first = pad / 8 * 8;
             for (int i = 0; i < 8; ++i) {
                 const int p = first + i;
                 const int x = 9 + i * 38;
@@ -16427,7 +16461,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 const bool chosen = p == pad;
                 const float gain = opensampl_fader::position(ch.gain.load());
                 const float panValue = std::clamp(ch.pan.load(),-1.0f,1.0f);
-                text(juce::String(p%16+1), x, 71, 35, 12, 10, chosen ? accent : fg,juce::Justification::centred);
+                text(pianoPadLabel(p), x, 71, 35, 12, 10, chosen ? accent : fg,juce::Justification::centred);
                 // Two live, independent post-pan channel meters, plus a thin gain marker.
                 // Reclaim the former tab/footer rows for taller pad faders.
                 constexpr int meterTop = 82, meterBottom = 195, meterHeight = meterBottom-meterTop;
@@ -16446,6 +16480,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 g.fillRect(x+16+int(panValue*12.0f),202,5,8);
                 drawMixerStatus(x, 214, ch.muted.load(), solo[size_t(p)].load());
             }
+            text("TURN: SELECT PAD     PAD BANK: NEXT BANK", 12, 229, 296, 10, 9, dim, juce::Justification::centred);
 
         } else {
             text("PAD " + juce::String(pad%16+1) + "  /  BANK " + juce::String::charToString(juce::juce_wchar('A'+bank)), 16, 103, 280, 22, 15, fg);
@@ -21674,7 +21709,11 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         if (argument.size() != 1) return "ERR bank A..H";
         const char ch = char(std::toupper(static_cast<unsigned char>(argument[0])));
         if (ch < 'A' || ch > 'H') return "ERR bank A..H";
-        activeBank.store(ch - 'A'); selectedPad.store((ch - 'A') * 16);
+        std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+        if (page.load() == 3 && !arrangerMixerOpen.load() &&
+            !std::atomic_load(&sequenceInstruments[size_t(activePattern.load())]))
+            selectPadMixerPad((ch - 'A') * 16);
+        else { activeBank.store(ch - 'A'); selectedPad.store((ch - 'A') * 16); }
         return std::string("OK bank ") + ch;
     }
     if (action == "os-arrangement-owner") {

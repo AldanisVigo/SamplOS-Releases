@@ -228,6 +228,8 @@ Export the expansion from MPC Desktop to the SD card, or copy its unpacked folde
 2. Turn the encoder to browse covers. Press **B2 Search**, type an expansion or program name, and press **B3 Search**. The blue pads type letters and the green pads edit the query. Press **B3** or push the encoder on a pack to open it.
 3. In the program list, use **SHIFT + B2** to refine the search. Drum kits and keygroups appear in the same list. **[KG]** labels a keygroup. **B1** backs out one level.
 
+After the first scan, SamplOS saves the expansion and program catalog in **SamplOS/Cache/expansion-index.xml** on the SD card. It checks for changed directories and program metadata whenever you reopen MPC Expansions. From the pack list, use **SHIFT + B3** to rebuild the catalog if you have copied or edited expansions and a change is missing. This also forces the regular Sample Browser's SD file index to rebuild on your next keyword search.
+
 ### Audition a kit, then load it
 Highlight a drum kit and press **B2 Preview**. Turn **K1** to enable or disable automatic previews and use **K3** for preview volume. If there's no kit demo, B2 auditions a WAV from the kit when available. Tap the hardware pads to audition the highlighted kit and use **PAD BANK** to hear its other banks. These are temporary preview sounds.
 
@@ -1221,7 +1223,11 @@ wanted printed effects, check REC WET and audition the IN inserts first.
 ![The arranger mixer has track and bus channels. The action strip follows the selected channel.](manual-images/mixer.png)
 
 ### Pad mixer and signal flow
-MUTE outside Arranger opens the mixer for the current sequence. SampleKits and SmartKits use the Pad Mixer. Select a pad to set its volume, pan, inserts and mute/solo. PAD FX opens inserts.
+MUTE outside Arranger opens the mixer for the current sequence. SampleKits and SmartKits use the Pad Mixer, with independent channels for all 128 pads (A1–H16). Turn the encoder to move across bank boundaries or press PAD BANK to jump to the next bank. The mixer shows eight channels at a time and labels them with their banks. Use K1 or the fader for volume, K2 for pan, B2 for mute and B3 for solo on the selected channel.
+
+In the mute view, tapping a physical pad toggles its mute and SHIFT + pad toggles solo. To select a channel without changing its mute or solo, turn the encoder.
+
+Press PAD FX to open the selected pad's eight insert slots. In the insert list, turn the encoder to choose a slot, hold SHIFT and turn to choose an effect, or use +/− to select another pad across the banks. PAD BANK also changes the bank while in inserts. Push the encoder to edit the selected effect and use B1 to return to the insert list, then to the Pad Mixer.
 
 Sample and mixer level controls use a logarithmic taper. On channels with gain above unity, 0 dB is three-quarters up the throw. The top gives about +6 dB, and the bottom silences the channel. Instrument output reaches 0 dB at the top.
 
@@ -1540,7 +1546,7 @@ Choosing another project or confirming a new project brings up a warning if the 
 
 A saved Arranger preview captures up to 30 seconds from the same master mix used for export. Main Volume controls listening level when you audition it. Press STOP during preview rendering to skip that step after the project is saved. Save the project again to refresh an older preview.
 
-Turn the wheel to highlight a project. K1 toggles automatic preview as you browse. Tap a pad to audition the highlighted project. K3 sets preview level in both browsers, and Main Volume controls the listening level. Push or B2 opens the confirmation. Press B2 again to replace the current project or B1 to cancel.
+Turn the wheel to highlight a project. Automatic project preview starts off. Use K1 to enable it as you browse or tap a pad to audition the highlighted project. K3 sets preview level in both browsers, and Main Volume controls the listening level. Push or B2 opens the confirmation. Press B2 again to replace the current project or B1 to cancel.
 
 Project files keep the arrangement, samples and markers, instrument settings, mix and effects, lyrics and performance settings. SHIFT + B2 opens the New Project prompt. Press B2 to create an empty project or B1 to go back. After creation, SamplOS returns to Main and shows **New project created**. Press B1 to dismiss the confirmation. A new project starts with empty insert chains on the Pad Mixer, IN, Arranger tracks, submixes, returns and master. Recall a Channel Preset to set up several inserts at once. To delete the highlighted project, press ERASE, then B2 to confirm or B1 to go back.
 

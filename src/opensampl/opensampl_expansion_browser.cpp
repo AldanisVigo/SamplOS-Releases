@@ -33,7 +33,7 @@ void OpenSamplApp::selectExpansionMedia(bool audition, bool load) {
     clearExpansionPadPreview();
     requestFilePreview();
     if (expansionRows.empty()) {
-        expansionStatus.clear();
+        if (!expansionScanRequested && !expansionScan.valid()) expansionStatus.clear();
         expansionArtwork = {};
         expansionArtworkFile = juce::File();
         return;
@@ -75,7 +75,7 @@ void OpenSamplApp::closeExpansionBrowser() {
     if (!expansionBrowserOpen) return;
     requestFilePreview();
     expansionBrowserOpen = expansionSearchOpen = expansionConfirm = expansionLoading = false;
-    expansionScanRequested = false;
+    expansionScanRequested = expansionScanForceRefresh = false;
     expansionPending.reset();
     clearExpansionPadPreview();
     ++expansionRevision;
@@ -100,11 +100,12 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
         expansionPack = -1;
         expansionPreviewBank = 0;
         expansionQuery.clear();
+        expansionPacks.clear();
         expansionRows.clear();
         expansionArtwork = {};
         expansionArtworkFile = juce::File();
         expansionRoot = sdRoot().getChildFile("Expansions");
-        expansionStatus = "Scanning SD card...";
+        expansionStatus = "Checking expansion index...";
         expansionScanRequested = true;
         requestFilePreview();
         return true;
@@ -209,6 +210,13 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
         expansionPending.reset();
         clearExpansionPadPreview();
         requestFilePreview();
+    } else if (expansionPack < 0 && shiftHeld.load() && is_button(event.input, SurfaceButton::TopRight)) {
+        expansionPacks.clear();
+        expansionRows.clear();
+        selectExpansionMedia(false);
+        expansionStatus = "Rebuilding expansion index...";
+        expansionScanRequested = expansionScanForceRefresh = true;
+        browserSearchForceRefresh = true;
     } else if (is_button(event.input, SurfaceButton::TopRight) ||
                is_button(event.input, SurfaceButton::WheelPush)) {
         if (expansionRows.empty()) return true;
@@ -226,22 +234,35 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
 
 void OpenSamplApp::serviceExpansionBrowser() {
     std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+    if (sdDiskPaused.load()) closeExpansionBrowser();
     // Retain retired PCM until neither playback nor the LED thread references it.
     expansionRetiredPadKits.erase(std::remove_if(expansionRetiredPadKits.begin(), expansionRetiredPadKits.end(),
         [](const auto& kit) { return kit.use_count() == 1; }), expansionRetiredPadKits.end());
     using namespace std::chrono_literals;
     if (expansionScan.valid() && expansionScan.wait_for(0s) == std::future_status::ready) {
-        auto packs = expansionScan.get();
+        std::vector<ExpansionPack> packs;
+        bool failed = false;
+        try {
+            packs = expansionScan.get();
+        } catch (const std::exception&) {
+            failed = true;
+        }
         if (expansionBrowserOpen && !expansionScanRequested) {
             expansionPacks = std::move(packs);
             filterExpansions();
             selectExpansionMedia(false);
-            if (expansionPacks.empty()) expansionStatus = "Copy expansion folders to SD / Expansions";
+            if (failed) expansionStatus = "Could not read expansions";
+            else if (expansionPacks.empty()) expansionStatus = "Copy expansion folders to SD / Expansions";
         }
     }
     if (expansionScanRequested && !expansionScan.valid()) {
         expansionScanRequested = false;
-        expansionScan = std::async(std::launch::async, &OpenSamplApp::scanExpansions, expansionRoot);
+        const bool refresh = std::exchange(expansionScanForceRefresh, false);
+        try {
+            expansionScan = std::async(std::launch::async, &OpenSamplApp::scanExpansions, expansionRoot, refresh);
+        } catch (const std::system_error&) {
+            expansionStatus = "Could not start expansion search";
+        }
     }
     if (expansionMediaJob.valid() && expansionMediaJob.wait_for(0s) == std::future_status::ready) {
         ExpansionMedia result;
@@ -383,7 +404,7 @@ void OpenSamplApp::drawExpansionBrowser(juce::Graphics& g) {
     const bool keygroup = inPack && !expansionRows.empty() &&
         expansionPacks[size_t(expansionPack)].kits[size_t(expansionRows[size_t(expansionRow)])].keygroup;
     label(keygroup ? juce::String("Keygroup  /  K3 Volume  /  S+B2 Search") : inPack ? "Pads: audition bank " + juce::String::charToString(juce::juce_wchar('A' + expansionPreviewBank.load())) +
-                   "   /   K3 Volume   /   S+B2 Search" : juce::String("Wheel to browse   /   SAMPLE to Main"),
+                   "   /   K3 Volume   /   S+B2 Search" : juce::String("S+B3 Refresh index   /   SAMPLE to Main"),
           12, 195, 296, 16, 10.f, muted);
     label(expansionLoading ? "B1 Cancel load" : keygroup ? "B1 Back    B2 Preview    B3 Load keygroup" :
           inPack ? "B1 Back      B2 Preview      B3 Load kit" :

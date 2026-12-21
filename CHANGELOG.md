@@ -1,5 +1,11 @@
 # SamplOS changelog
 
+## Unreleased
+
+- **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so repeat searches can reuse indexed pack, program and sample information.
+- **Project previews.** Automatic beat previews start off when opening Projects. Enable them with K1 or audition the selected beat manually with a pad.
+- **Pad Mixer.** Navigate all eight pad banks (A–H) and mix or edit insert effects on any of the 128 pads.
+
 ## v0.1.0-beta.157-instruments.28
 
 - **Stems and SmartKit.** The installer ZIP includes the worker and all four stem models. Extract the ZIP and copy the `autorun` and `SamplOS` folders to the SD card root. Merge `SamplOS` with the existing folder when updating to preserve projects and recordings.

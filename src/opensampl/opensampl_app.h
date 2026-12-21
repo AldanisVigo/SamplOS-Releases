@@ -319,6 +319,7 @@ private:
     std::atomic<int> insertSlot {0};
     std::atomic<bool> insertDetail {false};
     std::atomic<int> insertParameter {0}; // selected parameter index for insert detail
+    void selectPadMixerPad(int pad);
     std::array<std::atomic<bool>,128> solo {};
     // Post-insert, post-pan stereo peak levels. Audio callback publishes, UI reads.
     std::array<std::atomic<float>,128> meterPeakL {}, meterPeakR {};
@@ -1728,7 +1729,7 @@ private:
     std::atomic<bool> projectLoadConfirm {false};
     std::atomic<bool> projectNewConfirm {false};
     int projectReturnPage = 0;
-    std::atomic<bool> projectPreviewEnabled {true};
+    std::atomic<bool> projectPreviewEnabled {false};
     std::atomic<bool> projectNewRequested {false};
     juce::File projectLoadTarget;
     enum class ProjectReplacement { None, Open, New };
@@ -1905,13 +1906,15 @@ private:
     std::future<BrowserSearchResults> browserSearchWorker;
     std::shared_ptr<std::atomic<bool>> browserSearchCancel;
     bool browserSearchOpen = false, browserSearchPending = false;
+    bool browserSearchForceRefresh = false;
     std::atomic<bool> browserSearchEditing {false};
     int browserSearchRow = 0;
     std::array<bool, 16> browserSearchPadConsumed {};
     opensampl_lyrics::Editor browserSearchKeyboard {64};
     juce::String browserSearchQuery, browserSearchError;
     static BrowserSearchResults searchBrowserSamples(std::array<juce::File, 3> roots, juce::String query,
-                                                     const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups = true);
+                                                     const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups = true,
+                                                     bool refresh = false);
     bool browserSearchSurface(const SurfaceEvent&);
     void serviceBrowserSearch();
     void drawBrowserSearch(juce::Graphics&);
@@ -1982,7 +1985,7 @@ private:
         int pads = 0;
         int layeredPads = 0;
     };
-    static std::vector<ExpansionPack> scanExpansions(const juce::File& root);
+    static std::vector<ExpansionPack> scanExpansions(const juce::File& root, bool refresh = false);
     static ExpansionMedia readExpansion(const ExpansionRequest& request);
     bool expansionBrowserSurface(const SurfaceEvent&);
     void drawExpansionBrowser(juce::Graphics&);
@@ -2000,7 +2003,7 @@ private:
     int expansionPack = -1, expansionRow = 0;
     bool expansionBrowserOpen = false, expansionConfirm = false;
     std::atomic<bool> expansionSearchOpen {false};
-    bool expansionScanRequested = false, expansionLoading = false;
+    bool expansionScanRequested = false, expansionScanForceRefresh = false, expansionLoading = false;
     std::array<bool, 16> expansionPadsConsumed {};
     opensampl_lyrics::Editor expansionSearch {64};
     juce::String expansionQuery, expansionStatus;

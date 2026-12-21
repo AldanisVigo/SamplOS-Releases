@@ -2,28 +2,55 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/display_type.h"
 #include "opensampl/popup_style.h"
-#include "opensampl/sample_browser_files.h"
+#include "opensampl/sample_browser_index.h"
 
 OpenSamplApp::BrowserSearchResults OpenSamplApp::searchBrowserSamples(
         std::array<juce::File, 3> roots, juce::String query,
-        const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups) {
+        const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups, bool refresh) {
     BrowserSearchResults results;
     juce::StringArray words;
     words.addTokens(query.trim(), " \t\n\r", "");
     words.removeEmptyStrings();
     if (words.isEmpty()) return results;
 
+    const auto& sd = roots.back();
+    if (refresh && sd.isDirectory()) {
+        const auto cache = opensampl_browser::sampleIndexFile(sd);
+        if (opensampl_browser::withinSource(cache, sd)) cache.deleteFile();
+    }
+
+    const auto matches = [&](const juce::File& file) {
+        const auto name = file.getFileNameWithoutExtension();
+        return (file.hasFileExtension("wav") || includeKeygroups) &&
+            std::all_of(words.begin(), words.end(), [&](const auto& word) {
+                return name.containsIgnoreCase(word);
+            });
+    };
     for (const auto& root : roots) {
         if (cancel->load(std::memory_order_relaxed)) break;
         if (!root.isDirectory() || root.isSymbolicLink()) continue;
-        opensampl_browser::visitSamples(root, *cancel, false, [&](const auto& entry) {
-            const auto file = entry.getFile();
-            const auto name = file.getFileNameWithoutExtension();
-            if (std::all_of(words.begin(), words.end(), [&](const auto& word) {
-                    return name.containsIgnoreCase(word);
-                }) && (file.hasFileExtension("wav") || isKeygroupProgram(file))) results.push_back({file, root});
+        const auto collect = [&](const juce::File& file, bool indexed) {
+            if (!matches(file)) return true;
+            if (indexed && (!opensampl_browser::withinSource(file, root) || !file.existsAsFile())) return false;
+            if (file.hasFileExtension("wav") || isKeygroupProgram(file)) results.push_back({file, root});
             return true;
-        }, includeKeygroups);
+        };
+        if (root == sd) {
+            const auto beginning = results.size();
+            if (refresh || !opensampl_browser::readSampleIndex(root, *cancel, [&](const auto& file) {
+                    return collect(file, true);
+                })) {
+                results.resize(beginning);
+                if (!cancel->load(std::memory_order_relaxed))
+                    opensampl_browser::scanSampleIndex(root, *cancel, [&](const auto& file) {
+                        return collect(file, false);
+                    });
+            }
+        } else {
+            opensampl_browser::visitSamples(root, *cancel, false, [&](const auto& entry) {
+                return collect(entry.getFile(), false);
+            }, includeKeygroups);
+        }
     }
     if (cancel->load(std::memory_order_relaxed)) return {};
     std::sort(results.begin(), results.end(), [](const auto& left, const auto& right) {
@@ -75,10 +102,12 @@ void OpenSamplApp::serviceBrowserSearch() {
     if (browserSearchPending && !browserSearchWorker.valid()) {
         browserSearchPending = false;
         browserSearchCancel = std::make_shared<std::atomic<bool>>(false);
+        const bool refresh = std::exchange(browserSearchForceRefresh, false);
         try {
             browserSearchWorker = std::async(std::launch::async, &OpenSamplApp::searchBrowserSamples,
-                                             browserStorageRoots(), browserSearchQuery, browserSearchCancel, !browserForAudioTrack.load());
+                                             browserStorageRoots(), browserSearchQuery, browserSearchCancel, !browserForAudioTrack.load(), refresh);
         } catch (const std::system_error&) {
+            browserSearchForceRefresh = refresh;
             browserSearchError = "Could not start sample search";
         }
     }

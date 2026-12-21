@@ -2,6 +2,7 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <atomic>
+#include <functional>
 
 namespace opensampl_browser {
 inline bool withinSource(const juce::File& file, const juce::File& root) {
@@ -13,8 +14,11 @@ inline bool withinSource(const juce::File& file, const juce::File& root) {
 
 template <typename Visit>
 bool visitSamples(const juce::File& directory, const std::atomic<bool>& cancel, bool skipProjectData,
-                  Visit&& visit, bool includePrograms = false) {
+                  Visit&& visit, bool includePrograms = false,
+                  const std::function<bool(const juce::File&)>& enterDirectory = {}) {
     const auto walk = [&](const auto& descend, const juce::File& folder) -> bool {
+        if (cancel.load(std::memory_order_relaxed)) return false;
+        if (enterDirectory && !enterDirectory(folder)) return true;
         for (const auto& entry : juce::RangedDirectoryIterator(folder, false, "*",
                 juce::File::findFilesAndDirectories, juce::File::FollowSymlinks::no)) {
             if (cancel.load(std::memory_order_relaxed)) return false;

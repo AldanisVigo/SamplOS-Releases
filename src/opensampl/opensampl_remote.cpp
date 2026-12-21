@@ -401,7 +401,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         } else if (!arranger && !mixerInserts.load() && (mixerTab.load() == 1 || mixerTab.load() == 2) &&
                    in(9, 71, 302, 136)) {
             const int first = selectedPad.load() / 8 * 8;
-            selectedPad.store(first + (x - 9) / 38);
+            selectPadMixerPad(first + (x - 9) / 38);
             if (y >= 82 && y <= 195) fader(82, 195);
         }
     } else if (pg == 4 || pg == 5) {

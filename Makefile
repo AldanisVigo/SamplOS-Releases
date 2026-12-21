@@ -75,6 +75,15 @@ build/pad-playback-lights: build/obj/tests/pad_playback_lights.o $(filter-out bu
 
 -include build/obj/tests/pad_playback_lights.d
 
+build/obj/tests/pad_mixer_banks.o: tests/pad_mixer_banks.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/pad-mixer-banks: build/obj/tests/pad_mixer_banks.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/pad_mixer_banks.d
+
 build/obj/tests/song_sequence_handoff.o: tests/song_sequence_handoff.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
@@ -172,3 +181,23 @@ build/samplos-fx-faceplates.h: docs/images/samplos-fx-faceplates.png
 	python3 -c 'import sys; from pathlib import Path; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+32]) for i in range(0,len(data),32)); Path(sys.argv[2]).write_text("static constexpr unsigned char samplosFxFaceplates[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
 build/obj/opensampl/analog_insert_panel.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/analog_insert_panel.o: build/samplos-fx-faceplates.h
+
+# Exercises on-card expansion catalog persistence and invalidation.
+build/obj/tests/expansion_index.o: tests/expansion_index.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/expansion-index: build/obj/tests/expansion_index.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/expansion_index.d
+
+# Exercises keyword search with the persistent SD sample catalog.
+build/obj/tests/sample_browser_index.o: tests/sample_browser_index.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/sample-browser-index: build/obj/tests/sample_browser_index.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/sample_browser_index.d
