@@ -1,5 +1,16 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.29
+
+- **MP3 samples.** Search and preview WAV and MP3 files, load MP3s onto pads, and import them into Arranger. MP3s up to fifteen minutes are supported.
+- **Knob FX recording.** Takes capture the initial assigned effects and amounts from bar 1 beat 1.
+- **Explode drum clips.** In Arranger, select a drum clip, press SHIFT + Pad 13, then B3 to create an independent clip per pad in a collapsible folder. Press B2 to collapse or expand it.
+- **Sequence audition.** Press SHIFT + PLAY in Piano Roll or Drum Grid to switch between the current sequence alone and the sequence with the Arranger at project tempo.
+- **Pad Mixer.** Mix all eight pad banks (A–H), with eight insert slots per pad and the built-in Arranger Mixer effects available on every pad.
+- **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so subsequent searches can reuse indexed pack, program and sample information.
+- **Project previews.** Automatic project previews start off. Enable them with K1 or audition the selected project manually with a pad.
+- **On-board manual.** The offline illustrated guide covers the new features and their hardware shortcuts.
+
 ## v0.1.0-beta.157-instruments.28
 
 - **Stems and SmartKit.** The installer ZIP includes the worker and all four stem models. Extract the ZIP and copy the `autorun` and `SamplOS` folders to the SD card root. Merge `SamplOS` with the existing folder when updating to preserve projects and recordings.
