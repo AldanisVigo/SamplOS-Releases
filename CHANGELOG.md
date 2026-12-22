@@ -1,18 +1,15 @@
 # SamplOS changelog
 
-## Unreleased
+## v0.1.0-beta.157-instruments.29
 
-- **Long MP3s.** Raised the MP3 import limit to fifteen minutes and made the decoder recover from isolated malformed frames.
-- **Knob FX recording.** Record from bar 1 beat 1 with the assigned effects and initial amounts captured immediately.
-- **Explode drum clips.** Use the Arranger Cut tool to split a drum sequence into an independent clip per pad, grouped in a collapsible folder.
-
-- **MP3 samples.** Find MP3s in the Sample Browser and SD search index, audition them, load them onto pads, and import them into Arranger.
-
+- **MP3 samples.** Search and preview WAV and MP3 files, load MP3s onto pads, and import them into Arranger. MP3s up to fifteen minutes are supported.
+- **Knob FX recording.** Takes capture the initial assigned effects and amounts from bar 1 beat 1.
+- **Explode drum clips.** In Arranger, select a drum clip, press SHIFT + Pad 13, then B3 to create an independent clip per pad in a collapsible folder. Press B2 to collapse or expand it.
 - **Sequence audition.** Press SHIFT + PLAY in Piano Roll or Drum Grid to switch between the current sequence alone and the sequence with the Arranger at project tempo.
-- **Pad Mixer effects.** Added the remaining Arranger Mixer built-in effects to all eight pad insert slots, with their parameters retained in projects.
-- **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so repeat searches can reuse indexed pack, program and sample information.
-- **Project previews.** Automatic beat previews start off when opening Projects. Enable them with K1 or audition the selected beat manually with a pad.
-- **Pad Mixer.** Navigate all eight pad banks (A–H) and mix or edit insert effects on any of the 128 pads.
+- **Pad Mixer.** Mix all eight pad banks (A–H), with eight insert slots per pad and the built-in Arranger Mixer effects available on every pad.
+- **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so subsequent searches can reuse indexed pack, program and sample information.
+- **Project previews.** Automatic project previews start off. Enable them with K1 or audition the selected project manually with a pad.
+- **On-board manual.** The offline illustrated guide covers the new features and their hardware shortcuts.
 
 ## v0.1.0-beta.157-instruments.28
 
