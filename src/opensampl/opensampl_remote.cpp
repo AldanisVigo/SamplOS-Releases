@@ -420,8 +420,10 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         const bool following = playing.load() && arrangerFollowPlayhead.load();
         const int anchor = following ? int(midiAbsoluteTick.load() / projectBarTicks()) : playlistCursorBar.load();
         const int firstBar = std::max(0, anchor - 2);
-        const int rows = std::clamp(playlistVisibleTracks.load(), 2, 8);
-        const int firstTrack = std::clamp(playlistTrack.load() - (rows - 1), 0, timelineTrackCount - rows);
+        const auto trackRows = arrangerTimelineRows();
+        const int rows = std::min(int(trackRows.size()), std::clamp(playlistVisibleTracks.load(), 2, 8));
+        const int cursorRow = arrangerTimelineRowIndex(trackRows, playlistTrack.load());
+        const int firstTrack = std::clamp(cursorRow - (rows - 1), 0, int(trackRows.size()) - rows);
         const bool flexerLane = !flexerTakes.empty() || !flexerEvents.empty() ||
             flexerPerformanceRecording || flexerLaneSelected;
         const auto takes = std::atomic_load(&knobFxPlayback);
@@ -444,8 +446,10 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         if (timelineY >= 106) {
             const int row = (timelineY - 106) / height;
             if (row >= rows) return;
-            playlistTrack.store(firstTrack + row);
+            const int track = trackRows[size_t(firstTrack + row)];
+            const int previous = playlistTrack.exchange(track);
             flexerLaneSelected = knobFxLaneSelected = false;
+            if (x < 43 && previous == track && toggleArrangerFolder()) return;
         }
         if (x >= 43) {
             playlistCursorBar.store(std::clamp(firstBar + (x - 43) / barWidth, 0, 255));

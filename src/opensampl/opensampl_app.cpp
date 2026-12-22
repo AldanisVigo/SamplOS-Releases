@@ -469,6 +469,8 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
     // zero, which silences BOTH pattern voices and disk-backed audio clips.
     // Start every track at unity; user mixer adjustments still override it.
     for (auto& type : playlistTrackTypes) type.store(flexibleTrack);
+    for (auto& group : arrangerFolderGroups) group.store(0);
+    for (auto& collapsed : arrangerFolderCollapsed) collapsed.store(false);
     for (auto& gain : arrangerGain) gain.store(1.0f, std::memory_order_relaxed);
     resetArrangerRouting();
     restoreExtendedArrangerInserts({});
@@ -1151,11 +1153,11 @@ void OpenSamplApp::openBrowser(bool forAudioTrack) {
     page.store(5);
 }
 
-bool OpenSamplApp::importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport) {
+bool OpenSamplApp::importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport, unsigned maxSeconds) {
     audioClipImportError = "INVALID CLIP POSITION OR SOURCE";
     if (tick < 0 || file.isSymbolicLink()) return false;
     if (file.hasFileExtension("mp3")) {
-        audioClipImportError = "COULD NOT DECODE MP3 (5 MIN LIMIT)";
+        audioClipImportError = "COULD NOT DECODE MP3 (15 MIN LIMIT)";
         const auto decoded = decodeMp3(file, false, 0, maxMp3SampleSeconds);
         if (!decoded) return false;
         const auto directory = sdRoot().getChildFile("SamplOS/Imported Audio");
@@ -1165,15 +1167,16 @@ bool OpenSamplApp::importArrangerAudio(const juce::File& file, int track, int64_
         juce::TemporaryFile temporary(target);
         if (!writeFloatWav(temporary.getFile(), decoded->stereo.data(), decoded->frames(), uint32_t(decoded->rate)) ||
             !temporary.overwriteTargetFileWithTemporary()) return false;
-        if (importArrangerAudio(target, track, tick, looperExport)) return true;
+        if (importArrangerAudio(target, track, tick, looperExport, maxMp3SampleSeconds)) return true;
         target.deleteFile();
         return false;
     }
     opensampl_stream::WavDescriptor source;
     const auto path = file.getFullPathName().toStdString();
     if (!opensampl_arrangement::describeWav(path, source, &audioClipImportError)) return false;
-    if (!looperExport && source.frames() > uint64_t(source.sampleRate) * 60u * 5u) {
-        audioClipImportError = "WAV EXCEEDS 5 MINUTE LIMIT";
+    if (!looperExport && source.frames() > uint64_t(source.sampleRate) * maxSeconds) {
+        audioClipImportError = maxSeconds == maxMp3SampleSeconds ?
+            "AUDIO EXCEEDS 15 MINUTE LIMIT" : "WAV EXCEEDS 5 MINUTE LIMIT";
         return false;
     }
     const double beats = double(source.frames()) * double(std::max(1.f, bpm.load())) /
@@ -6512,7 +6515,10 @@ void OpenSamplApp::changeParameter(int delta) {
             } else {
                 const int limit = playlistMoving.load() ? arrangerTrackCount : timelineTrackCount;
                 const int previous = playlistTrack.load();
-                const int next = std::clamp(previous + trackStep, 0, limit - 1);
+                auto rows = arrangerTimelineRows();
+                if (limit == arrangerTrackCount) rows.resize(rows.size() - 2);
+                const int index = arrangerTimelineRowIndex(rows, previous);
+                const int next = rows[size_t(std::clamp(index + trackStep, 0, int(rows.size()) - 1))];
                 playlistTrack.store(next);
                 if (previous != next && !playlistMoving.load()) {
                     playlistSelected.store(0);
@@ -8817,7 +8823,10 @@ bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
         if (event.syncing || !event.input.delta) return true;
         if (shiftHeld.load()) {
             const int step = event.input.delta < 0 ? -1 : 1;
-            playlistTrack.store(std::clamp(playlistTrack.load() + step, 0, arrangerTrackCount - 1));
+            auto rows = arrangerTimelineRows();
+            rows.resize(rows.size() - 2);
+            const int index = arrangerTimelineRowIndex(rows, playlistTrack.load());
+            playlistTrack.store(rows[size_t(std::clamp(index + step, 0, int(rows.size()) - 1))]);
         } else {
             playlistCursorBar.store(opensampl_arranger::cursorBarAfterTurn(playlistCursorBar.load(), event.input.delta));
         }
@@ -12819,6 +12828,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 }
             }
         } else if (is_button(event.input, SurfaceButton::TopMiddle)) {
+            if (arrangerCutTool && !shiftHeld.load() && toggleArrangerFolder()) return;
             if (selectedInsertAutomationClip && shiftHeld.load()) {
                 const auto current = std::find_if(insertAutomationClips.begin(), insertAutomationClips.end(),
                     [&](const auto& clip) { return clip.id == selectedInsertAutomationClip; });
@@ -12861,6 +12871,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             }
         } else {
             if (shiftHeld.load()) playlistMode.store(true); // Arranger playback is automatic; no manual mode toggle.
+            else if (arrangerCutTool) explodeArrangerClip();
             else if (selected) requestArrangerCopy({selected}, at, false);
         }
     }
@@ -16843,7 +16854,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             (arrangerMultiCopyStatus.isNotEmpty() ? arrangerMultiCopyStatus :
              "MULTI COPY  |  " + juce::String(int(arrangerMultiCopyClips.size())) + " SELECTED") :
             playlistTrackTypeEditing.load() ? juce::String("B1 UP  /  B3 DOWN") :
-            arrangerCutTool ? (cutStatus.isEmpty() ? juce::String("CUT  /  WHEEL, PUSH") : cutStatus) :
+            arrangerCutTool ? (cutStatus.isEmpty() ? juce::String("PUSH CUT B3 EXPLODE B2 FOLD") : cutStatus) :
             loopLabel + (arrangerStretchTool ? " | S+P15 TRIM" : " | S+P15 RATE");
         g.setColour(mainRed);
         g.drawRoundedRectangle(11.f, 76.f, 9.f, 6.f, 2.5f, 1.f);
@@ -16900,7 +16911,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         const int firstBar = (!fromStudio && !arrangerMultiCopyOpen && transportRunning && arrangerFollowPlayhead.load())
             ? std::max(0, playBar - 2) : std::max(0, cursorBar - 2);
         // Keep the four visible track rows unique at the first and last track.
-        const int visibleTracks = std::clamp(fromStudio ? studioVisibleTracks.load() : playlistVisibleTracks.load(), 2, 8);
+        const auto trackRows = arrangerTimelineRows(fromStudio);
+        const int visibleTracks = std::min(int(trackRows.size()),
+            std::clamp(fromStudio ? studioVisibleTracks.load() : playlistVisibleTracks.load(), 2, 8));
         const bool showFlexerLane = !flexerTakes.empty() || !flexerEvents.empty() ||
             flexerPerformanceRecording || flexerLaneSelected;
         const bool drawFlexerLane = !fromStudio && showFlexerLane;
@@ -16933,12 +16946,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             g.drawVerticalLine(x, 101.f, 105.f);
         }
         const int beatsPerBar = meter.beats;
-        const int firstTrack = std::clamp(focusedTrack - (visibleTracks - 1), 0, timelineTrackCount-visibleTracks);
+        const int cursorRow = arrangerTimelineRowIndex(trackRows, focusedTrack);
+        const int firstTrack = std::clamp(cursorRow - (visibleTracks - 1), 0, int(trackRows.size()) - visibleTracks);
         const bool showLoop = !fromStudio && (arrangerLoopEnabled.load() || editLoop);
         const int loopLeft = std::clamp((loopStart - firstBar) * barPixels, 0, 264);
         const int loopRight = std::clamp((loopEnd - firstBar) * barPixels, 0, 264);
         for (int row=0;row<visibleTracks;++row) {
-            const int track = firstTrack+row;
+            const int track = trackRows[size_t(firstTrack + row)];
             const int y=106+row*rowHeight;
             const int laneHeight = rowHeight - 2;
             // Draw compact, font-independent track-type pictograms beside the
@@ -16983,7 +16997,12 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                 g.strokePath(graph, juce::PathStrokeType(1.1f));
             }
             static const char* laneLabels[] = {"Drm", "Ins", "Aud", "Mix"};
-            text(track == 32 ? "IN" : track == 33 ? "MSTR" : laneLabels[laneType],22,y,20,laneHeight,8,(!trackMuted && track==focusedTrack && !flexerLaneSelected && !knobFxLaneSelected)?accent:typeColour);
+            const int folder = !fromStudio && track < arrangerTrackCount ? arrangerFolderGroups[size_t(track)].load() : 0;
+            const bool folderAnchor = folder && arrangerFolderAnchor(track) == track;
+            const bool folded = folderAnchor && arrangerFolderCollapsed[size_t(folder - 1)].load();
+            const juce::String laneLabel = folderAnchor ? (folded ? "F+" : "F-") :
+                track == 32 ? "IN" : track == 33 ? "MSTR" : laneLabels[laneType];
+            text(laneLabel,22,y,20,laneHeight,8,(!trackMuted && track==focusedTrack && !flexerLaneSelected && !knobFxLaneSelected)?accent:typeColour);
             mainGradient({42.f, float(y), 265.f, float(laneHeight)}, 0.f,
                          trackMuted ? 0xff151519 : 0xff12151d, 0xff080a0e);
             g.setColour(juce::Colour(0xff313541));
@@ -17029,6 +17048,16 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             const int laneCount = std::min(int(automationKeys.size()), rowHeight >= 32 ? 2 : 1);
             const int childHeight = laneCount ? std::max(7, std::min(12,(rowHeight-10)/(laneCount+1))) : 0;
             const int parentHeight = std::max(7,laneHeight-laneCount*childHeight);
+            if (folded) {
+                g.setColour(typeColour.withAlpha(.5f));
+                for (const auto& c : *arrangement) {
+                    if (c.track == track || c.track < 0 || c.track >= arrangerTrackCount ||
+                        arrangerFolderGroups[size_t(c.track)].load() != folder) continue;
+                    const int x0 = 43 + int(std::clamp<int64_t>((c.position - int64_t(firstBar) * ticksPerBar) * barPixels / ticksPerBar, 0, 264));
+                    const int x1 = 43 + int(std::clamp<int64_t>((c.position + c.length - int64_t(firstBar) * ticksPerBar) * barPixels / ticksPerBar, 0, 264));
+                    if (x1 > x0) g.fillRect(x0, y + 1, x1 - x0, std::max(2, parentHeight / 3));
+                }
+            }
             for (const auto& c:*arrangement) {
                 if (c.track!=track) continue;
                 const int x0=43+int(std::clamp<int64_t>((c.position-int64_t(firstBar)*ticksPerBar)*barPixels/ticksPerBar,0,264));
@@ -17324,13 +17353,12 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         // Unlike the clip reticle, this remains visible on an empty cell and
         // follows encoder navigation even when no clip is selected.
         {
-            const int cursorTrack = focusedTrack;
             if ((fromStudio || (!flexerLaneSelected && !knobFxLaneSelected)) &&
                 cursorBar >= firstBar && cursorBar < firstBar + shownBars &&
-                cursorTrack >= firstTrack && cursorTrack < firstTrack + visibleTracks) {
+                cursorRow >= firstTrack && cursorRow < firstTrack + visibleTracks) {
                 const float left = 43.0f + float(cursorBar - firstBar) * float(barPixels) + 1.5f;
                 const float right = std::min(305.0f, left + float(barPixels) - 3.0f);
-                const float top = 108.0f + float(cursorTrack - firstTrack) * float(rowHeight);
+                const float top = 108.0f + float(cursorRow - firstTrack) * float(rowHeight);
                 const float bottom = top + float(rowHeight - 6);
                 if (right > left + 4.0f && bottom > top + 4.0f) {
                     const float phase = float(juce::Time::getMillisecondCounter() % 1400u) / 1400.0f;
@@ -19161,6 +19189,12 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
         }
     }
     if (!externalKnobFx.writePerformanceState(out)) return false;
+    if (std::any_of(arrangerFolderGroups.begin(), arrangerFolderGroups.end(), [](const auto& group) { return group.load() != 0; })) {
+        out << "TRACK_FOLDERS_V1";
+        for (const auto& group : arrangerFolderGroups) out << ' ' << group.load();
+        for (const auto& collapsed : arrangerFolderCollapsed) out << ' ' << int(collapsed.load());
+        out << '\n';
+    }
     {
         namespace kfx = opensampl_knob_fx;
         std::array<kfx::Setting, kfx::knobCount> settings {};
@@ -19363,6 +19397,8 @@ bool OpenSamplApp::resetEmptyProject() {
     playlistSelected.store(0);
     playlistTrack.store(0);
     for (auto& color : playlistTrackColors) color.store(0);
+    for (auto& group : arrangerFolderGroups) group.store(0);
+    for (auto& collapsed : arrangerFolderCollapsed) collapsed.store(false);
     playlistCursorBar.store(0);
     for (auto& gain : arrangerGain) gain.store(1.0f);
     for (auto& pan : arrangerPan) pan.store(0.0f);
@@ -20162,6 +20198,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount> loadedKnobSettings {};
     opensampl_knob_fx::Timeline loadedKnobTakes;
     std::vector<opensampl_knob_fx::ExternalFx::SavedChunk> loadedPerformanceChunks;
+    std::array<int, arrangerTrackCount> loadedFolderGroups {}, loadedFolderCollapsed {};
     {
         std::string marker;
         if (in >> marker) {
@@ -20273,6 +20310,14 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                                 if (marker == "PERFORMANCE_INSERTS_V1") {
                                     if (!opensampl_knob_fx::ExternalFx::readPerformanceState(in, loadedPerformanceChunks))
                                         return false;
+                                    marker.clear();
+                                    in >> marker;
+                                }
+                                if (marker == "TRACK_FOLDERS_V1") {
+                                    for (auto& group : loadedFolderGroups)
+                                        if (!(in >> group) || group < 0 || group > arrangerTrackCount) return false;
+                                    for (auto& collapsed : loadedFolderCollapsed)
+                                        if (!(in >> collapsed) || (collapsed != 0 && collapsed != 1)) return false;
                                     marker.clear();
                                     in >> marker;
                                 }
@@ -20661,6 +20706,10 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         playlistTrackTypes[i].store(loadedTrackTypes[i]);
     for (size_t i=0; i<playlistTrackColors.size(); ++i)
         playlistTrackColors[i].store(loadedTrackColors[i]);
+    for (size_t i = 0; i < arrangerFolderGroups.size(); ++i) {
+        arrangerFolderGroups[i].store(loadedFolderGroups[i]);
+        arrangerFolderCollapsed[i].store(loadedFolderCollapsed[i] != 0);
+    }
     for (size_t i=0;i<playlistTrackTypes.size();++i) {
         arrangerGain[i].store(loadedMixer[i].gain);
         arrangerPan[i].store(loadedMixer[i].pan);
@@ -20998,6 +21047,7 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
         const size_t to = size_t(track), from = to - 1;
         playlistTrackTypes[to].store(playlistTrackTypes[from].load());
         playlistTrackColors[to].store(playlistTrackColors[from].load());
+        arrangerFolderGroups[to].store(arrangerFolderGroups[from].load());
         arrangerGain[to].store(arrangerGain[from].load());
         arrangerPan[to].store(arrangerPan[from].load());
         arrangerMuted[to].store(arrangerMuted[from].load());
@@ -21039,6 +21089,7 @@ bool OpenSamplApp::insertBouncedTrack(int source, const juce::File& wav) {
 
     const auto target = size_t(dest), original = size_t(source);
     playlistTrackTypes[target].store(2);
+    arrangerFolderGroups[target].store(0);
     playlistTrackColors[target].store(playlistTrackColors[original].load());
     arrangerGain[target].store(1.f);
     arrangerPan[target].store(0.f);
@@ -22185,7 +22236,7 @@ std::string OpenSamplApp::command(const std::string& action, const std::string& 
         catch (...) { return "ERR file index"; }
     }
     if (action == "os-assign") {
-        try { const int pad = std::stoi(argument); if (pad < 1 || pad > 16 || !browserSelectedAudio()) return "ERR pad/file"; return assignFile(unsigned(activeBank.load()*16 + pad-1), (*files)[std::min(size_t(std::max(0, browserIndex.load())), files->size()-1)]) ? "OK assigned" : "ERR load WAV"; }
+        try { const int pad = std::stoi(argument); if (pad < 1 || pad > 16 || !browserSelectedAudio()) return "ERR pad/file"; return assignFile(unsigned(activeBank.load()*16 + pad-1), (*files)[std::min(size_t(std::max(0, browserIndex.load())), files->size()-1)]) ? "OK assigned" : "ERR load audio"; }
         catch (...) { return "ERR pad"; }
     }
     if (action == "os-chop") {

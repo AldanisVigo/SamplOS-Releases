@@ -295,13 +295,26 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
             knobFxPointsRemaining = kfx::maxPoints;
             for (const auto& take : *snapshot) knobFxPointsRemaining -= take.points.size();
             knobFxFull = !knobFxTakesRemaining || !knobFxPointsRemaining;
-            knobFxRecording = true;
-            const auto tick = playing.load() && usesArrangerPlayback(page.load()) ? midiAbsoluteTick.load() :
-                int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
-            knobFxLastTick = tick;
-            if (!playing.load() || !usesArrangerPlayback(page.load())) arrangerSeekTick.store(tick);
+            knobFxPending = {};
+            knobFxPending.start = 0;
+            knobFxPending.end = 1;
+            for (size_t knob = 0; knob < knobFxPending.settings.size(); ++knob) {
+                const auto setting = kfx::Setting::unpack(knobFxSettings[knob].load());
+                knobFxPending.settings[knob] = setting;
+                if (setting.effect == kfx::Off || !knobFxPointsRemaining || knobFxFull) continue;
+                knobFxPending.knobs |= 1u << knob;
+                knobFxPending.points.push_back({0, int(knob), setting.amount});
+                --knobFxPointsRemaining;
+            }
+            knobFxFull = knobFxFull || knobFxPointsRemaining == 0;
+            knobFxTouched.store(knobFxPending.knobs);
+            knobFxLastTick = 0;
+            playlistCursorBar.store(0);
+            playlistFineOffset.store(0);
+            arrangerSeekTick.store(0);
             page.store(7);
             playlistMode.store(true);
+            knobFxRecording.store(true);
             playing.store(true);
         }
         return true;

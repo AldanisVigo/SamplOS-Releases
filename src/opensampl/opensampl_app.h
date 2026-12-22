@@ -1146,6 +1146,7 @@ private:
         opensampl_playlist::Clip original;
         std::optional<opensampl_playlist::Clip> preview;
         int x = 0, y = 0, firstBar = 0, barWidth = 0, firstTrack = 0, rows = 0, rowHeight = 0;
+        std::vector<int> trackRows;
         Action action = Action::Move;
         bool moved = false;
     };
@@ -1813,7 +1814,7 @@ private:
     juce::Typeface::Ptr font;
     void loadSamples(std::atomic<int>* startupProgress);
     static constexpr unsigned maxExpansionSampleSeconds = 120;
-    static constexpr unsigned maxMp3SampleSeconds = 300;
+    static constexpr unsigned maxMp3SampleSeconds = 15 * 60;
     static std::shared_ptr<const Sample> decodeMp3(const juce::File&, bool previewPrefix, size_t frameLimit, unsigned maxSeconds);
     static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false,
                                                    size_t frameLimit = 0, unsigned maxSeconds = 30);
@@ -2069,7 +2070,8 @@ private:
     struct AudioClipImportRequest { juce::File file; int track; int64_t tick; };
     std::optional<AudioClipImportRequest> audioClipImportRequest; // guarded by insertAutomationMutex
     const char* audioClipImportError = nullptr;
-    bool importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport = false);
+    bool importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport = false,
+                             unsigned maxSeconds = 5 * 60);
     struct ChopAssignmentRequest {
         int sequence, pad, mode;
         std::weak_ptr<const Sample> sample;
@@ -2149,6 +2151,13 @@ private:
     bool mixerAutomationTake = false;
     std::array<std::atomic<int>, arrangerTrackCount> playlistTrackTypes {};
     std::array<std::atomic<int>, arrangerTrackCount> playlistTrackColors {}; // palette index, persisted in project
+    // Folder membership affects timeline visibility; mixer routing stays independent.
+    std::array<std::atomic<int>, arrangerTrackCount> arrangerFolderGroups {};
+    std::array<std::atomic<bool>, arrangerTrackCount> arrangerFolderCollapsed {};
+    int arrangerFolderAnchor(int track) const;
+    std::vector<int> arrangerTimelineRows(bool studio = false) const;
+    int arrangerTimelineRowIndex(const std::vector<int>& rows, int track) const;
+    bool toggleArrangerFolder();
     std::array<std::atomic<float>, arrangerTrackCount> arrangerGain {}, arrangerPan {}, arrangerPeakL {}, arrangerPeakR {};
     std::array<std::atomic<bool>, arrangerTrackCount> arrangerMuted {}, arrangerSolo {};
     juce::String arrangerOutputLabel(int destination) const;
@@ -2346,6 +2355,7 @@ private:
     juce::String cutStatus;
     void cutArrangerAtCursor();
     juce::String cutPatternClip(const opensampl_playlist::Clip&, int64_t);
+    void explodeArrangerClip();
     bool sameSequenceSounds(int left, int right) const;
     static bool sameSoundKit(const SoundKit&, const SoundKit&);
     static bool sameInsertKit(const InsertKit&, const InsertKit&);

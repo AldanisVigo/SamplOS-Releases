@@ -13,6 +13,56 @@ void exchangeTrackValue(std::array<T, N>& a, std::array<T, N>& b) {
 }
 }
 
+int OpenSamplApp::arrangerFolderAnchor(int track) const {
+    if (track < 0 || track >= arrangerTrackCount) return track;
+    const int group = arrangerFolderGroups[size_t(track)].load();
+    if (!group) return track;
+    for (int row = 0; row < arrangerTrackCount; ++row)
+        if (arrangerFolderGroups[size_t(row)].load() == group) return row;
+    return track;
+}
+
+std::vector<int> OpenSamplApp::arrangerTimelineRows(bool studio) const {
+    std::vector<int> rows;
+    rows.reserve(timelineTrackCount);
+    for (int track = 0; track < timelineTrackCount; ++track) {
+        if (studio || track >= arrangerTrackCount) { rows.push_back(track); continue; }
+        const int group = arrangerFolderGroups[size_t(track)].load();
+        if (!group) { rows.push_back(track); continue; }
+        if (arrangerFolderAnchor(track) != track) continue;
+        rows.push_back(track);
+        if (!arrangerFolderCollapsed[size_t(group - 1)].load())
+            for (int child = track + 1; child < arrangerTrackCount; ++child)
+                if (arrangerFolderGroups[size_t(child)].load() == group) rows.push_back(child);
+    }
+    return rows;
+}
+
+int OpenSamplApp::arrangerTimelineRowIndex(const std::vector<int>& rows, int track) const {
+    auto it = std::find(rows.begin(), rows.end(), track);
+    if (it == rows.end()) it = std::find(rows.begin(), rows.end(), arrangerFolderAnchor(track));
+    return it == rows.end() ? 0 : int(it - rows.begin());
+}
+
+bool OpenSamplApp::toggleArrangerFolder() {
+    const int track = playlistTrack.load();
+    if (track < 0 || track >= arrangerTrackCount) return false;
+    const int group = arrangerFolderGroups[size_t(track)].load();
+    if (!group) return false;
+    auto& collapsed = arrangerFolderCollapsed[size_t(group - 1)];
+    const bool folding = !collapsed.load();
+    collapsed.store(folding);
+    if (folding) {
+        playlistTrack.store(arrangerFolderAnchor(track));
+        playlistSelected.store(0);
+        selectedInsertAutomationClip = 0;
+        playlistMoving.store(false);
+        arrangerAudioSelection = false;
+    }
+    cutStatus = folding ? "FOLDER COLLAPSED" : "FOLDER EXPANDED";
+    return true;
+}
+
 bool OpenSamplApp::canDeleteArrangerTrack() const {
     return !playing.load() && !editTakeActive() && !storageActivityInProgress();
 }
@@ -63,6 +113,7 @@ bool OpenSamplApp::moveArrangerTrack(int from, int to, bool deleteSource) {
         const size_t track = size_t(from);
         playlistTrackTypes[track].store(flexibleTrack);
         playlistTrackColors[track].store(0);
+        arrangerFolderGroups[track].store(0);
         arrangerGain[track].store(1.f);
         arrangerPan[track].store(0.f);
         arrangerMuted[track].store(false);
@@ -94,7 +145,7 @@ bool OpenSamplApp::moveArrangerTrack(int from, int to, bool deleteSource) {
         const auto exchange = [&](auto&... states) {
             (exchangeTrackValue(states[size_t(row)], states[size_t(row + direction)]), ...);
         };
-        exchange(playlistTrackTypes, playlistTrackColors, arrangerGain, arrangerPan,
+        exchange(playlistTrackTypes, playlistTrackColors, arrangerFolderGroups, arrangerGain, arrangerPan,
                  arrangerMuted, arrangerSolo, arrangerTrackOutput, arrangerTrackMidi, arrangerTrackMidiInput, arrangerTrackMidiSource,
                  arrangerTrackMidiArmed, arrangerSends,
                  arrangerChannelFxType, arrangerChannelFxAmount, arrangerChannelFxMix, arrangerChannelFxBypass,
@@ -181,6 +232,7 @@ bool OpenSamplApp::insertCondensedTrack(uint32_t sources, int destination, const
         if (!replace) continue;
         playlistTrackTypes[row].store(flexibleTrack);
         playlistTrackColors[row].store(0);
+        arrangerFolderGroups[row].store(0);
         arrangerGain[row].store(1.f);
         arrangerPan[row].store(0.f);
         arrangerTrackOutput[row].store(0);
@@ -203,6 +255,7 @@ bool OpenSamplApp::insertCondensedTrack(uint32_t sources, int destination, const
     }
     playlistTrackTypes[target].store(2);
     playlistTrackColors[target].store(color);
+    arrangerFolderGroups[target].store(0);
     arrangerGain[target].store(1.f);
     arrangerPan[target].store(0.f);
     arrangerMuted[target].store(false);

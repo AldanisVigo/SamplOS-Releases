@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Long MP3s.** Raised the MP3 import limit to fifteen minutes and made the decoder recover from isolated malformed frames.
+- **Knob FX recording.** Record from bar 1 beat 1 with the assigned effects and initial amounts captured immediately.
+- **Explode drum clips.** Use the Arranger Cut tool to split a drum sequence into an independent clip per pad, grouped in a collapsible folder.
+
 - **MP3 samples.** Find MP3s in the Sample Browser and SD search index, audition them, load them onto pads, and import them into Arranger.
 
 - **Sequence audition.** Press SHIFT + PLAY in Piano Roll or Drum Grid to switch between the current sequence alone and the sequence with the Arranger at project tempo.

@@ -98,6 +98,8 @@ void OpenSamplApp::visitEditControls(const std::function<void(std::atomic<int>&)
     toggle(arrangerLoopEnabled);
     visitAtoms(playlistTrackTypes, integer);
     visitAtoms(playlistTrackColors, integer);
+    visitAtoms(arrangerFolderGroups, integer);
+    visitAtoms(arrangerFolderCollapsed, toggle);
     integer(motherDuckySource);
     visitAtoms(arrangerTrackOutput, integer);
     visitAtoms(arrangerTrackMidi, integer);

@@ -22,7 +22,7 @@ void write(const juce::File& file, const juce::String& text = "test") {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI gui;
     const TestStorage storage;
     const std::array<juce::File, 3> roots {{storage.root.getChildFile("Factory"),
@@ -112,4 +112,33 @@ int main() {
     const auto invalid = folder.getChildFile("invalid.mp3");
     write(invalid);
     check(!app->assignFile(1, invalid, false), "reject invalid MP3 without assignment");
+    const auto longFile = folder.getChildFile("Long record.mp3");
+    auto longEncoder = lame_init();
+    check(longEncoder != nullptr, "create long fixture encoder");
+    lame_set_in_samplerate(longEncoder, 8000);
+    lame_set_out_samplerate(longEncoder, 8000);
+    lame_set_num_channels(longEncoder, 1);
+    lame_set_brate(longEncoder, 24);
+    check(lame_init_params(longEncoder) >= 0, "configure long fixture encoder");
+    std::vector<short> mono(301u * 8000u);
+    std::vector<unsigned char> longBytes(mono.size() * 2 + 7200);
+    const int longLength = lame_encode_buffer(longEncoder, mono.data(), mono.data(), int(mono.size()),
+                                              longBytes.data(), int(longBytes.size()));
+    check(longLength > 0, "encode recording over five minutes");
+    const int longTail = lame_encode_flush(longEncoder, longBytes.data() + longLength,
+                                           int(longBytes.size()) - longLength);
+    lame_close(longEncoder);
+    check(longTail > 0 && longFile.replaceWithData(longBytes.data(), size_t(longLength + longTail)),
+          "write long MP3 fixture");
+    check(app->assignFile(1, longFile, false), "load recording over five minutes");
+    const auto longSample = std::atomic_load(&app->slots[1].sample);
+    check(longSample && longSample->frames() > 300u * 8000u, "retain the entire long recording");
+    check(app->importArrangerAudio(longFile, 1, 0), "import recording over five minutes to arranger");
+    if (argc > 1) {
+        const auto path = juce::File::getCurrentWorkingDirectory().getChildFile(juce::String(argv[1]));
+        const auto actual = OpenSamplApp::decodeMp3(path, false, 0, OpenSamplApp::maxMp3SampleSeconds);
+        check(actual && actual->frames() > 300 * actual->rate, "decode additional long MP3 reproduction");
+        if (argc > 2)
+            check(std::abs(actual->frames() / actual->rate - std::stod(argv[2])) < 2., "decode the full recording duration");
+    }
 }

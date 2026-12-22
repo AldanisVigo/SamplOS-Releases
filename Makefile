@@ -211,3 +211,13 @@ build/sequence-arranger-monitor: build/obj/tests/sequence_arranger_monitor.o $(f
 	$(CXX) $^ $(LDLIBS) -o $@
 
 -include build/obj/tests/sequence_arranger_monitor.d
+
+# Exercises recording the initial Knob FX value and exploding drum clips into folders.
+build/obj/tests/arranger_performance_edits.o: tests/arranger_performance_edits.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/arranger-performance-edits: build/obj/tests/arranger_performance_edits.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/arranger_performance_edits.d

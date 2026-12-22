@@ -30,7 +30,9 @@ bool OpenSamplApp::beginArrangerMouse(int x, int y, int firstBar, int barWidth,
     if (!canMouseEditArranger() || x < timelineLeft || x >= timelineRight ||
         y < trackTop || y >= trackTop + rows * rowHeight) return false;
     const int row = (y - trackTop) / rowHeight;
-    const int track = firstTrack + row;
+    const auto trackRows = arrangerTimelineRows();
+    if (firstTrack + row >= int(trackRows.size())) return false;
+    const int track = trackRows[size_t(firstTrack + row)];
     if (track >= arrangerTrackCount) return false;
 
     // Automation occupies the bottom of the row. Leave its child lanes to
@@ -79,6 +81,7 @@ bool OpenSamplApp::beginArrangerMouse(int x, int y, int firstBar, int barWidth,
     drag.firstBar = firstBar;
     drag.barWidth = barWidth;
     drag.firstTrack = firstTrack;
+    drag.trackRows = trackRows;
     drag.rows = rows;
     drag.rowHeight = rowHeight;
     if (left >= timelineLeft && x - left < edge)
@@ -118,7 +121,9 @@ void OpenSamplApp::updateArrangerMouse() {
     switch (drag.action) {
     case MouseDrag::Action::Move: {
         if (y < trackTop || y >= trackTop + drag.rows * drag.rowHeight) return;
-        const int track = drag.firstTrack + (y - trackTop) / drag.rowHeight;
+        const int row = drag.firstTrack + (y - trackTop) / drag.rowHeight;
+        if (row < 0 || row >= int(drag.trackRows.size())) return;
+        const int track = drag.trackRows[size_t(row)];
         if (track >= arrangerTrackCount) return;
         const int type = arrangerTrackType(track);
         if (clip->kind == opensampl_playlist::Kind::Pattern ? !allowsPattern(type) : !allowsAudio(type)) return;
@@ -238,8 +243,9 @@ void OpenSamplApp::drawUsbMouse(juce::Graphics& g) {
                                     timelineLeft, timelineRight);
         const int right = std::clamp(pixelForTick(clip.position + clip.length, firstTick, drag.barWidth, barTicks),
                                      timelineLeft, timelineRight);
+        const auto row = std::find(drag.trackRows.begin(), drag.trackRows.end(), clip.track);
         const float y = float(trackTop - opensampl_remote::arrangerTimelineLift +
-                              (clip.track - drag.firstTrack) * drag.rowHeight);
+                              (int(row - drag.trackRows.begin()) - drag.firstTrack) * drag.rowHeight);
         const auto screenY = [](float contentY) {
             using opensampl_remote::navigationBottom;
             return navigationBottom + (contentY - 29.f) * (240.f - navigationBottom) / 211.f;

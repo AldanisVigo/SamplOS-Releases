@@ -877,6 +877,10 @@ Move the fader to change how many tracks are visible at once. Hold SHIFT and mov
 
 K2 toggles Follow. Follow On scrolls with playback. Turn Follow off to keep the current area visible while you edit. SHIFT + K2 cycles the selected track color.
 
+### Explode a drum clip
+
+Stop playback and select a drum clip in Arranger. Press **SHIFT + Pad 13** to open the Cut tool, then **B3** to explode the clip. Each used pad gets its own sequence and clip on a separate track inside a folder. The other uses of the original sequence are preserved. Select any member of the folder and press **B2** in the Cut tool to collapse or expand it. The folder controls timeline visibility. Each child track retains its own mixer channel, and track inserts operate on the individual sounds after exploding. Expansion requires enough empty tracks and sequence slots.
+
 ### Choose a track type
 New project tracks default to **Mix**. A Mix track can hold WAV clips, drum sequences and instrument sequences. To restrict a track, hold SHIFT and push the encoder, then choose Drum, Instrument or Audio. A type change is accepted only if it works with the clips already on the row.
 
@@ -901,7 +905,7 @@ If it overlaps a clip on that track, press B3 (Replace) to replace only the cove
 Put the cursor over a MIDI clip and push the encoder to select the clip and make its sequence active. Press **SEQ** to edit its notes in the Drum Grid or Piano Roll. Use SHIFT + Pad 12 to return to the arrangement. Selecting an audio clip keeps the current sequence selected.
 
 ### Import a WAV at the playhead
-On a Mix or Audio track in Arranger, press **SAMPLE SELECT** to open the sounds browser. Browse to a WAV or MP3 and push the encoder to place an audio clip at the playhead. When stopped, the edit cursor sets the position. Pad 8 auditions the original pitch and K3 sets preview volume. MP3 files up to five minutes can be loaded onto pads or imported onto the Arranger. Arranger imports create a WAV in `SamplOS/Imported Audio` for streaming playback.
+On a Mix or Audio track in Arranger, press **SAMPLE SELECT** to open the sounds browser. Browse to a WAV or MP3 and push the encoder to place an audio clip at the playhead. When stopped, the edit cursor sets the position. Pad 8 auditions the original pitch and K3 sets preview volume. MP3 files up to fifteen minutes can be loaded onto pads or imported onto the Arranger. Arranger imports create a WAV in `SamplOS/Imported Audio` for streaming playback.
 
 **SHIFT + SAMPLE SELECT** opens instruments on a Mix track. When importing from a Drum or Instrument track, the browser chooses an available Mix or Audio row.
 
@@ -1080,7 +1084,7 @@ Bus Compressor, Limiter, Pumper, Transient Shaper, Noise Gate and Soft Clipper s
 Tape adds movement and coloration. Vinyl adds surface noise and pops. Bitcrusher reduces resolution. MPC 3000, MPC 60, SP-1200 and SP-1200 Ring are vintage-inspired treatments.
 
 ### Record a performance
-In Arranger, cue the bar where you want to begin. Press KNOB FX, then SEQ REC. If stopped, playback starts at the cursor. Move an assigned knob to start a take. Moving a different assigned knob ends that clip and starts another while recording stays armed. Press SEQ REC again to end the take and keep playback going. STOP ends the take and stops transport.
+Press KNOB FX, set the initial amounts for the assigned effects, then press SEQ REC. Playback and the take start at bar 1 beat 1, capturing the initial effects before you turn any knob. Move any of the assigned knobs during the take. Press SEQ REC again to end the take and keep playback going. STOP ends the take and stops transport.
 
 ### Recorded takes in Arranger
 ![The red Knob FX lane below the drum tracks shows two recorded takes.](manual-images/knob-fx-arranger.png)

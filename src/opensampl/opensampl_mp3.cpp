@@ -34,6 +34,7 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeMp3(
     std::array<short, 1152> left {}, right {};
     mp3data_struct info {};
     size_t limit = 0;
+    unsigned consecutiveErrors = 0;
     while (input) {
         input.read(reinterpret_cast<char*>(encoded.data()), encoded.size());
         size_t count = size_t(input.gcount());
@@ -43,8 +44,15 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeMp3(
             const int frames = hip_decode1_headers(decoder.handle, encoded.data(), count,
                 left.data(), right.data(), &info);
             count = 0;
-            if (frames < 0 || frames > int(left.size())) return {};
+            if (frames < 0) {
+                // Damaged frames or a missing bit reservoir can be followed by
+                // valid MPEG frames. Let HIP resynchronize on the next block.
+                if (++consecutiveErrors > 8) return {};
+                break;
+            }
+            if (frames > int(left.size())) return {};
             if (!frames) break;
+            consecutiveErrors = 0;
             if (!info.header_parsed || info.samplerate < 8000 || info.samplerate > 48000 ||
                 (info.stereo != 1 && info.stereo != 2)) return {};
             if (!limit) {
@@ -52,6 +60,13 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeMp3(
                 sample->source.channels = uint16_t(info.stereo);
                 limit = size_t(info.samplerate) * (previewPrefix ? 30u : maxSeconds);
                 if (frameLimit) limit = std::min(limit, frameLimit);
+                // Reserve an approximate decoded size for longer CBR recordings,
+                // avoiding repeated large reallocations on the device.
+                if (info.bitrate > 0) {
+                    const auto estimatedFrames = double(file.getSize()) * 8.0 * info.samplerate /
+                                                 (1000.0 * info.bitrate);
+                    sample->stereo.reserve(2 * size_t(std::min(double(limit), estimatedFrames * 1.01 + info.samplerate)));
+                }
             } else if (sample->rate != info.samplerate || sample->source.channels != info.stereo) return {};
             const auto remaining = limit - sample->frames();
             if (size_t(frames) > remaining && !previewPrefix) return {};

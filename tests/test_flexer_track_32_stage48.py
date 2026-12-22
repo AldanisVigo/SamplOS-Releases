@@ -6,7 +6,10 @@ SOURCE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl
 class FlexerTrack32Regression(unittest.TestCase):
     def test_regular_tracks_are_not_capped_at_eight(self):
         self.assertIn('playlistTrack.load() == timelineTrackCount - 1', SOURCE)
-        self.assertIn('0, limit - 1);', SOURCE)
+        self.assertIn('auto rows = arrangerTimelineRows();', SOURCE)
+        self.assertIn('std::clamp(index + trackStep, 0, int(rows.size()) - 1)', SOURCE)
+        track_order = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_track_order.cpp').read_text()
+        self.assertIn('track < timelineTrackCount', track_order)
     def test_deletion_targets_selected_take(self):
         self.assertEqual(SOURCE.count('const auto selected = flexerTakes[size_t(flexerSelectedTake)]'), 3)
         self.assertIn('flexerTakes.erase(flexerTakes.begin() + flexerSelectedTake)', SOURCE)
