@@ -50,7 +50,7 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
     if (results) {
         for (const auto& sample : *results) {
             if (scan->cancel.load(std::memory_order_relaxed)) break;
-            if (!sample.file.hasFileExtension("wav") ||
+            if (!opensampl_browser::supportedAudio(sample.file) ||
                 !opensampl_browser::withinSource(sample.file, sample.root) || !sample.file.existsAsFile()) continue;
             consider(sample, sample.file.getSize(), sample.file.getLastModificationTime().toMilliseconds());
         }
@@ -326,7 +326,7 @@ void OpenSamplApp::drawSampleMatch(juce::Graphics& g) {
     else status += "  /  * half or double tempo";
     if (arranger && audioClipImportError) status = audioClipImportError;
     if (const int loaded = browserAssignmentNotice.load(); !arranger && loaded)
-        status = loaded > 0 ? "Loaded to " + destination : "Could not load WAV";
+        status = loaded > 0 ? "Loaded to " + destination : "Could not load audio";
     label(status, 12, 184, 296, 16, 10.f, muted);
     label("K1 Key   K2 Major/Minor   K3 Preview volume", 12, 200, 296, 14, 10.f, muted);
     label(arranger ? "B1 Back        B2 Preview        B3 Insert" : "B1 Back        B2 Preview        B3 Load",

@@ -356,7 +356,7 @@ bool OpenSamplApp::clipEditorSurface(const SurfaceEvent& event) {
                 tool = editor.tool, pitch = editor.pitch, gainScale, padEdit = editor.pad >= 0] {
                 if (!target.getParentDirectory().createDirectory()) return WaveEditResult{};
                 auto file = editClipWav(wav, target, start, end, tool, pitch, gainScale);
-                auto sample = padEdit && file.existsAsFile() ? decodeWav(file) : nullptr;
+                auto sample = padEdit && file.existsAsFile() ? decodeProjectPadWav(file) : nullptr;
                 return WaveEditResult{std::move(file), std::move(sample)};
             });
         }

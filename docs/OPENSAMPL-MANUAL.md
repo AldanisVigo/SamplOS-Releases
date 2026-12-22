@@ -138,7 +138,7 @@ Q controls whether recording is quantized. TC shows whether a time-correction di
 - Pads flash when notes play on Main and in the Arranger. Set each pad's color with K3 on the Pad tab.
 - In Chop, press SHIFT + ERASE to toggle zero-crossing snap for markers and reduce clicks at slice boundaries.
 - Browse MPC Expansions on the card with artwork and kit previews. Audition kit sounds on the pads before loading and open imported layers with SHIFT + B3 on the Pad tab. Improved WAV lookup for third-party kits, including filenames with extra spaces and longer WAVs.
-- Press SHIFT + B1 in the sample browser to enter a keyword with the pads. Press SHIFT + B3 to match the results to the project's key and tempo. Moving through WAV results previews the highlighted sound.
+- Press SHIFT + B1 in the sample browser to enter a keyword with the pads. Press SHIFT + B3 to match the results to the project's key and tempo. Moving through WAV or MP3 results previews the highlighted sound.
 
 ### v0.1.0-beta.157-instruments.18
 
@@ -277,7 +277,7 @@ In Arranger, an audio-track browser loads an audio clip to the timeline. Elsewhe
 
 In the sample browser, press **SHIFT + B1** for keyword search and enter a name with the pad keypad. Press **SHIFT + B3** to open **Match Samples** from the current folder or keyword results. The target tempo follows the current sequence or the Arranger, depending on where you opened the browser. K1 sets the target note and K2 chooses Major or Minor.
 
-Turn the encoder to browse ranked WAVs. Press **B2** or **PLAY** to audition, use **SHIFT + B2** to toggle automatic audition, and set preview level with **K3**. Choose the destination pad before pressing **B3** or pushing the encoder to load. In the Arranger audio browser, loading places the WAV on the timeline. If a scan reaches its limit, open a narrower folder and try again.
+Turn the encoder to browse ranked audio files. Press **B2** or **PLAY** to audition, use **SHIFT + B2** to toggle automatic audition, and set preview level with **K3**. Choose the destination pad before pressing **B3** or pushing the encoder to load. In the Arranger audio browser, loading places the audio on the timeline. If a scan reaches its limit, open a narrower folder and try again.
 
 ### AI Sample Generation
 
@@ -901,7 +901,7 @@ If it overlaps a clip on that track, press B3 (Replace) to replace only the cove
 Put the cursor over a MIDI clip and push the encoder to select the clip and make its sequence active. Press **SEQ** to edit its notes in the Drum Grid or Piano Roll. Use SHIFT + Pad 12 to return to the arrangement. Selecting an audio clip keeps the current sequence selected.
 
 ### Import a WAV at the playhead
-On a Mix or Audio track in Arranger, press **SAMPLE SELECT** to open the sounds browser. Browse to a WAV and push the encoder to place an audio clip at the playhead. When stopped, the edit cursor sets the position. Pad 8 auditions the original pitch and K3 sets preview volume.
+On a Mix or Audio track in Arranger, press **SAMPLE SELECT** to open the sounds browser. Browse to a WAV or MP3 and push the encoder to place an audio clip at the playhead. When stopped, the edit cursor sets the position. Pad 8 auditions the original pitch and K3 sets preview volume. MP3 files up to five minutes can be loaded onto pads or imported onto the Arranger. Arranger imports create a WAV in `SamplOS/Imported Audio` for streaming playback.
 
 **SHIFT + SAMPLE SELECT** opens instruments on a Mix track. When importing from a Drum or Instrument track, the browser chooses an available Mix or Audio row.
 

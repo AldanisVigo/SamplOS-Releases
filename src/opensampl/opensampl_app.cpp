@@ -999,8 +999,8 @@ bool OpenSamplApp::isWritableProjectFile(const juce::File& file) const {
 
 namespace {
 const char* browserRootNames[] = {"FACTORY SOUNDS", "INTERNAL USER", "SD CARD"};
-bool browserWav(const juce::File& file) {
-    return file.existsAsFile() && file.hasFileExtension("wav");
+bool browserAudio(const juce::File& file) {
+    return file.existsAsFile() && opensampl_browser::supportedAudio(file);
 }
 bool browserWithin(const juce::File& path, const juce::File& root) {
     return path == root || path.isAChildOf(root);
@@ -1098,7 +1098,7 @@ void OpenSamplApp::scanBrowser() {
         for (const auto& entry : found) {
             // Do not follow symbolic links out of the selected storage root.
             if (entry.isSymbolicLink() || !browserWithin(entry, browserRoot)) continue;
-            if (entry.isDirectory() || browserWav(entry) ||
+            if (entry.isDirectory() || browserAudio(entry) ||
                 (!browserForAudioTrack.load() && isKeygroupProgram(entry))) updated->push_back(entry);
         }
         std::sort(updated->begin(), updated->end(), [](const juce::File& a, const juce::File& b) {
@@ -1115,7 +1115,7 @@ bool OpenSamplApp::browserSelectedAudio() const {
     if (files->empty()) return false;
     const int index = browserIndex.load();
     return index >= 0 && size_t(index) < files->size() &&
-           browserDirectory != juce::File() && browserWav((*files)[size_t(index)]) &&
+           browserDirectory != juce::File() && browserAudio((*files)[size_t(index)]) &&
            browserWithin((*files)[size_t(index)], browserRoot);
 }
 
@@ -1154,6 +1154,21 @@ void OpenSamplApp::openBrowser(bool forAudioTrack) {
 bool OpenSamplApp::importArrangerAudio(const juce::File& file, int track, int64_t tick, bool looperExport) {
     audioClipImportError = "INVALID CLIP POSITION OR SOURCE";
     if (tick < 0 || file.isSymbolicLink()) return false;
+    if (file.hasFileExtension("mp3")) {
+        audioClipImportError = "COULD NOT DECODE MP3 (5 MIN LIMIT)";
+        const auto decoded = decodeMp3(file, false, 0, maxMp3SampleSeconds);
+        if (!decoded) return false;
+        const auto directory = sdRoot().getChildFile("SamplOS/Imported Audio");
+        audioClipImportError = "COULD NOT WRITE IMPORTED WAV";
+        if (!opensampl_browser::withinSource(directory, sdRoot()) || !directory.createDirectory()) return false;
+        const auto target = directory.getNonexistentChildFile(file.getFileNameWithoutExtension(), ".wav", false);
+        juce::TemporaryFile temporary(target);
+        if (!writeFloatWav(temporary.getFile(), decoded->stereo.data(), decoded->frames(), uint32_t(decoded->rate)) ||
+            !temporary.overwriteTargetFileWithTemporary()) return false;
+        if (importArrangerAudio(target, track, tick, looperExport)) return true;
+        target.deleteFile();
+        return false;
+    }
     opensampl_stream::WavDescriptor source;
     const auto path = file.getFullPathName().toStdString();
     if (!opensampl_arrangement::describeWav(path, source, &audioClipImportError)) return false;
@@ -1223,7 +1238,7 @@ void OpenSamplApp::queueBrowserFile(const juce::File& file) {
 void OpenSamplApp::queueBrowserFile(const juce::File& file, const juce::File& sourceRoot) {
     if (!opensampl_browser::withinSource(file, sourceRoot)) return;
     const bool keygroup = !browserForAudioTrack.load() && isKeygroupProgram(file);
-    if (!browserWav(file) && !keygroup) return;
+    if (!browserAudio(file) && !keygroup) return;
     if (browserForAudioTrack.load()) {
         const int64_t tick = playing.load() ? midiAbsoluteTick.load() :
             int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
@@ -1274,6 +1289,7 @@ void writeStereoPcm16Header(std::ostream& out, uint32_t bytes) {
 
 std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::File& file, bool previewPrefix, size_t frameLimit, unsigned maxSeconds) {
     if (!file.existsAsFile()) return {};
+    if (file.hasFileExtension("mp3")) return decodeMp3(file, previewPrefix, frameLimit, maxSeconds);
     std::ifstream in(file.getFullPathName().toStdString(), std::ios::binary);
     unsigned char header[12] {};
     if (!in.read(reinterpret_cast<char*>(header), 12) || std::memcmp(header, "RIFF", 4) || std::memcmp(header+8, "WAVE", 4)) return {};
@@ -1344,6 +1360,7 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeWav(const juce::
 
 
 std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeProjectPadWav(const juce::File& file) const {
+    if (file.hasFileExtension("mp3")) return decodeMp3(file, false, 0, maxMp3SampleSeconds);
     if (file.isAChildOf(sdRoot().getChildFile("Expansions")))
         return decodeWav(file, false, 0, maxExpansionSampleSeconds);
     return decodeWav(file);
@@ -1351,7 +1368,7 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeProjectPadWav(co
 
 bool OpenSamplApp::assignFile(unsigned pad, const juce::File& file, bool recordHistory) {
     if (pad >= 128) return false;
-    const auto sample = decodeWav(file);
+    const auto sample = file.hasFileExtension("mp3") ? decodeMp3(file, false, 0, maxMp3SampleSeconds) : decodeWav(file);
     if (!sample) return false;
     std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
     EditHistoryScope history(*this, recordHistory);
@@ -2514,7 +2531,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
 void OpenSamplApp::requestProjectPreview() {
     const auto selected = projectSelectedFile();
     const auto wav = selected.getSiblingFile(selected.getFileNameWithoutExtension()+".wav");
-    requestFilePreview(selected.existsAsFile() && browserWav(wav) && !wav.isSymbolicLink() ?
+    requestFilePreview(selected.existsAsFile() && browserAudio(wav) && !wav.isSymbolicLink() ?
         wav : juce::File());
 }
 
@@ -2565,7 +2582,7 @@ void OpenSamplApp::servicePreview() {
         }
         const auto& file = request->file;
         if (opensampl_browser::withinSource(file, root)) {
-            if (browserWav(file)) voice.sample = decodeWav(file, voice.page == 4);
+            if (browserAudio(file)) voice.sample = decodeWav(file, voice.page == 4 || file.hasFileExtension("mp3"));
             else if (voice.page == 5 && isKeygroupProgram(file)) {
                 ExpansionRequest preview;
                 preview.root = root;
@@ -6418,7 +6435,7 @@ void OpenSamplApp::changeParameter(int delta) {
             if (nextIndex != oldIndex && browserAutoPreview.load(std::memory_order_relaxed) &&
                 browserDirectory != juce::File()) {
                 const auto& file = (*files)[size_t(nextIndex)];
-                if ((browserWav(file) || isKeygroupProgram(file)) && !file.isSymbolicLink() && browserWithin(file, browserRoot)) {
+                if ((browserAudio(file) || isKeygroupProgram(file)) && !file.isSymbolicLink() && browserWithin(file, browserRoot)) {
                     requestFilePreview(file);
                 } else {
                     // A directory or other non-audio entry must not keep playing the last sound.
@@ -20316,7 +20333,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         if (permitted && source.existsAsFile()) {
             const auto existing = std::find_if(restoredSamples.begin(), restoredSamples.end(),
                 [&source](const auto& sample) { return sample && sample->path == source.getFullPathName(); });
-            restoredScratchSample = existing != restoredSamples.end() ? *existing : decodeWav(source);
+            restoredScratchSample = existing != restoredSamples.end() ? *existing : decodeProjectPadWav(source);
         }
         if (!restoredScratchSample || restoredScratchSample->frames() < 4) {
             std::atomic_store(&projectLoadFailure, std::make_shared<const juce::String>(

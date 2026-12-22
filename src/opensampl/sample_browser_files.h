@@ -5,6 +5,9 @@
 #include <functional>
 
 namespace opensampl_browser {
+inline bool supportedAudio(const juce::File& file) {
+    return file.hasFileExtension("wav;mp3");
+}
 inline bool withinSource(const juce::File& file, const juce::File& root) {
     if (root == juce::File() || (file != root && !file.isAChildOf(root))) return false;
     for (auto path = file; path != root; path = path.getParentDirectory())
@@ -31,7 +34,7 @@ bool visitSamples(const juce::File& directory, const std::atomic<bool>& cancel, 
                     name.equalsIgnoreCase("autorun") ||
                     (skipProjectData && name.endsWithIgnoreCase("_[ProjectData]"))) continue;
                 if (!descend(descend, file)) return false;
-            } else if (((file.hasFileExtension("wav") && !name.endsWithIgnoreCase(".xpm.wav")) ||
+            } else if (((supportedAudio(file) && !name.endsWithIgnoreCase(".xpm.wav")) ||
                         (includePrograms && file.hasFileExtension("xpm"))) && !visit(entry)) return false;
         }
         return true;

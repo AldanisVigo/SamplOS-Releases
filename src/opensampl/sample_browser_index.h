@@ -10,10 +10,10 @@ inline juce::File sampleIndexFile(const juce::File& root) {
     return root.getChildFile("SamplOS/Cache/sample-index.bin");
 }
 
-// Stream a compact catalog instead of retaining an additional list of every WAV
+// Stream a compact catalog instead of retaining an additional list of every audio file
 // in RAM. Directory stamps track additions, renames and removals, and XPM types
 // are checked by the normal search code only for matching names.
-inline constexpr int sampleIndexVersion = 0x53424901;
+inline constexpr int sampleIndexVersion = 0x53424902;
 inline constexpr juce::int64 sampleIndexBytes = 32 * 1024 * 1024;
 inline constexpr size_t sampleIndexPathBytes = 4096;
 
@@ -69,7 +69,7 @@ bool readSampleIndex(const juce::File& root, const std::atomic<bool>& cancel, Vi
             if (!file.isDirectory() || !withinSource(file, root) ||
                 sampleDirectoryStamp(file, root, cancel) != modified) return false;
         } else {
-            if ((!file.hasFileExtension("wav;xpm") || file.getFileName().endsWithIgnoreCase(".xpm.wav")) ||
+            if ((!file.hasFileExtension("wav;mp3;xpm") || file.getFileName().endsWithIgnoreCase(".xpm.wav")) ||
                 !visit(file)) return false;
         }
     }

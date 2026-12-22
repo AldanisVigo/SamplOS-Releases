@@ -2,6 +2,8 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/sample_browser_index.h"
 #include <stdexcept>
+#include <lame/lame.h>
+#include <cmath>
 
 namespace {
 void check(bool condition, const char* message) {
@@ -21,6 +23,7 @@ void write(const juce::File& file, const juce::String& text = "test") {
 }
 
 int main() {
+    juce::ScopedJuceInitialiser_GUI gui;
     const TestStorage storage;
     const std::array<juce::File, 3> roots {{storage.root.getChildFile("Factory"),
         storage.root.getChildFile("Internal"), storage.root.getChildFile("SD")}};
@@ -66,4 +69,47 @@ int main() {
           "forced refresh replaces a valid catalog");
     write(cache, "corrupt catalog");
     check(search("kick").size() == 5, "corrupt catalog falls back to live search");
+
+    const auto mp3 = folder.getChildFile("Melody.MP3");
+    std::vector<short> pcm(44100 * 2);
+    for (size_t i = 0; i < pcm.size() / 2; ++i) {
+        pcm[i * 2] = short(10000 * std::sin(double(i) * 0.062689));
+        pcm[i * 2 + 1] = pcm[i * 2] / 2;
+    }
+    auto encoder = lame_init();
+    check(encoder != nullptr, "create fixture encoder");
+    lame_set_in_samplerate(encoder, 44100);
+    lame_set_num_channels(encoder, 2);
+    lame_set_brate(encoder, 128);
+    check(lame_init_params(encoder) >= 0, "configure fixture encoder");
+    std::vector<unsigned char> encoded(80000);
+    const int bytes = lame_encode_buffer_interleaved(encoder, pcm.data(), 44100, encoded.data(), int(encoded.size()));
+    check(bytes > 0, "encode fixture");
+    const int tail = lame_encode_flush(encoder, encoded.data() + bytes, int(encoded.size()) - bytes);
+    lame_close(encoder);
+    check(tail > 0 && mp3.replaceWithData(encoded.data(), size_t(bytes + tail)), "write MP3 fixture");
+    const auto mp3Results = search("melody", false);
+    check(mp3Results.size() == 1 && mp3Results[0].file == mp3, "find MP3 in a refreshed catalog");
+    check(search("melody", false).size() == 1, "find MP3 in a warm catalog");
+    const auto decoded = OpenSamplApp::decodeWav(mp3);
+    check(decoded && decoded->frames() >= 43000 && decoded->frames() < 48000 && decoded->rate == 44100,
+          "decode one second of stereo MP3");
+    check(std::any_of(decoded->stereo.begin(), decoded->stereo.end(), [](float value) { return value > .1f; }),
+          "decoded audio contains the signal");
+    const auto preview = OpenSamplApp::decodeWav(mp3, true, 1000);
+    check(preview && preview->frames() == 1000, "decode bounded preview");
+    Session session;
+    auto app = std::make_unique<OpenSamplApp>(nullptr, sd);
+    app->attach(session);
+    check(app->assignFile(0, mp3, false), "assign MP3 to pad");
+    check(app->importArrangerAudio(mp3, 0, 0), "import MP3 to arranger");
+    check(app->playlist.clips().size() == 1 && juce::File(app->playlist.clips()[0].source).hasFileExtension("wav"),
+          "arranger imports a streaming WAV");
+    app->projectNameDraft = "MP3 Test";
+    check(app->saveProject(), "save MP3 project");
+    check(app->loadProjectFile(app->projectCurrentFile), "reopen MP3 project");
+    check(std::atomic_load(&app->slots[0].sample) != nullptr, "restore MP3 pad");
+    const auto invalid = folder.getChildFile("invalid.mp3");
+    write(invalid);
+    check(!app->assignFile(1, invalid, false), "reject invalid MP3 without assignment");
 }

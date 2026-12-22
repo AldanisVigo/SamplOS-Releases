@@ -1813,6 +1813,8 @@ private:
     juce::Typeface::Ptr font;
     void loadSamples(std::atomic<int>* startupProgress);
     static constexpr unsigned maxExpansionSampleSeconds = 120;
+    static constexpr unsigned maxMp3SampleSeconds = 300;
+    static std::shared_ptr<const Sample> decodeMp3(const juce::File&, bool previewPrefix, size_t frameLimit, unsigned maxSeconds);
     static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false,
                                                    size_t frameLimit = 0, unsigned maxSeconds = 30);
     std::shared_ptr<const Sample> decodeProjectPadWav(const juce::File& file) const;

@@ -17,7 +17,7 @@ class BrowserStorageRoots(unittest.TestCase):
         end = SRC.index("bool OpenSamplApp::browserBack()", start)
         handler = SRC[start:end]
         guard = handler.index("if (!opensampl_browser::withinSource(file, sourceRoot)) return;")
-        self.assertIn("if (!browserWav(file) && !keygroup) return;", handler)
+        self.assertIn("if (!browserAudio(file) && !keygroup) return;", handler)
         self.assertLess(guard, handler.index("browserAssignments.push_back"))
         self.assertIn("queueBrowserFile((*files)[index]);", handler)
         self.assertIn("queueBrowserFile(sample.file, sample.root);", (APP / "opensampl_sample_match.cpp").read_text())

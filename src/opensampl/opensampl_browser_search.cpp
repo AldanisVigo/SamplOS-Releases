@@ -21,7 +21,7 @@ OpenSamplApp::BrowserSearchResults OpenSamplApp::searchBrowserSamples(
 
     const auto matches = [&](const juce::File& file) {
         const auto name = file.getFileNameWithoutExtension();
-        return (file.hasFileExtension("wav") || includeKeygroups) &&
+        return (opensampl_browser::supportedAudio(file) || includeKeygroups) &&
             std::all_of(words.begin(), words.end(), [&](const auto& word) {
                 return name.containsIgnoreCase(word);
             });
@@ -32,7 +32,7 @@ OpenSamplApp::BrowserSearchResults OpenSamplApp::searchBrowserSamples(
         const auto collect = [&](const juce::File& file, bool indexed) {
             if (!matches(file)) return true;
             if (indexed && (!opensampl_browser::withinSource(file, root) || !file.existsAsFile())) return false;
-            if (file.hasFileExtension("wav") || isKeygroupProgram(file)) results.push_back({file, root});
+            if (opensampl_browser::supportedAudio(file) || isKeygroupProgram(file)) results.push_back({file, root});
             return true;
         };
         if (root == sd) {

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **MP3 samples.** Find MP3s in the Sample Browser and SD search index, audition them, load them onto pads, and import them into Arranger.
+
 - **Sequence audition.** Press SHIFT + PLAY in Piano Roll or Drum Grid to switch between the current sequence alone and the sequence with the Arranger at project tempo.
 - **Pad Mixer effects.** Added the remaining Arranger Mixer built-in effects to all eight pad insert slots, with their parameters retained in projects.
 - **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so repeat searches can reuse indexed pack, program and sample information.
