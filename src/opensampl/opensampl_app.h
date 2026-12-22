@@ -2109,6 +2109,15 @@ private:
         std::make_shared<const opensampl_playlist::PlaybackIndex>();
     std::shared_ptr<const std::vector<opensampl_playlist::Clip>> publishedPlaylist() const;
     std::atomic<bool> playlistMode {false};
+    // Grid audition is a listening preference, independent of Arranger recording.
+    std::atomic<bool> sequenceArrangerMonitor {false};
+    bool sequenceArrangerMonitoring() const noexcept {
+        return page.load(std::memory_order_relaxed) == 2 &&
+            sequenceArrangerMonitor.load(std::memory_order_relaxed) &&
+            !classicSongOpen.load(std::memory_order_relaxed);
+    }
+    bool sequenceArrangerWasActive = false; // audio thread only
+
     std::atomic<int> playlistCursorBar {0};
     std::atomic<bool> arrangerLoopEnabled {false};
     int64_t arrangerLoopStartTick() const noexcept;

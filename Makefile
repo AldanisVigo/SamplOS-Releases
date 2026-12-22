@@ -201,3 +201,13 @@ build/sample-browser-index: build/obj/tests/sample_browser_index.o $(filter-out 
 	$(CXX) $^ $(LDLIBS) -o $@
 
 -include build/obj/tests/sample_browser_index.d
+
+# Exercises the Sequence editor audition switch with both pattern and audio clips.
+build/obj/tests/sequence_arranger_monitor.o: tests/sequence_arranger_monitor.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/sequence-arranger-monitor: build/obj/tests/sequence_arranger_monitor.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/sequence_arranger_monitor.d

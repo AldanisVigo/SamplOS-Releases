@@ -23,6 +23,7 @@ int OpenSamplApp::sequenceLengthTicks(int pattern) const {
 }
 
 int OpenSamplApp::audibleSequence() const {
+    if (sequenceArrangerMonitoring()) return activePattern.load(std::memory_order_relaxed);
     return songMode.load(std::memory_order_relaxed) ?
         int(song[size_t(songPosition.load(std::memory_order_relaxed))].load(std::memory_order_relaxed)) :
         activePattern.load(std::memory_order_relaxed);

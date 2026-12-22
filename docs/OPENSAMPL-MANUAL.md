@@ -536,7 +536,11 @@ Use B3 in the grid to pick the time-correction division. The T options are tripl
 ![Drum grid rows represent pad lanes. The focused cell shows where the encoder will act.](manual-images/drum-grid.png)
 
 ### Move around the grid
-Press SEQ to open Piano Roll (pitches). Press SHIFT + B1 to switch to Drum Grid (pad lanes), then press it again to return to Piano Roll. Both views edit the same sequence. Turn the wheel to move the cursor in time. Hold SHIFT and turn to move through rows. The Move and Note Length tools provide dedicated controls for changing selected notes.
+Press SEQ to open Piano Roll (pitches). Press SHIFT + B1 to switch to Drum Grid (pad lanes), then press it again to return to Piano Roll.
+
+In either grid, press **SHIFT + PLAY** to switch between **SEQ ONLY** and **SEQ + ARR**. The current mode appears below the grid. PLAY starts the selected sequence, and in combined mode it also plays other Arranger patterns and audio tracks at the project tempo, starting from the Arranger cursor or the active Arranger loop. If the selected sequence already appears in the Arranger, only its grid audition plays it once. Toggle while running to hear the backing tracks without restarting the sequence. SEQ REC still records into the selected sequence. K2 continues to edit the sequence BPM for solo playback.
+
+Both views edit the same sequence. Turn the wheel to move the cursor in time. Hold SHIFT and turn to move through rows. The Move and Note Length tools provide dedicated controls for changing selected notes.
 
 B2 cycles time zoom. SHIFT + fader changes time zoom directly. With no notes selected, the fader changes the number of visible rows.
 

@@ -5,7 +5,7 @@ SOURCE = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl
 
 class SequencerDirectKnobs(unittest.TestCase):
     def test_direct_tempo_and_length(self):
-        self.assertIn('controls[1] = "K2 TEMPO"; controls[2] = "K3 LENGTH";', SOURCE)
+        self.assertIn('controls[1] = sequenceArrangerMonitoring() ? "K2 SEQ BPM" : "K2 TEMPO"; controls[2] = "K3 LENGTH";', SOURCE)
         section = SOURCE.split('// K2 changes tempo; K3 changes the current pattern', 1)[1].split('if (page.load() != 2)', 1)[0]
         self.assertIn('if (delta) {', section)
         self.assertIn('if (isTempo) {', section)

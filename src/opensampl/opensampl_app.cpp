@@ -2152,7 +2152,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     const int gateTicks = lengthTicks > 0 ? lengthTicks : (fromSequencer ? 16 : 0);
     const double noteDuration = fromSequencer && (padHold || instrument || portamentoMs) && gateTicks > 0
         ? double(durationMicro > 0 ? durationMicro : gateTicks * 16) * 60.0
-            / (double(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) * 1024.0)
+            / (double((playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence())) * 1024.0)
         : -1.0;
     double increment = 1.0;
     if (sample) {
@@ -2375,7 +2375,7 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
     if (voice.articulation) {
         const int rate = sound ? sound->articulationRate : slots[pad].articulationRate.load(std::memory_order_relaxed);
         const int hits = sound ? sound->articulationHits : slots[pad].articulationHits.load(std::memory_order_relaxed);
-        const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(instrumentSequence);
+        const float tempo = (playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(instrumentSequence);
         voice.articulationPeriod = voice.articulationNext = std::max(1u, unsigned(double(audio_rate) * 60.0 /
             (std::max(1.f, tempo) * opensampl_sample_pad::repeatsPerBeat[size_t(rate)])));
         voice.articulationHits = voice.articulation == 3 ? int((hits - 1) * velocity / 127) : hits - 1;
@@ -2829,7 +2829,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     // Never run both sequencers in one callback (duplicate notes). This flag
     // remains disabled until the control thread has published a valid snapshot.
     levelAudioOwner.store(typedArrangementEnabled.load(std::memory_order_relaxed) ? 1 : 0, std::memory_order_relaxed);
-    if (typedArrangementEnabled.load(std::memory_order_acquire)) {
+    if (typedArrangementEnabled.load(std::memory_order_acquire) && !sequenceArrangerMonitoring()) {
         if (mixFxStopped) {
             arrangementBridge.commands.drain(arrangementBridge.transport);
             if (!arrangementBridge.transport.isPlaying()) {
@@ -3081,7 +3081,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         const int mode = gesture.mode;
         const int key = std::clamp(gesture.key, 0, 15);
         const int velocity = std::clamp(gesture.velocity, 1, 127);
-        const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+        const float tempo = (playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence());
         const double quarterFrames = double(audio_rate) * 60.0 / double(tempo);
         const int root = levelsRoot.load(std::memory_order_relaxed);
         // Keep the next free slot and only visit pending hits in the callback.
@@ -3249,7 +3249,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         idleRepeatPhase = 0.0;
         idleRepeatTick = 0;
     }
-    const bool trackMidiActive = !exportForBlock && playlistMode.load(std::memory_order_relaxed) &&
+    const bool trackMidiActive = !exportForBlock && (playlistMode.load(std::memory_order_relaxed) || sequenceArrangerMonitoring()) &&
         playing.load(std::memory_order_relaxed) &&
         std::any_of(arrangerTrackMidi.begin(), arrangerTrackMidi.end(), [](const auto& route) {
             return opensampl_midi_link::TrackRoute(unsigned(route.load(std::memory_order_relaxed))).destination() != 0;
@@ -3289,7 +3289,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool recordWetForBlock = arrangerRecordWet.load(std::memory_order_relaxed);
     const bool processInputFx = monitorForBlock || (capturing && recordWetForBlock);
     if (mixFxStopped && !capturing && !monitorForBlock && !processLooper) {
-        const float lfoTempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+        const float lfoTempo = (playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence());
         sampleLfoFrame += audio_frames;
         sampleLfoBeats += double(audio_frames) * lfoTempo / (60. * audio_rate);
         sampleEqAnalyzerCursor = 0;
@@ -3520,7 +3520,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const auto syncTempo = clockSample.renderTempo(blockTime, midiRenderTick.load(std::memory_order_relaxed));
     const double projectTempo = syncTempo > 0. ? clockSample.tempo() : bpm.load(std::memory_order_relaxed);
     if (processLooper) prepareLooperFx(float(projectTempo), externalTracks.get());
-    const float effectTempo = float(syncTempo > 0. || playlistMode.load() || mixExportActive.load()
+    const bool sequenceMonitorForBlock = !exportForBlock && !looperArrangement && sequenceArrangerMonitoring() &&
+        !playlistMode.load(std::memory_order_relaxed);
+    const float effectTempo = float(syncTempo > 0. || playlistMode.load() || sequenceMonitorForBlock || mixExportActive.load()
         ? projectTempo : tempoForSequence(audibleSequence()));
     const auto rackHasSignal = [](const opensampl_instruments::MixerInserts& rack) {
         return std::any_of(rack.begin(), rack.end(), [](const auto& insert) {
@@ -3591,11 +3593,20 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const auto playback = std::atomic_load(&playlistPlayback);
     const auto& playbackClips = playback->clips;
     const bool playlistModeForBlock = exportForBlock || looperArrangement || (!songClips && playlistMode.load(std::memory_order_relaxed));
+    // The selected sequence keeps its own loop and recording destination while
+    // the Arranger supplies the backing tracks on the same quarter-note clock.
+    const bool arrangerForBlock = playlistModeForBlock || sequenceMonitorForBlock;
+    if (sequenceArrangerWasActive && !arrangerForBlock) {
+        for (size_t track = 0; track < arrangerTrackCount; ++track) arrangerChannelFx[track].clearTails();
+        for (size_t bus = routing::legacyFxChannels; bus < arrangerChannelFx.size(); ++bus)
+            arrangerChannelFx[bus].clearTails();
+    }
+    sequenceArrangerWasActive = sequenceMonitorForBlock;
     const auto midiNotesForBlock = std::atomic_load(&midiPlayback);
     const int sequenceOutTrack = playlistModeForBlock ? playlistTrack.load(std::memory_order_relaxed) : -1;
     std::array<opensampl_midi_link::TrackRoute, arrangerTrackCount> trackMidi {};
     uint32_t activeMidiTracks = 0;
-    const bool arrangerMidiPlaying = playlistModeForBlock && !exportForBlock && playing.load(std::memory_order_relaxed);
+    const bool arrangerMidiPlaying = arrangerForBlock && !exportForBlock && playing.load(std::memory_order_relaxed);
     const bool anyMidiSolo = arrangerMidiPlaying && std::any_of(arrangerSolo.begin(), arrangerSolo.end(),
         [](const auto& soloed) { return soloed.load(std::memory_order_relaxed); });
     for (size_t track = 0; track < trackMidi.size(); ++track) {
@@ -3711,7 +3722,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const float volumeForBlock = exportForBlock ? 1.f : listeningVolume;
     namespace kfx = opensampl_knob_fx;
     std::array<kfx::Setting, kfx::knobCount> knobFxForBlock {};
-    if (playlistModeForBlock && playing.load(std::memory_order_relaxed)) {
+    if (arrangerForBlock && playing.load(std::memory_order_relaxed)) {
         const auto automation = std::atomic_load(&knobFxPlayback);
         knobFxForBlock = kfx::at(*automation, midiAbsoluteTick.load(std::memory_order_relaxed));
     }
@@ -3814,16 +3825,16 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 kfx::process(setting, states[i], left, right, audio_rate, effectTempo);
         }
     };
-    const auto routingState = playlistModeForBlock && bounceTrack < 0 ? captureArrangerRouting() : routing::Routing{};
-    const bool routeMix = !mixFxStopped && playlistModeForBlock && bounceTrack < 0 && routingState.active;
+    const auto routingState = arrangerForBlock && bounceTrack < 0 ? captureArrangerRouting() : routing::Routing{};
+    const bool routeMix = !mixFxStopped && arrangerForBlock && bounceTrack < 0 && routingState.active;
     usbTracksActive = routeMix && routingState.hasUsbRoutes && !exportForBlock;
     if (usbTracksActive) usbTracks = {};
-    const int performanceUsbTrack = usbTracksActive ? liveUsbTrack() : -1;
+    const int performanceUsbTrack = usbTracksActive && !sequenceMonitorForBlock ? liveUsbTrack() : -1;
     const int performanceUsbSequence = performanceUsbTrack >= 0 ? activePattern.load(std::memory_order_relaxed) : -1;
     std::array<float, arrangerTrackCount> trackPeakL {}, trackPeakR {};
     std::array<float, routing::buses> busPeakL {}, busPeakR {};
     int trackEqAnalyzer = -1;
-    if (playlistModeForBlock) {
+    if (arrangerForBlock) {
         for (size_t ch = 0; ch < trackPeakL.size(); ++ch) {
             trackPeakL[ch] = arrangerPeakL[ch].load(std::memory_order_relaxed);
             trackPeakR[ch] = arrangerPeakR[ch].load(std::memory_order_relaxed);
@@ -3891,7 +3902,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             trackPeakL[track] != 0.f || trackPeakR[track] != 0.f)
             trackServiceMask |= bit;
     }
-    if (!mixFxStopped && playlistModeForBlock) {
+    if (!mixFxStopped && arrangerForBlock) {
         const float meterDecay = std::pow(.999f, float(audio_frames));
         for (unsigned track = 0; track < arrangerTrackCount; ++track) {
             if (mixTrackMask & (uint32_t(1) << track)) continue;
@@ -3920,7 +3931,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             if (window.clipId == clip.id) return &window;
         return nullptr;
     };
-    if (playlistModeForBlock && cacheAudioClips) {
+    if (arrangerForBlock && cacheAudioClips) {
         for (const auto& window : *playbackWindows) {
             const auto* clip = playback->find(window.clipId);
             if (clip && canMixAudioClip(*clip))
@@ -3972,14 +3983,14 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         if (postInsertMask[pad] || externalPadMask[pad] || knobFxPadSlot[pad] >= 0) markPad(padServiceMask, pad);
     if (padEqAnalyzer && analyzedPad >= 0) markPad(padServiceMask, unsigned(analyzedPad));
     uint32_t touchedKnobTracks = 0;
-    int transportPattern = audibleSequence();
+    int transportPattern = sequenceMonitorForBlock ? activePattern.load(std::memory_order_relaxed) : audibleSequence();
     Meter meter {};
     int barTicks = 0, transportLength = 0;
     double transportTempo = 0.;
     const auto updateTiming = [&] {
         meter = playlistModeForBlock ? meters[size_t(projectMeter.load())] : meters[size_t(sequenceMeter[size_t(transportPattern)].load())];
         barTicks = meter.beats * 4096 / meter.unit;
-        transportTempo = (syncTempo > 0. || playlistModeForBlock || songClips)
+        transportTempo = (syncTempo > 0. || arrangerForBlock || songClips)
             ? projectTempo : tempoForSequence(transportPattern);
         transportLength = playlistModeForBlock ? barTicks : sequenceLengthTicks(transportPattern);
     };
@@ -4082,7 +4093,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const bool externalMasterFx = !mixFxStopped && (externalMixerFx || externalKnobFx.active(knobFxForBlock));
     std::array<float, audio_frames> externalLeft {}, externalRight {}, externalClick;
     std::array<bool, audio_frames> externalFrame {};
-    const bool externalTimeline = playlistModeForBlock &&
+    const bool externalTimeline = arrangerForBlock &&
         (externalMasterFx || external::ExternalFx::hasPerformanceRacks(externalTracks.get()));
     const int64_t arrangementEnd = playback->endTick == 0 ? 0 :
         ((playback->endTick-1) / std::max(1, barTicks)+1) * int64_t(std::max(1, barTicks));
@@ -4452,8 +4463,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                             loopTake->state.compare_exchange_strong(expected, LooperState::Recording,
                                                                     std::memory_order_release);
                         } else {
-                            midiTick.store(playlistModeForBlock ?
-                                int(midiAbsoluteTick.load(std::memory_order_relaxed) % barTicks) : 0,
+                            midiTick.store((playlistModeForBlock || sequenceMonitorForBlock) ?
+                                int(midiAbsoluteTick.load(std::memory_order_relaxed) % transportLength) : 0,
                                 std::memory_order_relaxed);
                         }
                         sequenceRecordReady.store(true, std::memory_order_release);
@@ -4601,8 +4612,10 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 }
                 // Playlist timeline is independent of the pattern loop. Each
                 // clip can start at any bar and references an existing pattern.
-                if (playlistModeForBlock) {
+                if (arrangerForBlock) {
                     playback->visitPatterns(absolute, [&](const auto& clip, int pattern) {
+                        // A placed copy of the auditioned sequence must not double its notes.
+                        if (sequenceMonitorForBlock && pattern == transportPattern) return;
                         // The legacy sampler is the sole owner of pattern playback.
                         // Audio and automation tracks must never trigger drum voices;
                         // their renderers will be connected through the typed engine.
@@ -4617,7 +4630,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                         const int64_t patternTick = source % patternLength;
                         // A single click follows the uppermost audible pattern
                         // track when clips overlap, including trims and loops.
-                        if (clickEnabled && clip.track < clickTrack) {
+                        if (!sequenceMonitorForBlock && clickEnabled && clip.track < clickTrack) {
                             clickTrack = clip.track;
                             clickMeter = meters[size_t(sequenceMeter[size_t(pattern)].load(std::memory_order_relaxed))];
                             clickTick = patternTick;
@@ -4654,7 +4667,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 const int nextTick = (tick + 1) % transportLength;
                 midiTick.store(nextTick, std::memory_order_relaxed);
                 if (nextTick % 256 == 0) currentStep.store(nextTick / 256, std::memory_order_relaxed);
-                if (!songClips && !playlistModeForBlock && nextTick == 0 && songMode.load(std::memory_order_relaxed)) {
+                if (!songClips && !arrangerForBlock && nextTick == 0 && songMode.load(std::memory_order_relaxed)) {
                     songPosition.store((songPosition.load(std::memory_order_relaxed) + 1) %
                                        std::max(1, songLength.load()), std::memory_order_relaxed);
                     transportPattern = audibleSequence();
@@ -4669,7 +4682,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                     capturing = false;
                     requestCaptureStop();
                 }
-                if (!exportForBlock && playlistModeForBlock &&
+                if (!exportForBlock && arrangerForBlock &&
                     arrangerLoopEnabled.load(std::memory_order_relaxed) &&
                     (!vocalTake || vocalEnd > 0)) {
                     midiAbsoluteTick.store(nextAbsoluteTick >= arrangerLoopEndTick() ? arrangerLoopStartTick() : nextAbsoluteTick,
@@ -4730,7 +4743,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             clipBusL[track] += l;
             clipBusR[track] += r;
         };
-        const double currentArrangerTick = playlistModeForBlock
+        const double currentArrangerTick = arrangerForBlock
             ? double(midiAbsoluteTick.load(std::memory_order_relaxed)) -
                   std::max(0.0, midiPhase) * audioClipTicksPerFrame
             : 0.0;
@@ -4741,11 +4754,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 midiAbsoluteTick.load(std::memory_order_relaxed) == int64_t(externalCycleStart * 1024.0))
                 tick += (externalCycleEnd - externalCycleStart) * 1024.0;
             const double ppq = std::max(0.0, tick / 1024.0);
-            const double bar = double(barTicks) / 1024.0;
+            const double bar = double(sequenceMonitorForBlock ? projectBarTicks() : barTicks) / 1024.0;
             const external::ExternalFx::EffectTransport transport {
                 true, playing.load(std::memory_order_relaxed), externalCycle,
                 ppq, double(transportTempo), bar * std::floor(ppq / bar),
-                externalCycleStart, externalCycleEnd, meter.beats, meter.unit,
+                externalCycleStart, externalCycleEnd,
+                sequenceMonitorForBlock ? loopMeter.beats : meter.beats,
+                sequenceMonitorForBlock ? loopMeter.unit : meter.unit,
                 arrangementEnd, arrangerCursor
             };
             external::ExternalFx::setEffectTransport(transport);
@@ -4774,7 +4789,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             }
             const auto* patternClip = voice.arrangerClipId ? voiceClip(voiceIndex) : nullptr;
             if (voice.arrangerClipId &&
-                (!playlistModeForBlock || !trackNeedsSignal(voice.arrangerTrack) || !patternClip)) {
+                (!arrangerForBlock || !trackNeedsSignal(voice.arrangerTrack) || !patternClip ||
+                 (sequenceMonitorForBlock && voice.soundSequence == transportPattern))) {
                 voice.active = false;
                 opensampl_knob_fx::ExternalFx::stopInstrument(voice.pluginVoice);
                 if (voice.instrument) {
@@ -4981,7 +4997,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             voice.age += 1.0;
             voice.lfoBeats += lfoBeatsPerFrame;
             float clipEnvelope = voice.arrangerClipId == 0 ? 1.f : 0.f;
-            const bool routed = playlistModeForBlock && voice.arrangerTrack >= 0 &&
+            const bool routed = arrangerForBlock && voice.arrangerTrack >= 0 &&
                 voice.arrangerTrack < arrangerTrackCount;
             if (routed && patternClip) {
                 const int64_t localTick = int64_t(std::floor(currentArrangerTick - double(patternClip->position)));
@@ -5356,7 +5372,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
             const auto index = unsigned(__builtin_ctzll(pending));
             auto& bus = extendedPadBuses[index];
-            if (mixFxStopped || bus.tail <= 0) {
+            if (mixFxStopped || bus.tail <= 0 || (bus.track >= 0 && !arrangerForBlock) ||
+                (sequenceMonitorForBlock && bus.track >= 0 && bus.sequence == transportPattern)) {
                 bus.release(extendedPadFx);
                 activeExtendedPadBuses &= ~(uint64_t(1) << index);
                 continue;
@@ -5418,7 +5435,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         for (uint32_t pending = activeInstrumentBuses; pending; pending &= pending - 1) {
             const auto index = unsigned(__builtin_ctz(pending));
             auto& bus = instrumentMixerBuses[index];
-            if (bus.track >= 0 && (!playlistModeForBlock || !trackNeedsSignal(bus.track))) {
+            if (bus.track >= 0 && (!arrangerForBlock || !trackNeedsSignal(bus.track))) {
                 bus.chain.clearTails();
                 bus.tail = 0;
                 activeInstrumentBuses &= ~(uint32_t(1) << index);
@@ -5605,7 +5622,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
         // Disk-backed Arranger audio: timeline position determines source position,
         // so starting in the middle of a clip seeks correctly. No file I/O here.
-        if (playlistModeForBlock &&
+        if (arrangerForBlock &&
             playing.load(std::memory_order_relaxed) && playbackWindows) {
             const auto mixClip = [&](const auto& clip, const AudioWindow* playbackWindow) {
                 const double local = currentArrangerTick - double(clip.position);
@@ -5641,7 +5658,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         if (profileThisFrame) mixStageStart = ProfileClock::now();
         // Process each active track once per frame. Tracks with inserts remain
         // scheduled through silence so their delay and reverb tails can ring.
-        if (!mixFxStopped && playlistModeForBlock) {
+        if (!mixFxStopped && arrangerForBlock) {
             if (duckActive && duckTrackSource >= 0) {
                 const size_t key = size_t(duckTrackSource);
                 duckPeak = std::max(std::abs(clipBusL[key]), std::abs(clipBusR[key]));
@@ -5917,7 +5934,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         if (outputPeak > mixProbeOutputPeak.load(std::memory_order_relaxed))
             mixProbeOutputPeak.store(outputPeak, std::memory_order_relaxed);
     }
-    if (playlistModeForBlock) {
+    if (arrangerForBlock) {
         for (size_t ch = 0; ch < trackPeakL.size(); ++ch) {
             arrangerPeakL[ch].store(trackPeakL[ch], std::memory_order_relaxed);
             arrangerPeakR[ch].store(trackPeakR[ch], std::memory_order_relaxed);
@@ -12365,6 +12382,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
     }
     else if (is_button(event.input, SurfaceButton::Play)) {
+        if (page.load() == 2 && shiftHeld.load()) {
+            sequenceArrangerMonitor.store(!sequenceArrangerMonitor.load(), std::memory_order_release);
+            playlistMode.store(false, std::memory_order_release);
+            return;
+        }
         if (arrangerCapture.load() || midiClockEnabled.load()) return;
         if (page.load() == 7 && lyricsOpen) {
             if (!playing.load()) {
@@ -12382,14 +12404,16 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         const int64_t startTick = (page.load() == 7 || editArrangerInsert) && shiftHeld.load()
             ? (playing.load() ? midiAbsoluteTick.load() : int64_t(playlistCursorBar.load()) * projectBarTicks() +
                 playlistFineOffset.load())
-            : usesArrangerPlayback(page.load()) && arrangerLoopEnabled.load()
-                ? int64_t(arrangerLoopStartBar.load()) * projectBarTicks() : 0;
+            : (usesArrangerPlayback(page.load()) || sequenceArrangerMonitoring()) && arrangerLoopEnabled.load()
+                ? int64_t(arrangerLoopStartBar.load()) * projectBarTicks()
+                : sequenceArrangerMonitoring() ? int64_t(playlistCursorBar.load()) * projectBarTicks() +
+                    playlistFineOffset.load() : 0;
         playing.store(false);
         playlistMode.store(usesArrangerPlayback(page.load()), std::memory_order_release);
         currentStep.store(int((startTick / 256) % 16));
         songPosition.store(0);
         midiAbsoluteTick.store(startTick);
-        midiTick.store(int(startTick % projectBarTicks()));
+        midiTick.store(int(startTick % (sequenceArrangerMonitoring() ? sequenceLengthTicks(activePattern.load()) : projectBarTicks())));
         playing.store(true);
     }
     else if (is_button(event.input, SurfaceButton::Stop)) {
@@ -13387,7 +13411,7 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
             if (opensampl_fx::isAdvancedDelay(artworkType)) {
                 const bool sync = arrangerAdvancedParams[index][slot][1].load() >= .5f;
                 readout.digitalValue = advancedValueLabel(artworkType, 0, depth, sync);
-                const float tempo = playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence());
+                const float tempo = (playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence());
                 delaySeconds = sync ? opensampl_fx::delayDivision(depth).quarterNotes * 60.f / float(std::max(30.f, tempo)) :
                     opensampl_fx::freeDelaySeconds(depth);
             }
@@ -13545,7 +13569,7 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
         g.setFont(juce::Font(opensampl_display::type(17.f)));
         g.drawText("SamplOS", 9, 0, 103, 29, juce::Justification::centredLeft);
         g.setFont(juce::Font(opensampl_display::type(12.f)));
-        g.drawText(tempoText(playlistMode.load() ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
+        g.drawText(tempoText((playlistMode.load() || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence())) + " BPM",
                    117, 0, 85, 29, juce::Justification::centred);
         g.drawImage(pageFrame, 0, navigationBottom, 320, 240 - navigationBottom, 0, 0, 320, 240);
     }
@@ -14670,7 +14694,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         g.setColour(mainRed.withAlpha(.85f));
         g.drawRoundedRectangle(260.f, 6.f, 52.f, 17.f, 4.f, 1.f);
     } else text("SamplOS", 9, 2, 105, 23, 15, accent);
-    text(tempoText(fromStudio ? float(studioTempo.load()) : (usesArrangerPlayback(pg) ? bpm.load() : tempoForSequence(audibleSequence()))) + " BPM", 117, 3, 73, 22, 12, referenceTheme ? mainWhite : dim, juce::Justification::centred);
+    text(tempoText(fromStudio ? float(studioTempo.load()) : ((usesArrangerPlayback(pg) || sequenceArrangerMonitoring()) ? bpm.load() : tempoForSequence(audibleSequence()))) + " BPM", 117, 3, 73, 22, 12, referenceTheme ? mainWhite : dim, juce::Justification::centred);
     // Transport indicators occupy separate fixed slots: metronome 193-213,
     // count-in 214-221, transport 224-237, bank label 242-311.
     const bool isPlaying = playing.load();
@@ -14809,7 +14833,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     if (pg == 2) {
         controls[0] = gridTool.load() == gridPanTool ? "K1 PAN" : "K1 NUDGE";
         shifted[0] = "S: TOOLS";
-        controls[1] = "K2 TEMPO"; controls[2] = "K3 LENGTH";
+        controls[1] = sequenceArrangerMonitoring() ? "K2 SEQ BPM" : "K2 TEMPO"; controls[2] = "K3 LENGTH";
         shifted[2] = gridMode.load() && !fromStudio ? "S+FX PADS" : "S+P5 DUCK";
         controls[3] = gridTool.load() == gridHumanizeTool ? "B1 HUMANIZE" :
             gridTool.load() == gridSelectAllTool ? "B1 SELECT ALL" :
@@ -16040,6 +16064,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                            float(top), 1.0f, float(visibleRows * cellH));
             }
         }
+        if (!fromStudio) text(sequenceArrangerMonitoring() ? "SEQ + ARR  |  S+PLAY" : "SEQ ONLY  |  S+PLAY",
+             9,214,160,11,9,sequenceArrangerMonitoring() ? accent : dim);
         text("FADER " + juce::String(gridVisibleRows.load()) + " ROWS | Z 1/" + juce::String(256/gridZoom.load()),
              172,214,139,11,8,dim,juce::Justification::centredRight);
     } else if (pg == 3) {
@@ -20845,7 +20871,7 @@ void OpenSamplApp::applyInsertAutomation() {
         if (pointIndex < 0) continue;
         const auto& point = insertAutomationPoints[size_t(pointIndex)];
         if (point.slot == mixerAutomationSlot) {
-            if (!playlistMode.load()) continue;
+            if (!playlistMode.load() && !sequenceArrangerMonitoring()) continue;
             float value = point.value;
             if (point.parameter < Mute && next[key] >= 0) {
                 const auto& following = insertAutomationPoints[size_t(next[key])];
