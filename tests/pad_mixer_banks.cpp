@@ -2,6 +2,7 @@
 #include "opensampl/opensampl_app.h"
 #include "opensampl/mixer_fader.h"
 #include <stdexcept>
+#include <iostream>
 
 int main() {
     const auto check = [](bool condition, const char* message) {
@@ -142,4 +143,80 @@ int main() {
     check(app->slots[127].gain.load() == 2.f && app->insertEnabled[127][7].load() &&
           app->insertType[127][7].load() == 1 && !app->insertEnabled[0][7].load(),
           "project round trip preserves H16 and its eighth insert slot");
+
+    using namespace opensampl_fx;
+    app->selectPadMixerPad(127);
+    app->page.store(3);
+    app->mixerInserts.store(true);
+    app->insertDetail.store(false);
+    app->insertSlot.store(7);
+    button(SurfaceButton::Shift, true);
+    turn(17); // Drive (1) to the first newly supported effect (18).
+    check(app->insertType[127][7].load() == 18, "Pitch Correct is reachable on H16");
+    for (int type = 18; type < padEffectCount; ++type) {
+        check(app->insertType[127][7].load() == type, "every extended effect is selectable with the encoder");
+        check(padArrangerEffect(type) > 0 && padParameterCount(type) == arrangerParameterCount(padArrangerEffect(type)),
+              "extended effects expose their Arranger parameters");
+        int instance = -1;
+        AdvancedControls controls = defaultAdvancedControls(padArrangerEffect(type));
+        if (type == 18) std::copy(opensampl_pitch::defaultControls.begin(), opensampl_pitch::defaultControls.end(), controls.begin());
+        for (int sample = 0; sample < 512; ++sample) {
+            float l = .2f * std::sin(float(sample) * .04f), r = l;
+            check(app->extendedPadFx.process(instance, type, .75f, 1.f, controls, 48000.f, 120.f, 1,
+                true, nullptr, l, r), "allocated and ran the actual shared processor");
+            check(std::isfinite(l) && std::isfinite(r), "effect output stays finite");
+        }
+        app->extendedPadFx.release(instance);
+        if (type + 1 < padEffectCount) turn(1);
+    }
+    turn(23 - (padEffectCount - 1)); // Multiband compressor: 12 editable parameters.
+    button(SurfaceButton::Shift, false);
+    press(SurfaceButton::WheelPush);
+    turn(11);
+    control(SurfaceControl::Fader, 81);
+    check(app->eq6Params[127][7][9].load() == 81.f / 127.f, "parameter 12 uses the extended control storage");
+    juce::Image editor(juce::Image::ARGB, 320, 240, true);
+    juce::Graphics graphics(editor);
+    app->draw(graphics);
+    app->projectNameDraft = "Extended Pad FX";
+    check(app->saveProject(), "save extended pad effect and controls");
+    const auto extendedProject = app->projectCurrentFile;
+    check(app->loadProjectFile(extendedProject), "load extended pad effect project");
+    check(app->insertType[127][7].load() == 23 && app->eq6Params[127][7][9].load() == 81.f / 127.f,
+          "extended insert ID and all parameters persist through save/load");
+    check(app->insertType[0][7].load() == 0, "extended FX remain independent across banks");
+
+    // Exercise the normal hardware pad trigger and complete live render path.
+    check(app->resetEmptyProject(), "prepare an empty project for signal verification");
+    check(app->assignFile(127, file, false), "assign H16 for audio verification");
+    app->master.store(1.f);
+    app->slots[127].gain.store(.2f);
+    app->captureSoundKitPad(app->activePattern.load(), 127);
+    app->page.store(0);
+    app->selectPadMixerPad(127);
+    const int utility = 27;
+    check(padArrangerEffect(utility) == arrangerUtilityEffect, "utility mapping");
+    app->insertType[127][0].store(utility);
+    app->insertAmount[127][0].store(.75f);
+    app->insertMix[127][0].store(1.f);
+    app->eq6Params[127][0][2].store(.5f);
+    const auto renderPad = [&](bool enabled) {
+        app->insertEnabled[127][0].store(enabled);
+        app->capturePadInserts(127);
+        AudioBlock input {}, output {};
+        pad(15, true);
+        app->render(input, output);
+        pad(15, false);
+        double energy = 0;
+        for (auto value : output) energy += std::abs(double(value));
+        press(SurfaceButton::Stop);
+        app->render(input, output);
+        return energy;
+    };
+    AudioBlock initialInput {}, initialOutput {};
+    app->render(initialInput, initialOutput); // acknowledge the reset before the first strike
+    const double dry = renderPad(false), wet = renderPad(true);
+    std::clog << "H16 dry=" << dry << " wet=" << wet << "\n";
+    check(dry > 0 && wet > dry * 1.5, "H16 utility insert changes audible live signal");
+
 }

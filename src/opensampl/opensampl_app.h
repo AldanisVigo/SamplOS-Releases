@@ -7,6 +7,7 @@
 #include "dsp/recorder.h"
 #include "dsp/stereo_frame_queue.h"
 #include "opensampl/arranger_input_fx.h"
+#include "opensampl/pad_extended_fx.h"
 #include "opensampl/shared_fx_dynamics.h"
 #include "opensampl/project_preview_capture.h"
 #include "opensampl/mix_export.h"
@@ -966,6 +967,9 @@ private:
         InsertCoeffs coefficients;
     };
     std::array<std::array<LiveInsertCache, padInsertSlots>, 128> liveInsertCache;
+    opensampl_fx::ExtendedPadFxPool extendedPadFx;
+    std::array<opensampl_fx::ExtendedPadBus,64> extendedPadBuses {};
+    uint64_t activeExtendedPadBuses = 0;
     using InsertKit = std::array<std::array<PadInsertAssignment,padInsertSlots>,128>;
     std::array<std::unique_ptr<InsertKit>,128> sequenceInsertKits {};
     using SoundKit = std::array<PadAssignment,128>;
@@ -1333,6 +1337,7 @@ private:
         // Arranger post-voice dynamics/modulation: voice-owned DSP state.
         // This avoids cross-sequence state leakage on shared pad numbers.
         std::array<int,padInsertSlots> timeFxSlots {[]{std::array<int,padInsertSlots> slots; slots.fill(-1); return slots;}()};
+        bool hasExtendedFx = false;
         uint8_t sequenceInsertMask = 0;
         int timeFxTailFrames = 0;
         bool hasTimeFx = false;

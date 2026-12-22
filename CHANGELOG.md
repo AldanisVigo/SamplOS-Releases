@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Pad Mixer effects.** Added the remaining Arranger Mixer built-in effects to all eight pad insert slots, with their parameters retained in projects.
 - **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so repeat searches can reuse indexed pack, program and sample information.
 - **Project previews.** Automatic beat previews start off when opening Projects. Enable them with K1 or audition the selected beat manually with a pad.
 - **Pad Mixer.** Navigate all eight pad banks (A–H) and mix or edit insert effects on any of the 128 pads.

@@ -1227,6 +1227,8 @@ MUTE outside Arranger opens the mixer for the current sequence. SampleKits and S
 
 In the mute view, tapping a physical pad toggles its mute and SHIFT + pad toggles solo. To select a channel without changing its mute or solo, turn the encoder.
 
+The Pad Mixer includes the Arranger Mixer’s built-in effects, including Pitch Correct, modulation, Tape, Amp Sim, Rotary Speaker, advanced delays, Multiband Comp, and the other utility, filter and dynamics effects. Each pad has independent settings.
+
 Press PAD FX to open the selected pad's eight insert slots. In the insert list, turn the encoder to choose a slot, hold SHIFT and turn to choose an effect, or use +/− to select another pad across the banks. PAD BANK also changes the bank while in inserts. Push the encoder to edit the selected effect and use B1 to return to the insert list, then to the Pad Mixer.
 
 Sample and mixer level controls use a logarithmic taper. On channels with gain above unity, 0 dB is three-quarters up the throw. The top gives about +6 dB, and the bottom silences the channel. Instrument output reaches 0 dB at the top.

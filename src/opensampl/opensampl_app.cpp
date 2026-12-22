@@ -596,7 +596,50 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
                             instance.release();
                         }
                     }
+                    if (opensampl_fx::extendedPadEffect(lastType) && !opensampl_fx::extendedPadEffect(type)) {
+                        for (auto pending = app->activeExtendedPadBuses; pending; pending &= pending - 1) {
+                            auto& bus = app->extendedPadBuses[size_t(__builtin_ctzll(pending))];
+                            if (bus.typed && bus.sequence == sourceId && bus.track == trackId && bus.pad == padId) {
+                                app->extendedPadFx.release(bus.slots[slot].instance);
+                                bus.slots[slot].type = 0;
+                                break;
+                            }
+                        }
+                    }
                     lastType = type;
+                }
+                if (opensampl_fx::extendedPadEffect(type)) {
+                    int busIndex = -1;
+                    for (auto pending = app->activeExtendedPadBuses; pending; pending &= pending - 1) {
+                        const auto i = unsigned(__builtin_ctzll(pending));
+                        const auto& bus = app->extendedPadBuses[i];
+                        if (bus.typed && bus.sequence == sourceId && bus.track == trackId && bus.pad == padId) {
+                            busIndex = int(i); break;
+                        }
+                    }
+                    if (busIndex < 0 && app->activeExtendedPadBuses != ~uint64_t(0)) {
+                        busIndex = int(__builtin_ctzll(~app->activeExtendedPadBuses));
+                        auto& bus = app->extendedPadBuses[size_t(busIndex)];
+                        bus.typed = true; bus.sequence = sourceId; bus.track = trackId; bus.pad = padId;
+                        app->activeExtendedPadBuses |= uint64_t(1) << unsigned(busIndex);
+                    }
+                    if (busIndex >= 0) {
+                        auto& bus = app->extendedPadBuses[size_t(busIndex)];
+                        auto& setting = bus.slots[slot];
+                        if (setting.block != app->instrumentMixerBlock || setting.type != type) {
+                            setting.block = app->instrumentMixerBlock;
+                            setting.type = type;
+                            setting.amount = amountAt(slot); setting.mix = mixAt(slot);
+                            const auto* saved = savedSlot(slot);
+                            for (size_t i = 0; i < setting.controls.size(); ++i)
+                                setting.controls[i] = saved ? saved->eq[i] : app->eq6Params[pad][slot][i].load(std::memory_order_relaxed);
+                        }
+                        bus.block = app->instrumentMixerBlock;
+                        app->extendedPadFx.process(setting.instance, type, setting.amount, setting.mix, setting.controls,
+                            float(audio_rate), app->bpm.load(std::memory_order_relaxed), app->instrumentMixerBlock,
+                            app->playing.load(std::memory_order_relaxed), &app->arrangerSidechainFrame, left, right);
+                    }
+                    continue;
                 }
                 if (type != 11 && type != 12 && type != 13 && type != 14 && type != 15) continue;
                 const float amount = std::clamp(amountAt(slot), 0.0f, 1.0f);
@@ -2396,9 +2439,11 @@ OpenSamplApp::Voice* OpenSamplApp::startVoice(unsigned pad, unsigned velocity, b
         };
     } else voice.sequenceEqGains = {1.0f,1.0f,1.0f};
     voice.sequenceInsertMask = 0;
+    voice.hasExtendedFx = false;
     if (voice.insertKit) {
         for (size_t fx = 0; fx < padInsertSlots; ++fx) {
             const auto& saved = (*voice.insertKit)[pad][fx];
+            if (saved.enabled && opensampl_fx::extendedPadEffect(saved.type)) voice.hasExtendedFx = true;
             if (saved.enabled && ((saved.type >= 1 && saved.type <= 12) ||
                                   (saved.type >= 15 && saved.type <= 17)))
                 voice.sequenceInsertMask |= uint8_t(1u << fx);
@@ -2660,11 +2705,21 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     };
     // A cleared pad must stop legacy voices even when the typed renderer owns output.
     const int clearedPad = clearPadStop.exchange(-1, std::memory_order_acq_rel);
-    if (clearedPad >= 0 && clearedPad < 128)
+    if (clearedPad >= 0 && clearedPad < 128) {
         for (auto& voice : voices) if (voice.pad == unsigned(clearedPad)) voice.active = false;
+        for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+            const auto index = unsigned(__builtin_ctzll(pending));
+            if (extendedPadBuses[index].pad == clearedPad) {
+                extendedPadBuses[index].release(extendedPadFx);
+                activeExtendedPadBuses &= ~(uint64_t(1) << index);
+            }
+        }
+    }
     const bool stoppedThisBlock = silenceMixFxRequested.exchange(false, std::memory_order_acquire);
     if (stoppedThisBlock) {
         mixFxStopped = true;
+        for (auto& bus : extendedPadBuses) if (bus.pad >= 0) bus.release(extendedPadFx);
+        activeExtendedPadBuses = 0;
         if (stopMonitorRequested.exchange(false, std::memory_order_acq_rel)) stopMonitorUntilActivity = true;
         opensampl_knob_fx::reset(knobFxMaster);
         opensampl_knob_fx::reset(knobFxPads);
@@ -2785,10 +2840,19 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             mixFxStopped = false;
         }
         snapshotChannelInserts();
+        ++instrumentMixerBlock;
+        for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+            const auto index = unsigned(__builtin_ctzll(pending));
+            auto& bus = extendedPadBuses[index];
+            if (!bus.typed || bus.block + 1 < instrumentMixerBlock) {
+                bus.release(extendedPadFx);
+                activeExtendedPadBuses &= ~(uint64_t(1) << index);
+            }
+        }
         recordStage(1, 0); // typed setup / channel snapshots
         const float effectTempo = float(bpm.load(std::memory_order_relaxed));
         for (auto& chain : arrangerChannelFx) chain.tempo = effectTempo;
-        arrangerSidechainSources = 0;
+        arrangerSidechainSources = extendedPadFx.hasSidechain() ? ~uint32_t(0) : 0;
         arrangerSidechainFrame.fill(0.f);
         for (auto& chain : arrangerChannelFx) {
             chain.updateEqCoefficients(float(audio_rate));
@@ -3254,9 +3318,10 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         float amount, wet;
         const InsertCoeffs* prepared;
         std::array<float, 3> timeExtras;
+        opensampl_fx::AdvancedControls advanced {};
         opensampl_input_fx::ExternalFrameInsert plugin;
     };
-    std::array<uint8_t, 128> voiceInsertMask{}, postInsertMask{};
+    std::array<uint8_t, 128> voiceInsertMask{}, postInsertMask{}, extendedPadMask{};
     std::array<bool, 128> postAdvancesInSilence {};
     std::array<uint8_t, 128> externalPadMask {};
     std::array<std::array<VoiceInsertSnapshot, padInsertSlots>, 128> voiceInsertSnapshot;
@@ -3277,8 +3342,13 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 postInsertMask[pad] |= uint8_t(1u << fx);
                 if (state.type != 11 && state.type != 15) postAdvancesInSilence[pad] = true;
             } else if (state.type >= 1 && state.type <= 10) voiceInsertMask[pad] |= uint8_t(1u << fx);
+            else if (opensampl_fx::extendedPadEffect(state.type)) {
+                extendedPadMask[pad] |= uint8_t(1u << fx);
+                for (size_t i = 0; i < state.advanced.size(); ++i)
+                    state.advanced[i] = eq6Params[pad][fx][i].load(std::memory_order_relaxed);
+            }
             const int type = state.type;
-            if (type < 4 || (type > 6 && type < 10) || type > 15) continue;
+            if (type < 4 || (type > 6 && type < 10) || (type > 15 && type != 17)) continue;
             PadInsertAssignment key;
             key.type = type;
             key.amount = state.amount;
@@ -3314,6 +3384,27 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         }
     }
 
+    const auto refreshExtendedBus = [&](auto& bus, const InsertKit* kit) {
+        const auto pad = size_t(bus.pad);
+        bus.tailLength = int(audio_rate / 20);
+        for (size_t fx = 0; fx < bus.slots.size(); ++fx) {
+            auto& setting = bus.slots[fx];
+            const auto* saved = kit ? &(*kit)[pad][fx] : nullptr;
+            const auto& live = voiceInsertSnapshot[pad][fx];
+            setting.type = saved ? (saved->enabled ? saved->type : 0) :
+                (extendedPadMask[pad] & (1u << fx) ? live.type : 0);
+            if (!opensampl_fx::extendedPadEffect(setting.type)) {
+                setting.type = 0;
+                extendedPadFx.release(setting.instance);
+                continue;
+            }
+            setting.amount = saved ? saved->amount : live.amount;
+            setting.mix = saved ? saved->mix : live.wet;
+            if (saved) std::copy_n(saved->eq.begin(), setting.controls.size(), setting.controls.begin());
+            else setting.controls = live.advanced;
+            bus.tailLength = std::max(bus.tailLength, opensampl_fx::extendedPadTailFrames(setting.type, float(audio_rate)));
+        }
+    };
     // Checkpoint 160: compact, allocation-free per-pad voice controls.
     // Capture once per callback rather than reloading atomics for each voice
     // on every output frame. Reciprocals avoid per-voice divisions.
@@ -3410,6 +3501,20 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     }
     snapshotChannelInserts();
     ++instrumentMixerBlock;
+    for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+        const auto i = unsigned(__builtin_ctzll(pending));
+        if (extendedPadBuses[i].typed) {
+            extendedPadBuses[i].release(extendedPadFx);
+            activeExtendedPadBuses &= ~(uint64_t(1) << i);
+        }
+    }
+    for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+        auto& bus = extendedPadBuses[size_t(__builtin_ctzll(pending))];
+        const auto kit = bus.saved && bus.sequence >= 0 && bus.sequence < 128
+            ? std::atomic_load(&playbackInsertKits[size_t(bus.sequence)]) : nullptr;
+        refreshExtendedBus(bus, kit.get());
+        bus.block = instrumentMixerBlock;
+    }
     const bool followMidiClock = midiClockEnabled.load(std::memory_order_acquire) && !exportForBlock;
     const auto clockSample = followMidiClock ? midiClock.read() : opensampl_midi_link::ClockSnapshot{};
     const auto syncTempo = clockSample.renderTempo(blockTime, midiRenderTick.load(std::memory_order_relaxed));
@@ -3471,6 +3576,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     for (auto& chain : arrangerChannelFx) chain.tempo = effectTempo;
     if (processInputFx) arrangerInputFx.updateEqCoefficients(float(audio_rate));
     arrangerSidechainSources = processInputFx ? arrangerInputFx.sidechainSources : 0;
+    if (extendedPadFx.hasSidechain()) arrangerSidechainSources |= ~uint32_t(0);
     if (processLooper) arrangerSidechainSources |= looperFx.sidechainSources | looperInputFx.sidechainSources;
     arrangerSidechainFrame.fill(0.f);
     if (!mixFxStopped || processLooper) {
@@ -5164,7 +5270,40 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             float channelR = voiceR * muteGroupGain * (1.0f + std::min(0.0f, pan));
             blockPeakL[pad] = std::max(blockPeakL[pad], std::abs(channelL));
             blockPeakR[pad] = std::max(blockPeakR[pad], std::abs(channelR));
-            if (routed) {
+            bool extendedBus = false;
+            if (voice.insertKit ? voice.hasExtendedFx : extendedPadMask[pad] != 0) {
+                const int source = voice.insertKit ? voice.soundSequence : -1;
+                const int track = routed ? voice.arrangerTrack : -1;
+                int busIndex = -1;
+                for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+                    const auto index = unsigned(__builtin_ctzll(pending));
+                    const auto& bus = extendedPadBuses[index];
+                    if (bus.sequence == source && bus.track == track && bus.pad == int(pad)) {
+                        busIndex = int(index); break;
+                    }
+                }
+                if (busIndex < 0 && activeExtendedPadBuses != ~uint64_t(0)) {
+                    busIndex = int(__builtin_ctzll(~activeExtendedPadBuses));
+                    auto& bus = extendedPadBuses[size_t(busIndex)];
+                    bus.sequence = source; bus.track = track; bus.pad = int(pad); bus.saved = bool(voice.insertKit);
+                    activeExtendedPadBuses |= uint64_t(1) << unsigned(busIndex);
+                }
+                if (busIndex >= 0) {
+                    auto& bus = extendedPadBuses[size_t(busIndex)];
+                    if (bus.block != instrumentMixerBlock) {
+                        bus.block = instrumentMixerBlock;
+                        refreshExtendedBus(bus, voice.insertKit.get());
+                    }
+                    const float envelope = routed && !voice.hasTimeFx ? clipEnvelope : 1.f;
+                    bus.left += channelL * envelope;
+                    bus.right += channelR * envelope;
+                    bus.tail = bus.tailLength;
+                    extendedBus = true;
+                }
+            }
+            if (extendedBus) {
+                voice.lastLeft = voice.lastRight = 0.f;
+            } else if (routed) {
                 if (duckActive) {
                     if (int(pad) == duckSource)
                         duckPeak = std::max(duckPeak, std::max(std::abs(channelL), std::abs(channelR)));
@@ -5211,6 +5350,46 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                 speed *= std::exp2(double(modulation) / 12.);
             if (voice.nativeKeygroup) speed *= voice.keygroupBend;
             voice.position += voice.reverse ? -speed : speed;
+        }
+        // New effects process the summed pad signal once per output frame and
+        // retain their independent histories through overlapping pad strikes.
+        for (auto pending = activeExtendedPadBuses; pending; pending &= pending - 1) {
+            const auto index = unsigned(__builtin_ctzll(pending));
+            auto& bus = extendedPadBuses[index];
+            if (mixFxStopped || bus.tail <= 0) {
+                bus.release(extendedPadFx);
+                activeExtendedPadBuses &= ~(uint64_t(1) << index);
+                continue;
+            }
+            float l = std::exchange(bus.left, 0.f), r = std::exchange(bus.right, 0.f);
+            bus.process(extendedPadFx, float(audio_rate), effectTempo, instrumentMixerBlock, transportPlaying,
+                &arrangerSidechainFrame, l, r);
+            --bus.tail;
+            const auto pad = unsigned(bus.pad);
+            if (bus.track >= 0) {
+                if (duckActive) {
+                    if (int(pad) == duckSource) duckPeak = std::max(duckPeak, std::max(std::abs(l), std::abs(r)));
+                    else if (duckTarget(pad)) duckAndColor(l, r);
+                }
+                const auto track = size_t(bus.track);
+                const int target = knobFxPadSlot[pad];
+                if (target >= 0) {
+                    auto& targetBus = knobFxTrackBus[track][size_t(target)];
+                    targetBus.l += l; targetBus.r += r;
+                    touchedKnobTracks |= uint32_t(1) << track;
+                    if (knobPadCanTail[size_t(target)]) knobFxTrackTail[track][size_t(target)] = 2 * audio_rate;
+                } else {
+                    const float gain = arrangerGain[track].load(std::memory_order_relaxed);
+                    const float pan = arrangerPan[track].load(std::memory_order_relaxed);
+                    addClipBus(track, l * gain * std::min(1.f, 1.f - pan), r * gain * std::min(1.f, 1.f + pan));
+                }
+            } else {
+                markPad(activePadMask, pad);
+                if (bus.saved) {
+                    hasProcessedSequencePads = true;
+                    processedSequencePadL[pad] += l; processedSequencePadR[pad] += r;
+                } else { padMixL[pad] += l; padMixR[pad] += r; }
+            }
         }
         ++sampleLfoFrame;
         sampleLfoBeats += lfoBeatsPerFrame;
@@ -6355,7 +6534,7 @@ void OpenSamplApp::changeParameter(int delta) {
                     if (shiftHeld.load()) setPadInsertParameter(unsigned(pad), unsigned(slot), 1, float(delta) * .01f, true);
                     return;
                 }
-                const int count = opensampl_fx::parameterCount(type);
+                const int count = opensampl_fx::padParameterCount(type);
                 if (shiftHeld.load())
                     setPadInsertParameter(unsigned(pad), unsigned(slot),
                                           std::clamp(insertParameter.load(), 0, count - 1), float(delta) * .01f, true);
@@ -6366,9 +6545,25 @@ void OpenSamplApp::changeParameter(int delta) {
                 }
             } else if (shiftHeld.load()) {
                 auto& type = insertType[size_t(pad)][size_t(slot)];
-                type.store(externalKnobFx.stepInsert(type.load(), delta, 18));
+                const int previousType = type.load();
+                type.store(externalKnobFx.stepInsert(previousType, delta, opensampl_fx::padEffectCount));
                 const int selectedType = type.load();
                 insertPresetIndex[size_t(pad)][size_t(slot)].store(-1);
+                if (opensampl_fx::extendedPadEffect(selectedType)) {
+                    const int effect = opensampl_fx::padArrangerEffect(selectedType);
+                    auto& amount = insertAmount[size_t(pad)][size_t(slot)];
+                    auto& mix = insertMix[size_t(pad)][size_t(slot)];
+                    auto& params = eq6Params[size_t(pad)][size_t(slot)];
+                    initializeAdvancedInsert(opensampl_fx::padArrangerEffect(previousType), effect, amount, mix, params.data());
+                    if (effect == opensampl_fx::arrangerPitchEffect) {
+                        amount.store(.75f); mix.store(1.f);
+                        for (size_t i = 0; i < opensampl_pitch::defaultControls.size(); ++i)
+                            params[i].store(opensampl_pitch::defaultControls[i]);
+                    }
+                    insertEnabled[size_t(pad)][size_t(slot)].store(true);
+                    capturePadInserts(unsigned(pad));
+                    return;
+                }
                 // A new insert must not inherit a previous slot's dry mix.
                 const auto& defaults = factoryPreset(selectedType, 0);
                 insertMix[size_t(pad)][size_t(slot)].store(selectedType == 11 || opensampl_knob_fx::externalInsertType(selectedType) ? 1.f : defaults.mix);
@@ -6589,8 +6784,10 @@ void OpenSamplApp::publishSequenceSoundKit(int sequence) {
     std::atomic_store(&playbackSoundKits[size_t(sequence)], std::move(snapshot));
     std::shared_ptr<const InsertKit> inserts;
     if (auto& kit = sequenceInsertKits[size_t(sequence)]) {
-        for (auto& pad : *kit) for (auto& insert : pad)
-            if (insert.enabled && !insert.prepared) prepareSavedPadInsert(insert);
+        for (auto& pad : *kit) for (auto& insert : pad) {
+            if (opensampl_fx::extendedPadEffect(insert.type)) extendedPadFx.prepare(insert.type, float(audio_rate));
+            else if (insert.enabled && !insert.prepared) prepareSavedPadInsert(insert);
+        }
         inserts = std::make_shared<const InsertKit>(*kit);
     }
     std::atomic_store(&playbackInsertKits[size_t(sequence)], std::move(inserts));
@@ -6765,8 +6962,10 @@ void OpenSamplApp::captureSoundKitPad(int sequence, unsigned pad, bool publish) 
 
 void OpenSamplApp::setPadInsertParameter(unsigned pad, unsigned slot, int parameter, float value, bool relative) {
     const int type = insertType[pad][slot].load();
+    if (parameter < 0 || parameter >= opensampl_fx::padParameterCount(type)) return;
     auto& target = type == 15 ? eq6Params[pad][slot][size_t(parameter)] :
         parameter == 0 ? insertAmount[pad][slot] : parameter == 1 ? insertMix[pad][slot] :
+        opensampl_fx::extendedPadEffect(type) ? eq6Params[pad][slot][size_t(parameter - 2)] :
         insertExtra[pad][slot][size_t(parameter - 2)];
     const float old = target.load();
     const float next = std::clamp(relative ? old + value : value, 0.f, 1.f);
@@ -6790,6 +6989,7 @@ void OpenSamplApp::capturePadInserts(unsigned pad) {
         for (size_t p = 0; p < dest.extra.size(); ++p) dest.extra[p] = insertExtra[pad][fx][p].load();
         for (size_t p = 0; p < dest.eq.size(); ++p) dest.eq[p] = eq6Params[pad][fx][p].load();
         prepareSavedPadInsert(dest);
+        if (opensampl_fx::extendedPadEffect(dest.type)) extendedPadFx.prepare(dest.type, float(audio_rate));
     }
     std::atomic_store(&playbackInsertKits[sequence], std::make_shared<const InsertKit>(*kit));
 }
@@ -11143,7 +11343,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             const size_t slot = size_t(std::clamp(insertSlot.load(), 0, padInsertSlots - 1));
             const int type = insertType[pad][slot].load();
             const int index = opensampl_knob_fx::externalInsertType(type) ? 1 :
-                std::clamp(insertParameter.load(), 0, opensampl_fx::parameterCount(type) - 1);
+                std::clamp(insertParameter.load(), 0, opensampl_fx::padParameterCount(type) - 1);
             setPadInsertParameter(unsigned(pad), unsigned(slot), index, position, false);
         } else if (!mixerInserts.load()) {
             const size_t pad = size_t(std::clamp(selectedPad.load(), 0, 127));
@@ -11182,6 +11382,11 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         const size_t slot=size_t(std::clamp(insertSlot.load(),0,padInsertSlots-1));
         const int raw = insertType[pad][slot].load();
         if (opensampl_knob_fx::externalInsertType(raw)) return;
+        if (opensampl_fx::extendedPadEffect(raw)) {
+            const int selected = std::clamp(insertParameter.load(), 0, opensampl_fx::padParameterCount(raw) - 1);
+            setPadInsertParameter(unsigned(pad), unsigned(slot), selected, float(event.input.value) / 127.f, false);
+            return;
+        }
         const int type=std::clamp(raw,0,17);
         const int preset=std::clamp(int(event.input.value)*(type==15 ? 8 : 4)/128,0,type==15 ? 7 : 3);
         if (insertPresetIndex[pad][slot].load()!=preset) {
@@ -13237,6 +13442,13 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
             const size_t slot = size_t(std::clamp(insertSlot.load(), 0, padInsertSlots - 1));
             const int type = insertType[pad][slot].load();
             const auto canonical = opensampl_fx::Effect(type);
+            if (opensampl_fx::extendedPadEffect(type)) {
+                drawingTab = 3;
+                drawingLayout = DisplayLayout::Main;
+                drawPage(g, fromStudio);
+                displayLayout.store(DisplayLayout::Main, std::memory_order_release);
+                return;
+            }
             for (int i = 1; i <= 9; ++i)
                 if (opensampl_fx::arrangerCanonicalEffect(i) == canonical) { artworkType = i; break; }
             if (canonical == opensampl_fx::Effect::LowPass) artworkType = opensampl_fx::padLowPassPanel;
@@ -13249,14 +13461,14 @@ void OpenSamplApp::drawContent(juce::Graphics& g) {
             readout.padFilter = true;
             readout.filterMix = insertMix[pad][slot].load();
             if (artworkType == 1) readout.frequencyOverride = 30.f * std::pow(250.f, depth);
-            const int count = opensampl_fx::parameterCount(type);
+            const int count = opensampl_fx::padParameterCount(type);
             selected = std::clamp(insertParameter.load(), 0, count - 1);
             const int first = selected / 3 * 3;
             for (int i = 0; i < 3 && first + i < count; ++i) {
                 const int param = first + i;
                 const float value = param == 0 ? depth : param == 1 ? insertMix[pad][slot].load()
                     : insertExtra[pad][slot][size_t(param - 2)].load();
-                dials[size_t(i)] = {opensampl_fx::parameterLabel(type, param), fxParameterDisplay(type, param, value), value};
+                dials[size_t(i)] = {opensampl_fx::padParameterLabel(type, param), fxParameterDisplay(type, param, value), value};
             }
         }
         if (artworkType == 6) {
@@ -14320,7 +14532,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     }
                     const int band=selected==18 ? 0 : selected==19 ? 5 : selected/3;
                     const float v=parameters[size_t(selected)].load();
-                    text("B"+juce::String(band+1)+" "+opensampl_fx::parameterLabel(type,selected)+": "+fxParameterDisplay(type,selected,v),20,181,284,15,11,bandColors[band],juce::Justification::centred);
+                    text("B"+juce::String(band+1)+" "+opensampl_fx::padParameterLabel(type,selected)+": "+fxParameterDisplay(type,selected,v),20,181,284,15,11,bandColors[band],juce::Justification::centred);
                     text("WHEEL: PARAM   SHIFT+WHEEL: VALUE",20,197,284,12,9,fg,juce::Justification::centred);
     };
     // One editor surface for Pad and Arranger inserts. Never draw the slot list
@@ -14491,10 +14703,9 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     } else if (pg == 3) {
         const bool inserts = mixerInserts.load();
         const int fxSlot = std::clamp(insertSlot.load(), 0, padInsertSlots - 1);
-        const auto& fxNames = opensampl_fx::effectNames;
         const int fxType = insertType[size_t(pad)][size_t(fxSlot)].load();
         const juce::String name = opensampl_knob_fx::externalInsertType(fxType) ? externalKnobFx.insertName(fxType) :
-            juce::String(fxNames[std::clamp(fxType, 0, 17)]);
+            juce::String(opensampl_fx::padEffectName(fxType));
         const bool padChannels = !fromStudio && !arrangerMixerOpen.load();
         text(inserts ? (insertDetail.load() ? name + " PARAMETERS" : "INSERT EFFECTS") :
              (padChannels ? "PAD MIXER" : "MIXER"), 10, 29, 205, 15, 11, fg);
@@ -14713,7 +14924,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             controls[0] = type == 15 ? "K1 FREQ" : type == 11 ? "K1 CEILING" : "K1 AMOUNT";
             controls[1] = type == 15 ? "K2 GAIN" : "K2 MIX";
             if (type == 15) shifted[1] = "S: MIX";
-            controls[2] = "K3 PRESET";
+            controls[2] = opensampl_fx::extendedPadEffect(type) ? "K3 PARAM" : "K3 PRESET";
             if (opensampl_knob_fx::externalInsertType(type)) {
                 controls[0] = controls[2] = "";
                 controls[1] = "K2 MIX";
@@ -16368,7 +16579,6 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
             // The hardware legend above the channels already shows these mappings.
         } else if (inserts) {
             const int slotIndex = std::clamp(insertSlot.load(), 0, padInsertSlots - 1);
-            const auto& types = opensampl_fx::effectNames;
             if (insertDetail.load()) {
                 const int raw = insertType[size_t(pad)][size_t(slotIndex)].load();
                 if (opensampl_knob_fx::externalInsertType(raw)) {
@@ -16383,8 +16593,37 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     }
                     return;
                 }
+                if (opensampl_fx::extendedPadEffect(raw)) {
+                    const int effect = opensampl_fx::padArrangerEffect(raw);
+                    const auto value = [&](int param) {
+                        return param == 0 ? insertAmount[size_t(pad)][size_t(slotIndex)].load() :
+                            param == 1 ? insertMix[size_t(pad)][size_t(slotIndex)].load() :
+                            eq6Params[size_t(pad)][size_t(slotIndex)][size_t(param - 2)].load();
+                    };
+                    const int count = opensampl_fx::padParameterCount(raw);
+                    const int selected = std::clamp(insertParameter.load(), 0, count - 1);
+                    const auto theme = opensampl_popup::accent;
+                    drawInsertEditorFrame(theme);
+                    text(opensampl_fx::padEffectName(raw), 21, 80, 270, 24, 15, fg);
+                    text(insertEnabled[size_t(pad)][size_t(slotIndex)].load() ? "ACTIVE" : "BYPASS", 21, 113, 270, 16, 10, theme);
+                    drawInsertParameterBank(count, selected, theme, value,
+                        [&](int param) { return juce::String(opensampl_fx::padParameterLabel(raw, param)); },
+                        [&](int param, float v) -> juce::String {
+                            if (effect == opensampl_fx::arrangerPitchEffect) {
+                                using namespace opensampl_pitch;
+                                static constexpr const char* keys[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+                                if (param == 2) return keys[key(v)];
+                                if (param == 3) return scaleDefinition(v).name;
+                                if (param == 4) return juce::String(speedMs(v), 1) + " ms";
+                                if (param == 5) return juce::String(formantSemitones(v), 1) + " st";
+                            }
+                            return advancedValueLabel(effect, param, v, opensampl_fx::isAdvancedDelay(effect) && value(3) >= .5f);
+                        }, 44);
+                    text("TURN PARAM  /  SHIFT+TURN VALUE  /  B1 BACK", 13, 217, 294, 10, 9, dim);
+                    return;
+                }
                 const int type = std::clamp(raw, 0, 17);
-                const int count = opensampl_fx::parameterCount(type);
+                const int count = opensampl_fx::padParameterCount(type);
                 const int selected = std::clamp(insertParameter.load(),0,count-1);
                 const int presetIndex=insertPresetIndex[size_t(pad)][size_t(slotIndex)].load();
                 const juce::String presetLabel=presetIndex>=0 ? (type==15 ? eq6PresetName(presetIndex) : factoryPreset(type,presetIndex).name) : "CUSTOM";
@@ -16404,7 +16643,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                         compressorInputDb[size_t(pad)][size_t(slotIndex)].load()-100.f,
                         compressorOutputDb[size_t(pad)][size_t(slotIndex)].load()-100.f,
                         compressorReductionDb[size_t(pad)][size_t(slotIndex)].load(), theme,
-                        juce::String(opensampl_fx::parameterLabel(type,selected))+": "+fxParameterDisplay(type,selected,v));
+                        juce::String(opensampl_fx::padParameterLabel(type,selected))+": "+fxParameterDisplay(type,selected,v));
                 } else {
                     const auto& amount = insertAmount[size_t(pad)][size_t(slotIndex)];
                     const auto& mix = insertMix[size_t(pad)][size_t(slotIndex)];
@@ -16424,7 +16663,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                             return i==0 ? amount.load() : i==1 ? mix.load() :
                                 insertExtra[size_t(pad)][size_t(slotIndex)][size_t(i-2)].load();
                         },
-                        [&](int i) { return juce::String(opensampl_fx::parameterLabel(type,i)); },
+                        [&](int i) { return juce::String(opensampl_fx::padParameterLabel(type,i)); },
                         [&](int i, float value) { return fxParameterDisplay(type,i,value); }, panelDrawn ? 60 : 44);
                     if (type == 11) {
                         const float reduction = std::clamp(padLimiterReduction.load(), 0.f, .999f);
@@ -16439,7 +16678,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                     const int y = 81 + i * 27;
                     const int type = insertType[size_t(pad)][size_t(slotIndex / 4 * 4 + i)].load();
                     const juce::String name = opensampl_knob_fx::externalInsertType(type) ? externalKnobFx.insertName(type) :
-                        juce::String(types[std::clamp(type, 0, 17)]);
+                        juce::String(opensampl_fx::padEffectName(type));
                     const bool on = insertEnabled[size_t(pad)][size_t(slotIndex / 4 * 4 + i)].load() && type != 0;
                     box(12, y, 296, 24, panel, i + slotIndex / 4 * 4 == slotIndex);
                     text(juce::String(i + slotIndex / 4 * 4 + 1) + "   " + name, 21, y+2, 227, 20, 13, i==slotIndex ? accent : fg);
@@ -18100,15 +18339,56 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
         float tempo = 120.f;
     };
     auto knobPreview = knobTakes->empty() ? nullptr : std::make_unique<PreviewKnobFx>();
-    if (knobPreview) {
-        knobPreview->tempo = float(tempo);
-        mixer.setSourceDrumPadBusProcessorWhileStopped([](void* context, int, int track, int pad, float& l, float& r) {
+    if (knobPreview) knobPreview->tempo = float(tempo);
+    struct PreviewPadEffects {
+        std::array<std::shared_ptr<const InsertKit>,128> kits {};
+        std::map<std::tuple<int,int,int>, opensampl_fx::ExtendedPadBus> buses;
+        opensampl_fx::ExtendedPadFxPool pool;
+        PreviewKnobFx* knobs;
+        PreviewSidechain& sidechain;
+        int fallback;
+        float tempo;
+        uint64_t block = 1;
+    } padPreview {{}, {}, {}, knobPreview.get(), previewSidechain, activePattern.load(), float(tempo)};
+    bool hasPadPreviewFx = false;
+    for (size_t seq = 0; seq < padPreview.kits.size(); ++seq) {
+        const auto kit = std::atomic_load(&playbackInsertKits[seq]);
+        if (!kit) continue;
+        const bool extended = std::any_of(kit->begin(), kit->end(), [](const auto& pad) {
+            return std::any_of(pad.begin(), pad.end(), [](const auto& fx) {
+                return fx.enabled && opensampl_fx::extendedPadEffect(fx.type) && fx.mix > 0.f;
+            });
+        });
+        if (extended) { padPreview.kits[seq] = kit; hasPadPreviewFx = true; }
+    }
+    if (knobPreview || hasPadPreviewFx) {
+        mixer.setSourceDrumPadBusProcessorWhileStopped([](void* context, int source, int track, int pad, float& l, float& r) {
             if (pad < 0 || pad >= kfx::master || track < 0 || track >= arrangerTrackCount) return;
-            auto& state = *static_cast<PreviewKnobFx*>(context);
-            for (size_t i = 0; i < state.settings.size(); ++i)
-                if (state.settings[i].target == pad && state.settings[i].effect != kfx::Off)
-                    kfx::process(state.settings[i], state.pads[size_t(track)][i], l, r, audio_rate, state.tempo);
-        }, knobPreview.get());
+            auto& state = *static_cast<PreviewPadEffects*>(context);
+            const int sequence = source >= 0 && source < 128 ? source : state.fallback;
+            const auto& kit = state.kits[size_t(sequence)];
+            if (kit) {
+                auto& bus = state.buses[{sequence, track, pad}];
+                if (bus.pad < 0) {
+                    bus.pad = pad;
+                    for (size_t i = 0; i < bus.slots.size(); ++i) {
+                        const auto& saved = (*kit)[size_t(pad)][i];
+                        if (!saved.enabled || !opensampl_fx::extendedPadEffect(saved.type) || saved.mix <= 0.f) continue;
+                        auto& slot = bus.slots[i];
+                        slot.type = saved.type; slot.amount = saved.amount; slot.mix = saved.mix;
+                        std::copy_n(saved.eq.begin(), slot.controls.size(), slot.controls.begin());
+                        state.pool.prepare(slot.type, float(audio_rate), true);
+                    }
+                    if (state.pool.hasSidechain()) state.sidechain.sources |= ~uint32_t(0);
+                }
+                bus.block = state.block;
+                bus.process(state.pool, float(audio_rate), state.tempo, state.block, true, &state.sidechain.frame, l, r);
+                state.pool.prepareRequested(float(audio_rate));
+            }
+            if (auto* knobs = state.knobs) for (size_t i = 0; i < knobs->settings.size(); ++i)
+                if (knobs->settings[i].target == pad && knobs->settings[i].effect != kfx::Off)
+                    kfx::process(knobs->settings[i], knobs->pads[size_t(track)][i], l, r, audio_rate, knobs->tempo);
+        }, &padPreview);
     }
     // Main Volume is a listening control and is applied when the WAV is auditioned.
     const float gain = arrangerMasterGain.load();
@@ -18130,6 +18410,13 @@ bool OpenSamplApp::renderProjectPreview(const juce::File& projectFile) {
         const int count=int(std::min<int64_t>(block,frames-offset));
         if (knobPreview) knobPreview->settings = kfx::at(*knobTakes,
             int64_t(double(offset) * tempo * opensampl_arrangement::ticksPerBeat / (60.0 * audio_rate)));
+        ++padPreview.block;
+        for (auto it = padPreview.buses.begin(); it != padPreview.buses.end();) {
+            if (it->second.block + 1 < padPreview.block) {
+                it->second.release(padPreview.pool);
+                it = padPreview.buses.erase(it);
+            } else ++it;
+        }
         mixer.render(arrangement,offset,count,tempo,samples.data());
         for(int i=0;i<count;++i) {
             float l=samples[size_t(i)*2],r=samples[size_t(i)*2+1];
@@ -19405,7 +19692,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         for (auto& pad : loadedInserts) for (size_t slot = 0; slot < 4; ++slot) {
             auto& fx = pad[slot];
             if (!(in >> fx.enabled >> fx.type >> fx.amount >> fx.mix >> fx.preset) ||
-                (fx.enabled != 0 && fx.enabled != 1) || fx.type < 0 || (fx.type > 17 && !opensampl_knob_fx::externalInsertType(fx.type)) ||
+                (fx.enabled != 0 && fx.enabled != 1) || fx.type < 0 || (fx.type >= opensampl_fx::padEffectCount && !opensampl_knob_fx::externalInsertType(fx.type)) ||
                 !std::isfinite(fx.amount) || fx.amount < 0 || fx.amount > 1 ||
                 !std::isfinite(fx.mix) || fx.mix < 0 || fx.mix > 1 ||
                 fx.preset < -1 || fx.preset > 7) return false;
@@ -19595,7 +19882,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 auto& fx = pad[slot];
                 int enabled=0;
                 if (!(in >> enabled >> fx.type >> fx.amount >> fx.mix >> fx.preset) ||
-                    (enabled!=0 && enabled!=1) || fx.type<0 || (fx.type>17 && !opensampl_knob_fx::externalInsertType(fx.type)) ||
+                    (enabled!=0 && enabled!=1) || fx.type<0 || (fx.type>=opensampl_fx::padEffectCount && !opensampl_knob_fx::externalInsertType(fx.type)) ||
                     fx.preset< -1 || fx.preset>7 ||
                     !std::isfinite(fx.amount) || fx.amount<0 || fx.amount>1 ||
                     !std::isfinite(fx.mix) || fx.mix<0 || fx.mix>1) return false;
@@ -19757,7 +20044,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             if (sequence >= loadedInsertKits.size() || !loadedInsertKits[sequence] ||
                 !(in >> pad >> slot >> enabled >> fx.type >> fx.amount >> fx.mix >> fx.preset) ||
                 pad >= 128 || slot < 4 || slot >= padInsertSlots || (enabled != 0 && enabled != 1) ||
-                fx.type < 1 || (fx.type > 17 && !opensampl_knob_fx::externalInsertType(fx.type)) || fx.preset < -1 || fx.preset > 7 ||
+                fx.type < 1 || (fx.type >= opensampl_fx::padEffectCount && !opensampl_knob_fx::externalInsertType(fx.type)) || fx.preset < -1 || fx.preset > 7 ||
                 !valid(fx.amount) || !valid(fx.mix)) return false;
             auto& destination = (*loadedInsertKits[sequence])[pad][slot];
             if (destination.type) return false;
@@ -21207,6 +21494,10 @@ void OpenSamplApp::service(Hardware& hardware) {
     serviceProjectRecovery();
     sampleMainStatus(hardware.platform);
     prepareInstrumentMixers();
+    {
+        std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
+        extendedPadFx.prepareRequested(float(audio_rate));
+    }
     opensampl_knob_fx::ExternalFx::RackTypes externalTypes {};
     for (size_t track = 0; track < opensampl_knob_fx::ExternalFx::trackCount; ++track)
         for (size_t slot = 0; slot < externalTypes[track].size(); ++slot) {
