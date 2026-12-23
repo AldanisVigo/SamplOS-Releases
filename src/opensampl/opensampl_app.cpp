@@ -16092,8 +16092,12 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
                            float(top), 1.0f, float(visibleRows * cellH));
             }
         }
+        // The SEQ ONLY | S+PLAY label previously overlapped the QUANT button.
+        // Move it to the right of the QUANT button (which is positioned at 215).
+        // A 10‑pixel margin keeps the two labels separate.
+        const int seqX = 215 + 10; // 215 is right edge of QUANT button; +10 margin
         if (!fromStudio) text(sequenceArrangerMonitoring() ? "SEQ + ARR  |  S+PLAY" : "SEQ ONLY  |  S+PLAY",
-             9,214,160,11,9,sequenceArrangerMonitoring() ? accent : dim);
+             seqX, 214, 160, 11, 9, sequenceArrangerMonitoring() ? accent : dim);
         text("FADER " + juce::String(gridVisibleRows.load()) + " ROWS | Z 1/" + juce::String(256/gridZoom.load()),
              172,214,139,11,8,dim,juce::Justification::centredRight);
     } else if (pg == 3) {
