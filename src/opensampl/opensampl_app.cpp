@@ -12372,6 +12372,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
                 !std::atomic_load(&sequenceInstruments[size_t(sequence)]);
             if (mainSampleRecorder) {
                 mainSampleRecordPad = -1;
+                mainSampleRecordSlices.clear();
                 rollingBank = activeBank.load();
                 rollingSequence = sequence;
             }
@@ -16819,12 +16820,14 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     } else if (pg == 6) {
         box(9,69,302,121,panel);
         const int state=captureState.load();
-        text(state==1?"RECORDING INPUT":state==0?"READY TO SAMPLE":"PROCESSING TAKE",18,80,284,32,17,state==1?juce::Colour(0xffed5754):fg);
+        const bool recordingPad = state == 1 && mainSampleRecorder && mainSampleRecordPad >= 0;
+        text(recordingPad ? "RECORDING PAD " + juce::String(mainSampleRecordPad % 16 + 1) :
+             state==1?"RECORDING INPUT":state==0?"READY TO SAMPLE":"PROCESSING TAKE",18,80,284,32,17,state==1?juce::Colour(0xffed5754):fg);
         text(juce::String(double(capturedFrames.load())/double(audio_rate),1)+" SEC",18,123,284,34,25,accent);
         text(mainSampleRecorder
-                 ? (state == 0 ? "TAP PAD TO RECORD  |  B1 CANCEL"
+                 ? (state == 0 ? "TAP A PAD TO START  |  B1 CANCEL"
                                : state == 1 ? (mainSampleRecordPad >= 0
-                                    ? "TAP PAD " + juce::String(mainSampleRecordPad % 16 + 1) + " AGAIN OR PRESS STOP"
+                                    ? juce::String("TAP ANOTHER TO CHOP  |  SAME PAD OR STOP")
                                     : juce::String("PUSH WHEEL, STOP OR SAMPLE REC"))
                                     : juce::String("PREPARING PAD ASSIGNMENT"))
                  : "PUSH WHEEL: START / STOP",18,169,284,16,11,dim);

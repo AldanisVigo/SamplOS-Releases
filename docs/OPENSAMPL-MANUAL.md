@@ -198,7 +198,7 @@ Use **SAMPLE REC on Main** to capture audio you want to play from a pad. Use **S
 3. Play the source and check the IN meter before arming a take. From other screens, **SHIFT + SAMPLE** opens the same source picker.
 
 ### Built-in mic and rear line inputs
-For the onboard microphone, choose **Built-in Mic**. Speak or play near the MPC and check the meter. Connect headphones before turning on mic monitoring. On Main, pad-started mic recording keeps monitoring off by default and trims pad strikes at the beginning and end.
+For the onboard microphone, choose **Built-in Mic**. Speak or play near the MPC and check the meter. Connect headphones before turning on mic monitoring. On Main, pad-started mic recording keeps monitoring off by default and trims pad strikes at the beginning and end. When live chopping between pads, it also trims around each pad switch.
 
 For a drum machine, synth or mixer with stereo outputs, connect left and right to the corresponding rear inputs and choose **Rear Line 1/L + 2/R (Stereo)**. Verify that both sides move on the meter. For one mono cable, choose **Rear Line 1/L (Mono)** or **Rear Line 2/R (Mono)** to match the physical jack. SamplOS copies that channel to left and right. For an external microphone, feed the line inputs from a suitable preamp or mixer.
 
@@ -214,8 +214,8 @@ On the IN strip, press **PAD FX** to add or edit input effects. Use **B1** to re
 
 ### Record to a pad
 1. Select the input and check the meter. Press **SAMPLE** to return to Main with a Sample Kit.
-2. Press **SAMPLE REC** and tap the destination pad to start. Push the encoder instead if you want to choose the pad after the take. With the built-in mic, use encoder start and **STOP** for a take without pad-tap trimming.
-3. Finish with the same pad, **STOP**, or the encoder where applicable. Check the destination in **Assign Recording**. Tap pads to add or remove destinations and use **PAD BANK** to reach another bank. Press **B2** or push the encoder to assign. Confirm any overwrite separately.
+2. Press **SAMPLE REC** and tap the destination pad to start. The recording pad lights red, the next pad in the bank lights cyan as a hint, and any pad can be tapped next. Tap another pad to cut the current slice and start recording into that pad; the previous pad turns green and the next pad in sequence turns cyan. Push the encoder instead if you want to choose the pad after the take. With the built-in mic, use encoder start and **STOP** for a take without pad-tap trimming.
+3. Finish with the same pad, **STOP**, **SAMPLE REC**, or the encoder where applicable. Check the chopped pads in **Assign Recording**, where each pad keeps its own slice and duration and is already selected. Tap recorded pads to add or remove destinations; with a single slice or encoder take, tap any pad or use **PAD BANK** to reach another bank. Press **B2** or push the encoder to assign. Confirm any overwrite separately.
 4. Play the pad, then press **SHIFT + CHOP** and choose Trim to clean up the edges. Save the project after the sample is assigned.
 
 ### Record onto the Arranger timeline
@@ -275,9 +275,13 @@ waveform shows that pad's level. The midpoint is unity (100%). The new level
 is saved with the pad in the current sequence.
 
 ### Capture a sound
-On Main with a Sample Kit, press SAMPLE REC, then tap the destination pad to start recording. Tap that pad again or press STOP to finish. The destination is already selected in Assign Recording. Tap another pad to add it. You can also push the encoder to start without preselecting a destination and push it again to finish. Tap a selected pad again to deselect it, or use PAD BANK to choose destinations in another bank. Press B2 or push the encoder to assign. If a destination already has a sample, confirm overwrite with B2 or press B3 to change the selection. B1 cancels. The take is saved once to the SD card's Recordings folder when you assign it. Main’s pad recorder keeps built-in mic monitoring off by default. To hear the mic, turn monitoring on manually with B3 on the IN channel in the Arranger Mixer. Press SHIFT + SAMPLE to choose the input, then turn the encoder and press B3 or push to apply. Stop an active take before changing the input.
+On Main with a Sample Kit, press SAMPLE REC, then tap the destination pad to start recording. While recording, tap another pad to chop live: the current pad ends its slice and the new pad begins recording from the same continuous input. The active pad lights red, pads already chopped in this take light green, and the next pad in sequence lights cyan as a hint. Tapping the active pad again, pressing STOP, SAMPLE REC or pushing the encoder finishes the take. Re-tapping an earlier pad records a fresh slice into it and discards its earlier slice.
 
-With the built-in mic, SamplOS automatically skips the first 40 ms after a pad starts recording and removes 30 ms before a pad stops it. Give the sound a brief pause at either end so the cleanup has room around the pad strikes. For full-length capture, start with the encoder and finish with STOP or the encoder.
+Assign Recording opens with every chopped pad selected and each slice labelled with its duration. Tap recorded pads to add or remove destinations, then press B2 or push the encoder to assign; each selected pad gets its own Recording WAV in the SD card's Recordings folder. If any destination already has a sample, confirm overwrite with B2 or press B3 to change the selection. B1 cancels. For a single pad or encoder-started take there is one slice, which can be copied to any destination pad; tap selected pads again to deselect them, or use PAD BANK to reach another bank. The destination is preselected when you started with a pad. Pushing the encoder to start does not preselect a destination and tapping pads during that take is ignored.
+
+Main’s pad recorder keeps built-in mic monitoring off by default. To hear the mic, turn monitoring on manually with B3 on the IN channel in the Arranger Mixer. Press SHIFT + SAMPLE to choose the input, then turn the encoder and press B3 or push to apply. Stop an active take before changing the input.
+
+With the built-in mic, SamplOS automatically skips the first 40 ms after a pad starts recording and removes 30 ms before a pad stops it. When chopping live, it applies the same cleanup around each pad switch, so give every pad tap a brief pause before the next strike. For full-length capture, start with the encoder and finish with STOP or the encoder.
 
 From other screens outside Arranger, SAMPLE REC opens the sample recorder. Push the encoder to start and again to stop and save the take to the SD card.
 

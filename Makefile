@@ -221,3 +221,13 @@ build/arranger-performance-edits: build/obj/tests/arranger_performance_edits.o $
 	$(CXX) $^ $(LDLIBS) -o $@
 
 -include build/obj/tests/arranger_performance_edits.d
+
+# Exercises live multi-pad chopping, pad lights, review selection and per-pad WAVs.
+build/obj/tests/live_chop_recording.o: tests/live_chop_recording.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -fno-access-control -c $< -o $@
+
+build/live-chop-recording: build/obj/tests/live_chop_recording.o $(filter-out build/obj/main.o,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+-include build/obj/tests/live_chop_recording.d

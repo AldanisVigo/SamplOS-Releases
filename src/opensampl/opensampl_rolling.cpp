@@ -42,67 +42,128 @@ bool OpenSamplApp::mainSampleRecorderSurface(const SurfaceEvent& event) {
     if (padPress) rollingConsumedPads[size_t(event.pad)] = true;
     const int state = captureState.load(std::memory_order_acquire);
     const bool wheel = is_button(event.input, SurfaceButton::WheelPush);
+    const bool microphone = arrangerInputSource.load() == ArrangerInputSource::Mic;
     if (state == 0 && (wheel || padPress)) {
-        mainSampleRecordPad = padPress ? rollingBank * 16 + event.pad : -1;
-        mainSampleRecordMicPadStart = padPress && arrangerInputSource.load() == ArrangerInputSource::Mic;
-        mainSampleRecordMicPadStop.reset();
+        const int pad = padPress ? rollingBank * 16 + event.pad : -1;
+        mainSampleRecordPad = pad;
+        mainSampleRecordSlices.clear();
+        if (padPress) {
+            MainSampleRecordSlice slice;
+            slice.pad = pad;
+            slice.micStart = microphone;
+            mainSampleRecordSlices.push_back(slice);
+        }
         capturedFrames.store(0);
         captureState.store(1, std::memory_order_release);
     } else if (state == 0 && is_button(event.input, SurfaceButton::TopLeft)) {
         mainSampleRecorder = false;
         mainSampleRecordPad = -1;
+        mainSampleRecordSlices.clear();
         page.store(0);
-    } else if (state == 1 && (wheel || (padPress && mainSampleRecordPad == rollingBank * 16 + event.pad) ||
-                             is_button(event.input, SurfaceButton::Stop) ||
-                             is_button(event.input, SurfaceButton::SampleRecord))) {
-        if (padPress && arrangerInputSource.load() == ArrangerInputSource::Mic)
-            mainSampleRecordMicPadStop = capturedFrames.load(std::memory_order_relaxed);
-        requestCaptureStop();
+    } else if (state == 1) {
+        const int eventPad = padPress ? rollingBank * 16 + event.pad : -1;
+        const bool samePad = padPress && mainSampleRecordPad == eventPad;
+        if (wheel || samePad || is_button(event.input, SurfaceButton::Stop) ||
+            is_button(event.input, SurfaceButton::SampleRecord)) {
+            // The mic can pick up the stopping pad strike before its note-on is
+            // processed, so remember the event position for trailing cleanup.
+            if (samePad && microphone && !mainSampleRecordSlices.empty()) {
+                auto& active = mainSampleRecordSlices.back();
+                active.micStop = true;
+                active.stopFrame = capturedFrames.load(std::memory_order_relaxed);
+            }
+            requestCaptureStop();
+        } else if (padPress && mainSampleRecordPad >= 0 && eventPad != mainSampleRecordPad) {
+            const size_t boundary = capturedFrames.load(std::memory_order_relaxed);
+            if (!mainSampleRecordSlices.empty()) {
+                auto& active = mainSampleRecordSlices.back();
+                active.closed = true;
+                active.end = boundary;
+                active.micStop = microphone;
+                active.stopFrame = boundary;
+            }
+            mainSampleRecordSlices.erase(std::remove_if(mainSampleRecordSlices.begin(),
+                mainSampleRecordSlices.end(), [eventPad](const MainSampleRecordSlice& slice) {
+                    return slice.pad == eventPad;
+                }), mainSampleRecordSlices.end());
+            MainSampleRecordSlice next;
+            next.pad = eventPad;
+            next.start = boundary;
+            next.micStart = microphone;
+            mainSampleRecordSlices.push_back(next);
+            mainSampleRecordPad = eventPad;
+        }
     }
     return true;
+}
+
+const std::vector<uint32_t>* OpenSamplApp::rollingAudioForPad(size_t pad) const {
+    for (const auto& slice : rollingSlices)
+        if (slice.pad == int(pad)) return &slice.frames;
+    if (rollingSlices.size() == 1) return &rollingSlices.front().frames;
+    return nullptr;
 }
 
 void OpenSamplApp::prepareRecordedSampleAssignment(size_t frames) {
     mainSampleRecorder = false;
     assignRecordedSample = true;
     rollingDestinations.fill(false);
-    if (mainSampleRecordPad >= 0) rollingDestinations[size_t(mainSampleRecordPad)] = true;
+    rollingSlices.clear();
+    auto recorded = std::move(mainSampleRecordSlices);
+    mainSampleRecordSlices.clear();
+    const int activePad = mainSampleRecordPad;
     mainSampleRecordPad = -1;
-    rollingTake.clear();
     page.store(0);
     if (frames == 0 || frames > captureBuffer.size() / 2) {
+        if (activePad >= 0 && activePad < 128) rollingDestinations[size_t(activePad)] = true;
         rollingMessage = "No audio was captured.";
         rollingStage.store(RollingStage::Error);
         return;
     }
-    // The mic can hear the start pad after the note-on and the stop pad
-    // before its note-on. Use the stop event's frame position, since the
-    // audio callback can finish writing its current block after that event.
+    if (recorded.empty()) {
+        MainSampleRecordSlice whole;
+        whole.pad = -1;
+        recorded.push_back(whole);
+    }
+    // The mic can hear the start pad after the note-on and each stopping or
+    // switching pad before its note-on. Use the event frame position, since
+    // the audio callback can finish writing its current block after that event.
     constexpr size_t startGuard = audio_rate * 40 / 1000;
     constexpr size_t stopGuard = audio_rate * 30 / 1000;
     constexpr size_t edgeFade = audio_rate * 2 / 1000;
-    const size_t first = mainSampleRecordMicPadStart ? startGuard : 0;
-    const size_t stop = std::min(frames, mainSampleRecordMicPadStop.value_or(frames));
-    const size_t end = mainSampleRecordMicPadStop ? stop - std::min(stop, stopGuard) : frames;
-    if (end <= first) {
-        rollingMessage = "Take too short after pad noise cleanup.";
-        rollingStage.store(RollingStage::Error);
-        return;
-    }
-
-    const size_t length = end - first;
-    const size_t fade = std::min(edgeFade, length / 2);
-    rollingTake.resize(length);
     const auto pcm16 = [](float sample) {
         return uint32_t(uint16_t(int16_t(std::lrint(std::clamp(sample, -1.f, 1.f) * 32767.f))));
     };
-    for (size_t i = 0; i < length; ++i) {
-        float gain = 1.f;
-        if (first != 0 && i < fade) gain = float(i) / float(fade);
-        if (mainSampleRecordMicPadStop && length - 1 - i < fade)
-            gain = float(length - 1 - i) / float(fade);
-        const auto at = (first + i) * 2;
-        rollingTake[i] = pcm16(captureBuffer[at] * gain) | (pcm16(captureBuffer[at + 1] * gain) << 16);
+    for (const auto& slice : recorded) {
+        const size_t start = std::min(slice.start, frames);
+        size_t end = slice.closed ? std::min(slice.end, frames) : frames;
+        if (slice.micStop) {
+            const size_t stop = std::min(end, slice.stopFrame);
+            end = stop - std::min(stop, stopGuard);
+        }
+        const size_t first = slice.micStart ? std::min(frames, start + startGuard) : start;
+        if (end <= first) continue;
+        const size_t length = end - first;
+        const size_t fade = std::min(edgeFade, length / 2);
+        std::vector<uint32_t> take(length);
+        for (size_t i = 0; i < length; ++i) {
+            float gain = 1.f;
+            if (slice.micStart && i < fade) gain = float(i) / float(fade);
+            if (slice.micStop && length - 1 - i < fade)
+                gain = float(length - 1 - i) / float(fade);
+            const auto at = (first + i) * 2;
+            take[i] = pcm16(captureBuffer[at] * gain) | (pcm16(captureBuffer[at + 1] * gain) << 16);
+        }
+        if (slice.pad >= 0 && slice.pad < 128) rollingDestinations[size_t(slice.pad)] = true;
+        RollingSlice prepared;
+        prepared.pad = slice.pad;
+        prepared.frames = std::move(take);
+        rollingSlices.push_back(std::move(prepared));
+    }
+    if (rollingSlices.empty()) {
+        rollingMessage = "Take too short after pad noise cleanup.";
+        rollingStage.store(RollingStage::Error);
+        return;
     }
     rollingStage.store(RollingStage::Select);
 }
@@ -130,6 +191,7 @@ bool OpenSamplApp::rollingSurface(const SurfaceEvent& event) {
         rollingSequence = activePattern.load();
         rollingBank = activeBank.load();
         rollingDestinations.fill(false);
+        rollingSlices.clear();
         rollingMessage.clear();
         rollingStage.store(RollingStage::Preparing);
         return true;
@@ -144,15 +206,18 @@ bool OpenSamplApp::rollingSurface(const SurfaceEvent& event) {
         if (down) {
             rollingConsumedPads[size_t(event.pad)] = true;
             if (stage == RollingStage::Select && !shiftHeld.load()) {
-                auto& selected = rollingDestinations[size_t(rollingBank * 16 + event.pad)];
-                selected = !selected;
+                const size_t index = size_t(rollingBank * 16 + event.pad);
+                if (rollingAudioForPad(index)) {
+                    auto& selected = rollingDestinations[index];
+                    selected = !selected;
+                }
             }
         }
         return true;
     }
     if (!event.input.pressed || stage == RollingStage::Saving) return true;
     if (is_button(event.input, SurfaceButton::TopLeft)) {
-        rollingTake.clear();
+        rollingSlices.clear();
         rollingStage.store(RollingStage::Closed);
     } else if (stage == RollingStage::Confirm && is_button(event.input, SurfaceButton::TopRight)) {
         rollingStage.store(RollingStage::Select);
@@ -185,7 +250,10 @@ void OpenSamplApp::serviceRollingCapture() {
         lock.lock();
         if (rollingStage != RollingStage::Preparing || request != rollingRequest) return;
         if (ready) {
-            rollingTake = std::move(take);
+            rollingSlices.clear();
+            RollingSlice slice;
+            slice.frames = std::move(take);
+            rollingSlices.push_back(std::move(slice));
             rollingStage.store(RollingStage::Select);
         } else {
             rollingMessage = through ? "The capture expired. Try again." : "The buffer is still starting.";
@@ -194,34 +262,54 @@ void OpenSamplApp::serviceRollingCapture() {
         return;
     }
     if (rollingStage != RollingStage::Saving) return;
-    auto take = std::move(rollingTake);
+    auto slices = std::move(rollingSlices);
     const auto destinations = rollingDestinations;
     const int sequence = rollingSequence;
     const bool recording = assignRecordedSample;
     std::array<std::shared_ptr<const Sample>, 128> originalPads;
     for (size_t i = 0; i < destinations.size(); ++i)
         if (destinations[i]) originalPads[i] = std::atomic_load(&slots[i].sample);
+    std::array<int, 128> padSlice;
+    padSlice.fill(-1);
+    bool any = false;
+    for (size_t i = 0; i < destinations.size(); ++i) if (destinations[i]) {
+        for (size_t slice = 0; slice < slices.size(); ++slice)
+            if (slices[slice].pad == int(i)) { padSlice[i] = int(slice); break; }
+        if (padSlice[i] < 0 && slices.size() == 1) padSlice[i] = 0;
+        if (padSlice[i] >= 0) any = true;
+    }
     lock.unlock();
 
     const auto directory = sampleStorageRoot().getChildFile("SamplOS/Recordings");
-    bool saved = directory.createDirectory().wasOk();
-    std::shared_ptr<const Sample> sample;
+    bool saved = any && directory.createDirectory().wasOk();
+    std::vector<std::shared_ptr<const Sample>> samples(slices.size());
     if (saved) {
-        const auto target = directory.getNonexistentChildFile(recording ? "Recording" : "Rolling Capture", ".wav", true);
-        const juce::TemporaryFile temporary(target);
-        if (writeRollingWav(temporary.getFile(), take) && temporary.overwriteTargetFileWithTemporary()) {
+        std::vector<bool> needed(slices.size(), false);
+        for (const int slice : padSlice)
+            if (slice >= 0) needed[size_t(slice)] = true;
+        for (size_t slice = 0; slice < slices.size(); ++slice) {
+            if (!needed[slice]) continue;
+            const auto& frames = slices[slice].frames;
+            const auto target = directory.getNonexistentChildFile(
+                recording ? "Recording" : "Rolling Capture", ".wav", true);
+            const juce::TemporaryFile temporary(target);
+            if (!writeRollingWav(temporary.getFile(), frames) ||
+                !temporary.overwriteTargetFileWithTemporary()) {
+                saved = false;
+                break;
+            }
             auto captured = std::make_shared<Sample>();
-            captured->source = {44, take.size() * 4, 1, 2, 16, 4, audio_rate};
+            captured->source = {44, frames.size() * 4, 1, 2, 16, 4, audio_rate};
             captured->name = target.getFileNameWithoutExtension();
             captured->path = target.getFullPathName();
             captured->rate = audio_rate;
-            captured->stereo.reserve(take.size() * 2);
-            for (const uint32_t frame : take) {
+            captured->stereo.reserve(frames.size() * 2);
+            for (const uint32_t frame : frames) {
                 captured->stereo.push_back(float(int16_t(frame & 0xffffu)) / 32768.f);
                 captured->stereo.push_back(float(int16_t(frame >> 16)) / 32768.f);
             }
-            sample = std::move(captured);
-        } else saved = false;
+            samples[slice] = std::move(captured);
+        }
     }
 
     lock.lock();
@@ -238,8 +326,10 @@ void OpenSamplApp::serviceRollingCapture() {
         }
     EditHistoryScope history(*this);
     for (size_t i = 0; i < destinations.size(); ++i) if (destinations[i]) {
+        const int slice = padSlice[i];
+        if (slice < 0 || !samples[size_t(slice)]) continue;
         slots[i].mono.store(true);
-        std::atomic_store(&slots[i].sample, sample);
+        std::atomic_store(&slots[i].sample, samples[size_t(slice)]);
         std::atomic_store(&slots[i].keygroup, std::shared_ptr<const KeygroupProgram>{});
         slots[i].start.store(0.f);
         slots[i].end.store(1.f);
@@ -252,10 +342,34 @@ void OpenSamplApp::serviceRollingCapture() {
 }
 
 bool OpenSamplApp::rollingLights(SurfaceLights& lights) {
-    if (rollingStage == RollingStage::Closed) return false;
+    if (rollingStage == RollingStage::Closed && !mainSampleRecorder) return false;
     std::lock_guard<std::recursive_mutex> lock(insertAutomationMutex);
     const auto stage = rollingStage.load();
-    if (stage == RollingStage::Closed) return false;
+    if (stage == RollingStage::Closed) {
+        if (!mainSampleRecorder) return false;
+        const int state = captureState.load(std::memory_order_acquire);
+        const int activePad = mainSampleRecordPad;
+        if (state == 0 || activePad < 0) return false;
+        for (unsigned bank = 0; bank < 8; ++bank) lights.bank(bank, int(bank) == rollingBank);
+        const unsigned activePhysical = unsigned(activePad % 16);
+        const unsigned hintPhysical = (activePhysical + 1) % 16;
+        for (unsigned pad = 0; pad < 16; ++pad) {
+            const int index = rollingBank * 16 + int(pad);
+            bool chopped = false;
+            for (const auto& slice : mainSampleRecordSlices)
+                if (slice.pad == index && slice.closed && slice.end > slice.start) {
+                    chopped = true;
+                    break;
+                }
+            Rgb colour {};
+            if (pad == activePhysical) colour = {127, 0, 0};
+            else if (chopped) colour = {0, 127, 0};
+            else if (pad == hintPhysical) colour = {0, 110, 127};
+            else if (std::atomic_load(&slots[size_t(index)].sample)) colour = {0, 12, 22};
+            lights.pad(pad, colour);
+        }
+        return true;
+    }
     for (unsigned bank = 0; bank < 8; ++bank) lights.bank(bank, int(bank) == rollingBank);
     for (unsigned pad = 0; pad < 16; ++pad) {
         const size_t index = size_t(rollingBank * 16) + pad;
@@ -293,20 +407,28 @@ void OpenSamplApp::drawRollingCapture(juce::Graphics& g) {
     int overwrites = 0;
     for (size_t pad = 0; pad < rollingDestinations.size(); ++pad)
         if (rollingDestinations[pad] && std::atomic_load(&slots[pad].sample)) ++overwrites;
-    text(juce::String(double(rollingTake.size()) / audio_rate, 1) + " SEC  /  BANK " +
+    double totalFrames = 0;
+    for (const auto& slice : rollingSlices) totalFrames += double(slice.frames.size());
+    text(juce::String(totalFrames / audio_rate, 1) + " SEC  /  BANK " +
          juce::String::charToString(juce::juce_wchar('A' + rollingBank)), 13, 38, 177, 18, 11, muted);
     text(juce::String(count) + " SELECTED", 201, 38, 105, 18, 11, accent, right);
+    const bool multiChop = rollingSlices.size() > 1 && assignRecordedSample;
     text(stage == RollingStage::Confirm ? "Replace samples on " + juce::String(overwrites) +
-         (overwrites == 1 ? " pad?" : " pads?") : "Tap destination pads", 13, 61, 292, 22, 15,
-         stage == RollingStage::Confirm ? amber : ink);
+         (overwrites == 1 ? " pad?" : " pads?") : multiChop ? "Tap recorded pads" : "Tap destination pads",
+         13, 61, 292, 22, 15, stage == RollingStage::Confirm ? amber : ink);
     for (size_t pad = 0; pad < 16; ++pad) {
         const size_t index = size_t(rollingBank * 16) + pad;
         const int x = 13 + int(pad % 4) * 75, y = 90 + int(3 - pad / 4) * 26;
         const bool occupied = bool(std::atomic_load(&slots[index].sample));
         const bool selected = rollingDestinations[index];
+        const std::vector<uint32_t>* sliceFrames = rollingAudioForPad(index);
+        juce::String label = juce::String(int(pad + 1));
+        if (sliceFrames)
+            label += "  " + juce::String(double(sliceFrames->size()) / audio_rate, 1) + "s";
+        else if (occupied) label += "  USED";
         g.setColour(selected ? (occupied ? juce::Colour(0xff584026) : opensampl_popup::selected) : opensampl_popup::surface);
         g.fillRoundedRectangle(float(x), float(y), 69.f, 22.f, 4.f);
-        text(juce::String(int(pad + 1)) + (occupied ? "  USED" : ""), x, y, 69, 22, 10,
+        text(label, x, y, 69, 22, 10,
              selected ? (occupied ? amber : accent) : muted, centre);
     }
     text("B1 CANCEL", 13, 204, 86, 22, 10, muted);
