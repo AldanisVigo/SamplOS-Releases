@@ -2,6 +2,7 @@ from pathlib import Path
 import unittest
 
 SOURCE = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+SAVE = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_project_save.cpp").read_text()
 
 class InsertAutomationRecording(unittest.TestCase):
     def test_fader_records_selected_insert_parameter(self):
@@ -18,7 +19,7 @@ class InsertAutomationRecording(unittest.TestCase):
         self.assertNotIn("prepareArrangerMidiTake()", mixer_rec)
 
     def test_automation_saved_and_played(self):
-        self.assertIn('"INSERT_AUTOMATION_V1 "', SOURCE)
+        self.assertIn('"INSERT_AUTOMATION_V1 "', SAVE)
         self.assertIn("applyInsertAutomation();", SOURCE)
 
 if __name__ == "__main__": unittest.main()

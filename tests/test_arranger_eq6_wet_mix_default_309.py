@@ -17,7 +17,7 @@ class ArrangerEq6WetMixDefault(unittest.TestCase):
         self.assertIn('slot.eq6[k] = arrangerEq6Params[ch][fx][k].load', source)
 
     def test_project_saved_mix_remains_authoritative(self):
-        source = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
+        source = (ROOT / 'src/opensampl/opensampl_project_load.cpp').read_text()
         self.assertIn('arrangerChannelFxMix[ch][fx].store(row.mix)', source)
 
 if __name__ == '__main__':

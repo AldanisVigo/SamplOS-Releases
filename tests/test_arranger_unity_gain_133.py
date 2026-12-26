@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 
 CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 
 class ArrangerUnityGain(unittest.TestCase):
@@ -18,7 +19,7 @@ class ArrangerUnityGain(unittest.TestCase):
 
     def test_mixer_control_and_project_restore_still_work(self):
         self.assertIn('setMixerAutomation(channel, Volume, opensampl_fader::gain(float(event.input.value) / 127.f) * .5f, true)', CPP)
-        self.assertIn('arrangerGain[i].store(loadedMixer[i].gain)', CPP)
+        self.assertIn('arrangerGain[i].store(loadedMixer[i].gain)', LOAD)
 
 if __name__ == '__main__':
     unittest.main()

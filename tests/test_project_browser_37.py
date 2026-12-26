@@ -1,15 +1,17 @@
 import pathlib, unittest
 CPP=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+SAVE=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_project_save.cpp').read_text()
+SESSION=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_project_session.cpp').read_text()
 HEADER=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.h').read_text()
 class ProjectBrowser37(unittest.TestCase):
     def test_unlimited_named_format(self):
         self.assertNotIn('projectSlot', CPP+HEADER)
-        self.assertIn('stem + ".osampl"', CPP)
-        self.assertIn('while (target.existsAsFile()', CPP)
+        self.assertIn('stem + ".osampl"', SAVE)
+        self.assertIn('while (target.existsAsFile()', SAVE)
     def test_legacy_import_preserves_source(self):
-        self.assertIn('file.hasFileExtension("osproj")', CPP)
-        self.assertIn('if (!loadProjectFile(file)) return false', CPP)
-        self.assertIn('if (!saveProject()) return false', CPP)
+        self.assertIn('file.hasFileExtension("osproj")', SESSION)
+        self.assertIn('if (!loadProjectFile(file)) return false', SESSION)
+        self.assertIn('if (!saveProject()) return false', SESSION)
     def test_project_navigation(self):
         for token in ('scanProjects()', 'projectEnter()', 'projectBack()', 'projectNameDraft', 'projectIndex'):
             self.assertIn(token, CPP)

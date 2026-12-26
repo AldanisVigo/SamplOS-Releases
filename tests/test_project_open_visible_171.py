@@ -2,6 +2,7 @@ import pathlib
 import unittest
 
 SRC = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 class ProjectOpenVisible171(unittest.TestCase):
     def test_confirm_uses_locked_target_not_browser_index(self):
@@ -25,8 +26,8 @@ class ProjectOpenVisible171(unittest.TestCase):
         self.assertIn('notice.store(3);', section[:1500])
 
     def test_missing_sample_is_logged_without_clearing_session(self):
-        self.assertIn('project sample missing or outside allowed roots', SRC)
-        self.assertIn('project sample decode failed', SRC)
-        self.assertLess(SRC.index('project sample decode failed'), SRC.index('playing.store(false);', SRC.index('project sample decode failed')))
+        self.assertIn('project sample missing or outside allowed roots', LOAD)
+        self.assertIn('project sample decode failed', LOAD)
+        self.assertLess(LOAD.index('project sample decode failed'), LOAD.index('playing.store(false);', LOAD.index('project sample decode failed')))
 
 if __name__ == '__main__': unittest.main()

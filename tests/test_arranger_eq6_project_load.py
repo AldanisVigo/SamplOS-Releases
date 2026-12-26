@@ -2,7 +2,7 @@ from pathlib import Path
 import unittest
 
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+SOURCE = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_project_load.cpp").read_text()
 
 
 class ArrangerEq6ProjectLoadTests(unittest.TestCase):

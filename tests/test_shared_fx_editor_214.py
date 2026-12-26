@@ -3,6 +3,7 @@ import pathlib
 import unittest
 
 APP = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 class SharedEditor214(unittest.TestCase):
     def test_both_mixers_use_same_eq6_renderer(self):
@@ -18,6 +19,6 @@ class SharedEditor214(unittest.TestCase):
         self.assertIn('slot[size_t(b*3)].store(std::log(frequencies[b]/30.0f)/std::log(600.0f));', APP)
         self.assertIn('slot[size_t(b*3+1)].store(0.5f);', APP)
         self.assertIn('slot[size_t(b*3+2)].store(0.4f);', APP)
-        self.assertIn('version>=27 ? loadedArrangerEq6[ch][fx][k] : neutral', APP)
+        self.assertIn('version>=27 ? loadedArrangerEq6[ch][fx][k] : neutral', LOAD)
 
 if __name__ == '__main__': unittest.main()

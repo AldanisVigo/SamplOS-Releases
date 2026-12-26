@@ -2,6 +2,8 @@ from pathlib import Path
 import unittest
 ROOT=Path(__file__).resolve().parents[1]
 CPP=(ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+LOAD=(ROOT/'src/opensampl/opensampl_project_load.cpp').read_text()
+SAVE=(ROOT/'src/opensampl/opensampl_project_save.cpp').read_text()
 HDR=(ROOT/'src/opensampl/opensampl_app.h').read_text()
 class ArrangerLoopTests(unittest.TestCase):
     def test_loop_state(self):
@@ -14,5 +16,5 @@ class ArrangerLoopTests(unittest.TestCase):
         self.assertIn('arrangerLoopEditing.store(!arrangerLoopEditing.load())',CPP)
         self.assertIn('arrangerLoopEnabled.store(!arrangerLoopEnabled.load())',CPP)
     def test_persistence(self):
-        self.assertIn('"ARRANGER_LOOP "',CPP)
-        self.assertIn('marker == "ARRANGER_LOOP"',CPP)
+        self.assertIn('"ARRANGER_LOOP "',SAVE)
+        self.assertIn('marker == "ARRANGER_LOOP"',LOAD)

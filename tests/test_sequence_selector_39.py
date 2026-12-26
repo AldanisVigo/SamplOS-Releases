@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CPP = (ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (ROOT/'src/opensampl/opensampl_project_load.cpp').read_text()
+SAVE = (ROOT/'src/opensampl/opensampl_project_save.cpp').read_text()
 HDR = (ROOT/'src/opensampl/opensampl_app.h').read_text()
 class SequenceSelectorTests(unittest.TestCase):
     def test_long_press_and_modal_pad_routing(self):
@@ -13,7 +15,7 @@ class SequenceSelectorTests(unittest.TestCase):
         self.assertIn('Rgb {127, 0, 0}', CPP)
         self.assertIn('Rgb {0, 0, 110}', CPP)
     def test_project_roundtrip(self):
-        self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
-        self.assertIn('loadedCreated', CPP)
-        self.assertIn('sequenceCreated[size_t(i)].store', CPP)
-        self.assertIn('version < 19', CPP)
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)
+        self.assertIn('loadedCreated', LOAD)
+        self.assertIn('sequenceCreated[size_t(i)].store', LOAD)
+        self.assertIn('version < 19', LOAD)

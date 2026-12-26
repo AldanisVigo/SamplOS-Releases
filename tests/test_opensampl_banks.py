@@ -2,6 +2,8 @@ import pathlib
 import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CPP = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+LOAD = (ROOT / "src/opensampl/opensampl_project_load.cpp").read_text()
+SAVE = (ROOT / "src/opensampl/opensampl_project_save.cpp").read_text()
 HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
 class BankSourceTests(unittest.TestCase):
     def test_128_slots_and_voices(self):
@@ -18,7 +20,7 @@ class BankSourceTests(unittest.TestCase):
         self.assertIn('sequenceSelectorBank.load() : activeBank.load()', CPP)
         self.assertIn('lights.bank(i, int(i) == indicatedBank)', CPP)
     def test_current_format_only(self):
-        self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
-        self.assertIn('version < 7 || version > 73', CPP)
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)
+        self.assertIn('version < 7 || version > 73', LOAD)
         self.assertNotIn('version != 6', CPP)
 if __name__ == "__main__": unittest.main()

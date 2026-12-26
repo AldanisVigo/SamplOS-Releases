@@ -2,6 +2,8 @@ import pathlib
 import unittest
 
 SOURCE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SAVE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_save.cpp').read_text()
+LOAD = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 HEADER = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
 
 class FlexerRecordingTakeTests(unittest.TestCase):
@@ -20,8 +22,8 @@ class FlexerRecordingTakeTests(unittest.TestCase):
         self.assertIn('for (const auto& event : flexerEvents)', SOURCE)
 
     def test_persistence_of_takes_and_events(self):
-        self.assertIn('FLEXER_TAKES_V1', SOURCE)
-        self.assertIn('flexerTakes = std::move(loadedFlexerTakes)', SOURCE)
+        self.assertIn('FLEXER_TAKES_V1', SAVE)
+        self.assertIn('flexerTakes = std::move(loadedFlexerTakes)', LOAD)
         self.assertIn('std::vector<FlexerTake> flexerTakes', HEADER)
 
     def test_recording_feedback(self):

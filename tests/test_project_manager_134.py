@@ -2,6 +2,7 @@ from pathlib import Path
 import unittest
 
 CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SESSION = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
 HDR = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
 
 class ProjectManager134(unittest.TestCase):
@@ -24,8 +25,8 @@ class ProjectManager134(unittest.TestCase):
                       '        if ((event.midi.status & 0xf0) == 0x90 && event.midi.value > 0)\n'
                       '            requestProjectPreview();', CPP)
     def test_new_resets_content(self):
-        self.assertIn('bool OpenSamplApp::resetEmptyProject()', CPP)
-        self.assertIn('midiEditor.notes.clear();', CPP)
-        self.assertIn('playlist = opensampl_playlist::Playlist{};', CPP)
+        self.assertIn('bool OpenSamplApp::resetEmptyProject()', SESSION)
+        self.assertIn('midiEditor.notes.clear();', SESSION)
+        self.assertIn('playlist = opensampl_playlist::Playlist{};', SESSION)
 
 if __name__ == '__main__': unittest.main()

@@ -1,12 +1,12 @@
 from pathlib import Path
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp'
+SOURCE = Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_save.cpp'
 
 class SaveKitIsolation278(unittest.TestCase):
     def test_save_does_not_overwrite_existing_sequence_kit(self):
         src = SOURCE.read_text()
-        save = src.split('bool OpenSamplApp::saveProject(bool recovery, bool collect) {',1)[1].split('bool OpenSamplApp::resetEmptyProject()',1)[0]
+        save = src.split('bool OpenSamplApp::saveProject(bool recovery, bool collect) {',1)[1]
         self.assertIn('if (!sequenceKits[size_t(savingSequence)])', save)
         self.assertIn('captureSoundKit(savingSequence);', save)
         self.assertNotIn('captureSoundKit(activePattern.load());', save)

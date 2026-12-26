@@ -2,6 +2,7 @@ import pathlib
 import unittest
 
 SOURCE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 class ArrangerFollowProjectLoad280(unittest.TestCase):
     def test_project_load_opens_arranger(self):
@@ -21,7 +22,7 @@ class ArrangerFollowProjectLoad280(unittest.TestCase):
         self.assertNotIn('SurfaceControl::K2', block)
         self.assertIn('c.fadeOut', block)
     def test_loop_controls_unchanged(self):
-        self.assertIn('arrangerLoopEnabled.store(loadedLoopEnabled)', SOURCE)
-        self.assertIn('arrangerLoopBars.store(loadedLoopBars)', SOURCE)
+        self.assertIn('arrangerLoopEnabled.store(loadedLoopEnabled)', LOAD)
+        self.assertIn('arrangerLoopBars.store(loadedLoopBars)', LOAD)
 
 if __name__ == '__main__': unittest.main()

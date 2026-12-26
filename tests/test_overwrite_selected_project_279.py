@@ -2,6 +2,8 @@ import pathlib
 import unittest
 
 SOURCE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SAVE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_save.cpp').read_text()
+SESSION = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
 
 class OverwriteSelectedProjectTests(unittest.TestCase):
     def test_b3_targets_selected_project(self):
@@ -15,9 +17,9 @@ class OverwriteSelectedProjectTests(unittest.TestCase):
     def test_overwrite_checks_target_and_confirmation(self):
         self.assertIn('projectOverwriteConfirm.store(true);', SOURCE)
         self.assertIn('projectOverwriteRequested.store(true);', SOURCE)
-        self.assertIn('target = overwrite ? projectOverwriteTarget', SOURCE)
-        self.assertIn('overwrite && !isWritableProjectFile(target)', SOURCE)
-        self.assertIn('file.hasFileExtension("osampl;osproj")', SOURCE)
+        self.assertIn('target = overwrite ? projectOverwriteTarget', SAVE)
+        self.assertIn('overwrite && !isWritableProjectFile(target)', SAVE)
+        self.assertIn('file.hasFileExtension("osampl;osproj")', SESSION)
     def test_save_as_remains_separate(self):
         self.assertIn('SHIFT+B3 = Save As', SOURCE)
         self.assertIn('projectOverwriteRequested.store(false);', SOURCE)

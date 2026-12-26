@@ -3,10 +3,11 @@ from pathlib import Path
 import unittest
 
 SOURCE = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SESSION = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
 
 class NewProjectSoundKitTests(unittest.TestCase):
     def test_new_project_initializes_first_sequence_snapshot(self):
-        body = SOURCE.split('bool OpenSamplApp::resetEmptyProject() {', 1)[1].split('bool OpenSamplApp::loadProject()', 1)[0]
+        body = SESSION.split('bool OpenSamplApp::resetEmptyProject() {', 1)[1].split('bool OpenSamplApp::loadProject()', 1)[0]
         self.assertIn('captureSoundKit(0);', body)
 
     def test_assign_file_publishes_sequence_snapshot(self):

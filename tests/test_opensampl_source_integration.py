@@ -4,6 +4,8 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CPP = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
+LOAD = (ROOT / 'src/opensampl/opensampl_project_load.cpp').read_text()
+SAVE = (ROOT / 'src/opensampl/opensampl_project_save.cpp').read_text()
 HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
 CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_cut_tools.cpp').read_text()
 
@@ -21,11 +23,11 @@ class OpenSamplSourceIntegration(unittest.TestCase):
         self.assertIn('std::atomic<int> pitch {0}', HEADER)
 
     def test_pitch_round_trip_in_current_project(self):
-        self.assertIn('out << \"OPENSAMPL 39\\n\"', CPP)
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)
         self.assertIn('slot.pitch.load()', CPP)
-        self.assertIn('slot.pitch.store(row.pitch)', CPP)
-        self.assertIn('version < 7 || version > 73', CPP)
-        self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
+        self.assertIn('slot.pitch.store(row.pitch)', LOAD)
+        self.assertIn('version < 7 || version > 73', LOAD)
+        self.assertIn('>> row.pitch >> row.reverse >> row.loop', LOAD)
 
     def test_browser_rescan_and_recording_visibility(self):
         self.assertIn('if (action == "os-rescan")', CPP)
@@ -43,9 +45,9 @@ class OpenSamplV5SourceIntegration(unittest.TestCase):
     def test_reverse_loop_saved_and_loaded(self):
         self.assertIn('slot.reverse.load()', CPP)
         self.assertIn('slot.loop.load()', CPP)
-        self.assertIn('slot.reverse.store(row.reverse != 0)', CPP)
-        self.assertIn('slot.loop.store(row.loop != 0)', CPP)
-        self.assertIn('>> row.pitch >> row.reverse >> row.loop', CPP)
+        self.assertIn('slot.reverse.store(row.reverse != 0)', LOAD)
+        self.assertIn('slot.loop.store(row.loop != 0)', LOAD)
+        self.assertIn('>> row.pitch >> row.reverse >> row.loop', LOAD)
 
     def test_reverse_loop_audio_and_commands(self):
         self.assertIn('voice.position += voice.reverse ? -speed : speed', CPP)

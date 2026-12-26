@@ -4,6 +4,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1] / 'src' / 'opensampl'
 H = (ROOT / 'opensampl_app.h').read_text()
 C = (ROOT / 'opensampl_app.cpp').read_text()
+LOAD = (ROOT / 'opensampl_project_load.cpp').read_text()
+SAVE = (ROOT / 'opensampl_project_save.cpp').read_text()
 class BankTests(unittest.TestCase):
     def test_128_slots(self):
         self.assertIn('std::array<Slot, 128>', H)
@@ -14,7 +16,7 @@ class BankTests(unittest.TestCase):
         self.assertIn("ch > 'H'", C)
         self.assertIn('delta % 8', C)
     def test_project_format(self):
-        self.assertIn('out << \"OPENSAMPL 39\\n\"', C)
-        self.assertIn('version < 7 || version > 73', C)
-        self.assertIn('std::array<Row,128>', C)
+        self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)
+        self.assertIn('version < 7 || version > 73', LOAD)
+        self.assertIn('std::array<Row,128>', LOAD)
 if __name__ == '__main__': unittest.main()

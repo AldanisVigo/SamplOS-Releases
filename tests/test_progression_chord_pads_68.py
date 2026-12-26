@@ -4,6 +4,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+LOAD = (ROOT / "src/opensampl/opensampl_project_load.cpp").read_text()
+SAVE = (ROOT / "src/opensampl/opensampl_project_save.cpp").read_text()
 HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
 
 class ProgressionChordPads(unittest.TestCase):
@@ -27,10 +29,10 @@ class ProgressionChordPads(unittest.TestCase):
         self.assertIn('std::atomic<int> progressionIndex {0}', HEADER)
 
     def test_project_path_supports_saved_catalog_id_and_legacy_index(self):
-        self.assertIn('out << "LEVELS_V2 "', SOURCE)
-        self.assertIn('savedProgression.id', SOURCE)
-        self.assertIn('marker == "LEVELS_V1"', SOURCE)
-        self.assertIn('progressionIndexForId(loadedGenre, loadedProgression)', SOURCE)
+        self.assertIn('out << "LEVELS_V2 "', SAVE)
+        self.assertIn('savedProgression.id', SAVE)
+        self.assertIn('marker == "LEVELS_V1"', LOAD)
+        self.assertIn('progressionIndexForId(loadedGenre, loadedProgression)', LOAD)
 
     def test_labels_show_chords_and_alternate_voicings(self):
         self.assertIn('chord.reference', SOURCE)

@@ -22,6 +22,8 @@ build/obj/opensampl/opensampl_app.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/opensampl_app.o: build/opensampl-harmony-data.h
 build/obj/opensampl/opensampl_generate.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/opensampl_generate.o: build/opensampl-harmony-data.h
+build/obj/opensampl/opensampl_project_load.o build/obj/opensampl/opensampl_project_save.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_project_load.o build/obj/opensampl/opensampl_project_save.o: build/opensampl-harmony-data.h
 
 build/vigobeatz-logo.h: docs/images/vigobeatz-logo.jpg
 	@mkdir -p $(@D)
