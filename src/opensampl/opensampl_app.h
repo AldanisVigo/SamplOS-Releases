@@ -723,7 +723,9 @@ private:
     void drawPadLayers(juce::Graphics&);
     using ProjectMediaWriter = std::function<std::string(const std::string&)>;
     void writePadLayers(std::ostream&, const PadLayers*, const ProjectMediaWriter&) const;
-    bool readPadLayers(std::istream&, std::shared_ptr<const PadLayers>&, const juce::File& projectDirectory);
+    using ProjectSampleCache = std::map<juce::File, std::shared_ptr<const Sample>>;
+    bool readPadLayers(std::istream&, std::shared_ptr<const PadLayers>&, const juce::File& projectDirectory,
+                       ProjectSampleCache&);
     bool writeCollectedKeygroup(const KeygroupProgram&, const juce::File& target,
                                 const std::function<juce::File(const juce::File&)>& copySample) const;
     std::array<std::array<uint8_t, 128>, 128> layerCycle {}; // audio thread
@@ -1544,6 +1546,7 @@ private:
     static std::shared_ptr<const Sample> decodeWav(const juce::File& file, bool previewPrefix = false,
                                                    size_t frameLimit = 0, unsigned maxSeconds = 30);
     std::shared_ptr<const Sample> decodeProjectPadWav(const juce::File& file) const;
+    std::shared_ptr<const Sample> loadProjectPadSample(const juce::File& file, ProjectSampleCache&) const;
     void mixBrowserPreview(int32_t* output, unsigned frames); // audio callback only
     // Browser audition uses a one-shot voice independent of pad triggers and recording.
     struct PreviewVoice {

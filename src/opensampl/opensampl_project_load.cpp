@@ -331,6 +331,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             for (auto& v : fx.eq) if (!(in >> v) || !std::isfinite(v) || v < 0 || v > 1) return false;
         }
     }
+    ProjectSampleCache samples;
     std::array<std::unique_ptr<SoundKit>,128> loadedKits {};
     decltype(assignedChopSamples) loadedAssignedChops;
     decltype(savedManualChops) loadedManualChops;
@@ -389,7 +390,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                 }
                 if (version >= 59 && (!(in >> pad.padColour) ||
                     pad.padColour < 0 || size_t(pad.padColour) >= padColours.size())) return false;
-                if (version >= 60 && !readPadLayers(in, pad.layers, projectMediaDirectory)) return false;
+                if (version >= 60 && !readPadLayers(in, pad.layers, projectMediaDirectory, samples)) return false;
                 if (version >= 61 && (!(in >> pad.portamentoMs) ||
                     pad.portamentoMs < 0 || pad.portamentoMs > maxPortamentoMs)) return false;
                 if (version >= 62) {
@@ -447,7 +448,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                         juce::File("/data/UserContent/Samples"),juce::File("/data/UserContent/Projects")}})
                         if (file.isAChildOf(root)) { permitted=true; break; }
                     if (!permitted || !file.existsAsFile()) return false;
-                    pad.sample=decodeProjectPadWav(file);
+                    pad.sample = loadProjectPadSample(file, samples);
                     if (!pad.sample) return false;
                 }
                 const auto key = std::make_pair(int(&kit - loadedKits.data()), unsigned(&pad - kit->data()));
@@ -910,7 +911,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             return false;
         }
         progress(45 + int((pad * 45) / rows.size()), "Loading pad " + juce::String(int(pad + 1)) + ": " + file.getFileName());
-        restoredSamples[pad] = decodeProjectPadWav(file);
+        restoredSamples[pad] = loadProjectPadSample(file, samples);
         if (!restoredSamples[pad]) {
             std::atomic_store(&projectLoadFailure, std::make_shared<const juce::String>(
                 "BAD AUDIO PAD " + juce::String(int(pad + 1)) + ": " + file.getFileName()));
@@ -927,9 +928,7 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
         const bool permitted = std::any_of(allowedRoots.begin(), allowedRoots.end(),
             [&source](const juce::File& root) { return source.isAChildOf(root); });
         if (permitted && source.existsAsFile()) {
-            const auto existing = std::find_if(restoredSamples.begin(), restoredSamples.end(),
-                [&source](const auto& sample) { return sample && sample->path == source.getFullPathName(); });
-            restoredScratchSample = existing != restoredSamples.end() ? *existing : decodeProjectPadWav(source);
+            restoredScratchSample = loadProjectPadSample(source, samples);
         }
         if (!restoredScratchSample || restoredScratchSample->frames() < 4) {
             std::atomic_store(&projectLoadFailure, std::make_shared<const juce::String>(

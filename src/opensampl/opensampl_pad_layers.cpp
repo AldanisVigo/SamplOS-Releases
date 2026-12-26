@@ -17,7 +17,7 @@ void OpenSamplApp::writePadLayers(std::ostream& out, const PadLayers* layers,
 }
 
 bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLayers>& result,
-                               const juce::File& projectDirectory) {
+                               const juce::File& projectDirectory, ProjectSampleCache& samples) {
     int mode = -1;
     if (!(in >> mode) || mode < -1 || mode > int(LayerPlay::Random)) return false;
     if (mode == -1) return true;
@@ -44,7 +44,7 @@ bool OpenSamplApp::readPadLayers(std::istream& in, std::shared_ptr<const PadLaye
         if (file.isSymbolicLink() || !file.isAChildOf(sdRoot())) return false;
         for (auto parent = file.getParentDirectory(); parent != sdRoot(); parent = parent.getParentDirectory())
             if (parent.isSymbolicLink()) return false;
-        layer.sample = decodeProjectPadWav(file);
+        layer.sample = loadProjectPadSample(file, samples);
         if (!layer.sample) return false;
     }
     result = std::move(layers);

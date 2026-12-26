@@ -27,6 +27,11 @@ int main() {
     const std::vector<float> audio(2048, .1f);
     check(OpenSamplApp::writeFloatWav(wav, audio.data(), audio.size() / 2, 44100), "write fixture sound");
     check(app->assignFile(0, wav, false) && app->assignFile(16, wav, false), "assign two banks");
+    auto layers = std::make_shared<OpenSamplApp::PadLayers>();
+    layers->layers[1].sample = std::atomic_load(&app->slots[0].sample);
+    layers->layers[1].start = .25f;
+    std::atomic_store(&app->slots[0].layers, std::shared_ptr<const OpenSamplApp::PadLayers>(layers));
+    app->slots[16].gain.store(.5f);
     app->midiEditor.add(0, midi_grid::drum_key_for_pad(0), 0, 16, 100, 0);
     app->midiEditor.add(16, midi_grid::drum_key_for_pad(16), 16, 16, 100, 0);
     app->midiEditor.add(16, midi_grid::drum_key_for_pad(16), 8, 16, 80, 1);
@@ -173,6 +178,15 @@ int main() {
     check(app->saveProject(), "save exploded project");
     const auto project = app->projectCurrentFile;
     check(app->loadProjectFile(project), "reopen exploded project");
+    const auto firstSequence = opensampl_playlist::sequenceIndex(padA.source);
+    const auto secondSequence = opensampl_playlist::sequenceIndex(padB.source);
+    const auto& firstPad = (*app->sequenceKits[size_t(firstSequence)])[0];
+    const auto& secondPad = (*app->sequenceKits[size_t(secondSequence)])[16];
+    check(firstPad.sample && firstPad.sample == secondPad.sample && firstPad.layers &&
+          firstPad.sample == firstPad.layers->layers[1].sample,
+          "reuse decoded audio across loaded sequences and layers");
+    check(firstPad.gain == 1.f && secondPad.gain == .5f && firstPad.layers->layers[1].start == .25f,
+          "keep pad levels and layer trims independent");
     check(app->arrangerFolderGroups[size_t(childTrack)].load() == group && app->arrangerFolderCollapsed[size_t(group - 1)].load(),
           "restore folder membership and collapse state");
     check(app->toggleArrangerFolder(), "expand restored folder");

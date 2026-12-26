@@ -15,7 +15,7 @@ class ProjectOpenTraceTests(unittest.TestCase):
     def test_trace_records_stage_before_decode(self):
         source = SOURCE.with_name('opensampl_project_load.cpp').read_text()
         self.assertIn('projectOpenTrace("STAGE "', source)
-        self.assertLess(source.index('progress(45, "Restoring pad samples")'), source.index('restoredSamples[pad] = decodeProjectPadWav(file)'))
+        self.assertLess(source.index('progress(45, "Restoring pad samples")'), source.index('restoredSamples[pad] = loadProjectPadSample(file, samples)'))
 
 if __name__ == '__main__':
     unittest.main()

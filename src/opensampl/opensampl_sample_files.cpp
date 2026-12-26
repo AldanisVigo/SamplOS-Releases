@@ -94,6 +94,16 @@ std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::decodeProjectPadWav(co
     return decodeWav(file);
 }
 
+std::shared_ptr<const OpenSamplApp::Sample> OpenSamplApp::loadProjectPadSample(
+    const juce::File& file, ProjectSampleCache& cache) const {
+    // Each project load shares its own immutable PCM across interchangeable
+    // file references. Pad settings still belong to each assignment.
+    const auto entry = cache.try_emplace(file);
+    auto& decoded = entry.first->second;
+    if (entry.second) decoded = decodeProjectPadWav(file);
+    return decoded;
+}
+
 bool OpenSamplApp::assignFile(unsigned pad, const juce::File& file, bool recordHistory) {
     if (pad >= 128) return false;
     const auto sample = file.hasFileExtension("mp3") ? decodeMp3(file, false, 0, maxMp3SampleSeconds) : decodeWav(file);
