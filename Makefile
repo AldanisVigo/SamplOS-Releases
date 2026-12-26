@@ -20,6 +20,8 @@ build/opensampl-harmony-data.h: data/opensampl-harmony.json tools/build_harmony.
 	python3 tools/build_harmony.py $< $@
 build/obj/opensampl/opensampl_app.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/opensampl_app.o: build/opensampl-harmony-data.h
+build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface.o: build/opensampl-harmony-data.h
 build/obj/opensampl/opensampl_generate.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/opensampl_generate.o: build/opensampl-harmony-data.h
 build/obj/opensampl/opensampl_project_load.o build/obj/opensampl/opensampl_project_save.o: CPPFLAGS += -Ibuild

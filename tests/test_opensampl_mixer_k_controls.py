@@ -1,7 +1,8 @@
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
-CPP = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+CPP = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
 class MixerKControls(unittest.TestCase):
     def test_absolute_k1_k2_mapping(self):

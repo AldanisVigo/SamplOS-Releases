@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
-CPP=(Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+CPP=read_app_sources(Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp")
 SESSION=(Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_project_session.cpp").read_text()
 class ProjectDelete273(unittest.TestCase):
     def test_erase_opens_confirmation_for_selected_file(self):

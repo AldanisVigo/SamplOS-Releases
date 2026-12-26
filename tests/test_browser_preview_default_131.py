@@ -1,10 +1,11 @@
 """Checkpoint 131: browser auto-audition starts enabled; K1 remains adjustable."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
-SOURCE = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
+SOURCE = read_app_sources(ROOT / 'src/opensampl/opensampl_app.cpp')
 
 class BrowserPreviewDefault(unittest.TestCase):
     def test_preview_enabled_at_startup(self):

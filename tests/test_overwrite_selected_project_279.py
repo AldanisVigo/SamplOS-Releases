@@ -1,7 +1,8 @@
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
-SOURCE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SOURCE = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 SAVE = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_save.cpp').read_text()
 SESSION = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
 

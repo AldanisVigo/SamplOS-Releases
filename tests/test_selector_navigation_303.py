@@ -1,7 +1,8 @@
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
-CPP = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+CPP = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 class SelectorNavigation303(unittest.TestCase):
     def test_modal_navigation_before_pad_selection(self):

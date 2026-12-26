@@ -1,6 +1,7 @@
 import pathlib
 import unittest
-SRC=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+from opensampl_source import read_app_sources
+SRC=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp')
 class ProjectSaveAsTests(unittest.TestCase):
     def test_shift_b3_enters_name_editor(self):
         self.assertIn('else if (shiftHeld.load()) {\n            // SHIFT+B3 = Save As.', SRC)

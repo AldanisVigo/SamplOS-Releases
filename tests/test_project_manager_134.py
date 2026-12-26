@@ -1,7 +1,8 @@
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
-CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+CPP = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 SESSION = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
 HDR = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
 

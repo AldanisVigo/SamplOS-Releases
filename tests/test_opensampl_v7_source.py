@@ -1,9 +1,10 @@
 """Source-structure regression checks; not a C++ build or device tests."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 ROOT = Path(__file__).resolve().parents[1] / 'src' / 'opensampl'
 H = (ROOT / 'opensampl_app.h').read_text()
-C = (ROOT / 'opensampl_app.cpp').read_text()
+C = read_app_sources(ROOT / 'opensampl_app.cpp')
 LOAD = (ROOT / 'opensampl_project_load.cpp').read_text()
 SAVE = (ROOT / 'opensampl_project_save.cpp').read_text()
 class BankTests(unittest.TestCase):

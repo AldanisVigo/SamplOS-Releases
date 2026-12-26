@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
-CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+from opensampl_source import read_app_sources
+CPP = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 class SequenceCopy247(unittest.TestCase):
     def test_copy_clears_stale_destination_kit_when_source_is_empty(self):

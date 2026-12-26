@@ -1,8 +1,9 @@
 """Avoid unnecessary shared_ptr atomic loads in the audio callback."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
-SOURCE = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SOURCE = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 class TimeFxSnapshotTests(unittest.TestCase):
     def test_only_enabled_time_effects_snapshot_shared_state(self):

@@ -1,7 +1,8 @@
 """Regression: live chop audition must not replace the source pattern's drum kit."""
 from pathlib import Path
 import unittest
-SRC = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+SRC = read_app_sources(Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
 TOOLS = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tools.cpp").read_text()
 

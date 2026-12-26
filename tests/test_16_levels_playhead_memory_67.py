@@ -1,7 +1,8 @@
 import unittest
 from pathlib import Path
+from opensampl_source import read_app_sources
 
-SOURCE = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+SOURCE = read_app_sources(Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
 class LevelsPlayheadMemoryTests(unittest.TestCase):
     def test_shared_main_and_levels_transport_strip(self):

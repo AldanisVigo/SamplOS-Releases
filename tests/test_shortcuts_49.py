@@ -1,7 +1,8 @@
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
-SRC = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+SRC = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
 class ShortcutTests(unittest.TestCase):
     def test_shifted_pad_navigation(self):

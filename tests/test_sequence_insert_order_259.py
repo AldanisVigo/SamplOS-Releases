@@ -1,12 +1,13 @@
 """Regression: saved sequence insert slots are processed in one ordered traversal."""
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
 SOURCE = pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp'
 
 class SequenceInsertOrderTest(unittest.TestCase):
     def test_sequence_fx_share_one_slot_traversal(self):
-        text = SOURCE.read_text()
+        text = read_app_sources(SOURCE)
         start = text.index('uint8_t pendingInserts = voice.insertKit')
         end = text.index('float channelL = voiceL', start)
         chain = text[start:end]

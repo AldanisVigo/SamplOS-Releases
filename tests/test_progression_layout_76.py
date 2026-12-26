@@ -1,5 +1,6 @@
 import pathlib, unittest
-s=(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+s=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp")
 class ProgressionLayout(unittest.TestCase):
     def test_no_diagnostics_overlay(self):
         self.assertNotIn('text("AUDIO " + juce::String(levelAudioOwner',s)

@@ -1,9 +1,10 @@
 """Focused source invariants; these do not replace a C++ compile or device test."""
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 H = (ROOT / "src/opensampl/opensampl_app.h").read_text()
-C = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+C = read_app_sources(ROOT / "src/opensampl/opensampl_app.cpp")
 class V8SourceTests(unittest.TestCase):
     def test_eight_banks(self):
         self.assertIn("std::array<Slot, 128>", H)

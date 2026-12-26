@@ -1,9 +1,10 @@
 """Regression guards for the 16 Levels Progression-only voice budget."""
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CPP = (ROOT / 'src/opensampl/opensampl_app.cpp').read_text()
+CPP = read_app_sources(ROOT / 'src/opensampl/opensampl_app.cpp')
 HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
 
 class ProgressionPolyphony319(unittest.TestCase):

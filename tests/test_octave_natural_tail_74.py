@@ -1,5 +1,6 @@
 import pathlib, unittest
-S=(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+S=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp")
 class OctaveAndTail(unittest.TestCase):
  def test_octave_modes(self):
   self.assertIn('levelsMode.load() == 0 || levelsMode.load() == 3 || levelsMode.load() == 4 || levelsMode.load() == 5', ' '.join(S.split()))

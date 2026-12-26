@@ -1,8 +1,9 @@
 """Regression: Arranger track buses must not boot muted by zero gain."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
-CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+CPP = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 LOAD = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 

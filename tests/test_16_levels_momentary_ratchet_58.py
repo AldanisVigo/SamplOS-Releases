@@ -1,5 +1,6 @@
 import pathlib, unittest
-S=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+from opensampl_source import read_app_sources
+S=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp')
 H=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.h').read_text()
 class MomentaryRatchet(unittest.TestCase):
     def test_press_and_release_publish_held_state(self):

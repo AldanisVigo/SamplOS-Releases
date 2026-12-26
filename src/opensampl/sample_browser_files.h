@@ -8,6 +8,10 @@ namespace opensampl_browser {
 inline bool supportedAudio(const juce::File& file) {
     return file.hasFileExtension("wav;mp3");
 }
+inline bool browserAudio(const juce::File& file) {
+    return file.existsAsFile() && opensampl_browser::supportedAudio(file);
+}
+
 inline bool browserWithin(const juce::File& path, const juce::File& root) {
     return path == root || path.isAChildOf(root);
 }

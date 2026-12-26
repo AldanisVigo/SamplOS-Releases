@@ -1,5 +1,6 @@
 import pathlib, unittest
-S=(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+S=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/"src/opensampl/opensampl_app.cpp")
 class LevelsTransportIndependent(unittest.TestCase):
     def test_scheduler_precedes_transport_gate(self):
         frame=S.index('for (unsigned frame = 0; frame < audio_frames; ++frame)')

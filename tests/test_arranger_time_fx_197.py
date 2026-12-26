@@ -1,7 +1,8 @@
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 ROOT = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'opensampl'
-APP = (ROOT / 'opensampl_app.cpp').read_text()
+APP = read_app_sources(ROOT / 'opensampl_app.cpp')
 LOAD = (ROOT / 'opensampl_project_load.cpp').read_text()
 SAVE = (ROOT / 'opensampl_project_save.cpp').read_text()
 HEAD = (ROOT / 'opensampl_app.h').read_text()

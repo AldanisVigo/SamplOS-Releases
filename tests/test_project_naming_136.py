@@ -1,14 +1,16 @@
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 root=Path(__file__).resolve().parents[1]
-s=(root/'src/opensampl/opensampl_app.cpp').read_text()
+s=read_app_sources(root/'src/opensampl/opensampl_app.cpp')
 h=(root/'src/opensampl/opensampl_app.h').read_text()
 keypad=(root/'src/opensampl/opensampl_lyrics.cpp').read_text()
 editor=(root/'src/opensampl/lyrics_editor.h').read_text()
+presets=(root/'src/opensampl/project_name_presets.h').read_text()
 class ProjectNaming136(unittest.TestCase):
  def test_preset_categories(self):
   for label in ('projectDrums','projectBass','projectKeys','projectSynths','projectGuitars','projectOrchestral','projectVocals','projectSamples','projectEffects','projectSections','projectProduction','projectMixing','projectGenres','projectGeneral'):
-   self.assertIn(label,s)
+   self.assertIn(label,presets)
  def test_shortcuts(self):
   for marker in ('projectNameClearConfirm','projectNamePresetsOpen','SurfaceButton::Erase','SurfaceButton::Minus','SurfaceButton::Plus','projectPresetChooseCategory'):
    self.assertIn(marker,s)

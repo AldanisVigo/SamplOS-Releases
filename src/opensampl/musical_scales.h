@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #pragma once
 #include <array>
+#include <algorithm>
 
 namespace opensampl_scales {
 // Shared scale definitions for audio scheduling and the 16 Levels display.
@@ -29,4 +30,16 @@ inline constexpr int levelScaleCount = int(sizeof(levelScales)/sizeof(levelScale
 inline constexpr std::array<int, 19> selectableLevelScales {
     14, 0, 1, 11, 2, 3, 6, 7, 8, 9, 29, 10, 5, 18, 20, 19, 21, 27, 13
 };
+
+inline int levelScaleSemitone(int scaleIndex, int padIndex) {
+    const auto& scale = levelScales[std::clamp(scaleIndex, 0, levelScaleCount - 1)];
+    const int degree = std::clamp(padIndex, 0, 15);
+    return (degree / scale.count) * 12 + scale.semitones[degree % scale.count];
+}
+inline int levelPitchOffset(const LevelScale& scale, int pad) {
+    // Pitch is centered on Pad 4. Negative degrees come from the octave below.
+    const int degree = pad - 3;
+    const int index = (degree % scale.count + scale.count) % scale.count;
+    return (degree - index) / scale.count * 12 + scale.semitones[index];
+}
 }

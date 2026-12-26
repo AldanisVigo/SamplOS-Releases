@@ -15,6 +15,7 @@ inline constexpr int lastOutput = subs + usbOutputs;
 constexpr bool isSubOutput(int output) { return output >= 1 && output <= subs; }
 constexpr bool isUsbOutput(int output) { return output > subs && output <= lastOutput; }
 constexpr int usbOutputIndex(int output) { return output - subs - 1; }
+inline constexpr int flexerMixerChannel = 34;
 inline constexpr int firstMixerBus = 35; // Retain the existing IN, Master and Flexer IDs.
 inline constexpr int lastMixerChannel = firstMixerBus + buses - 1;
 inline constexpr size_t legacyFxChannels = 34; // tracks, master, IN parameter row

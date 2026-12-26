@@ -1,6 +1,7 @@
 import pathlib, unittest
+from opensampl_source import read_app_sources
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+SOURCE = read_app_sources(ROOT / "src/opensampl/opensampl_app.cpp")
 HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
 
 class ProgressionStrum(unittest.TestCase):

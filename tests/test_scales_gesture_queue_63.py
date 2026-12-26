@@ -1,7 +1,8 @@
 """Multiple pad strikes must survive between audio callbacks."""
 import pathlib, unittest
+from opensampl_source import read_app_sources
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-CPP=(ROOT/'src/opensampl/opensampl_app.cpp').read_text()
+CPP=read_app_sources(ROOT/'src/opensampl/opensampl_app.cpp')
 H=(ROOT/'src/opensampl/opensampl_app.h').read_text()
 class GestureQueueTests(unittest.TestCase):
     def test_bounded_spsc_queue(self):
