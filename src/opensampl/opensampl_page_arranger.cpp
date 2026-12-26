@@ -152,6 +152,16 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
     const bool showLoop = !fromStudio && (arrangerLoopEnabled.load() || editLoop);
     const int loopLeft = std::clamp((loopStart - firstBar) * barPixels, 0, 264);
     const int loopRight = std::clamp((loopEnd - firstBar) * barPixels, 0, 264);
+    const int64_t firstTick = int64_t(firstBar) * ticksPerBar;
+    const int64_t displayedTicks = int64_t(shownBars) * ticksPerBar;
+    const auto clipPixels = [&](const opensampl_playlist::Clip& clip) {
+        const auto pixel = [&](int64_t tick) {
+            const auto delta = std::clamp(tick - firstTick, int64_t(0), displayedTicks);
+            return 43 + std::min(264, int(delta * barPixels / ticksPerBar));
+        };
+        const auto end = clip.position + std::min(clip.length, INT64_MAX - clip.position);
+        return std::pair {pixel(clip.position), pixel(end)};
+    };
     for (int row=0;row<visibleTracks;++row) {
         const int track = trackRows[size_t(firstTrack + row)];
         const int y=106+row*rowHeight;
@@ -250,19 +260,32 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
         const int childHeight = laneCount ? std::max(7, std::min(12,(rowHeight-10)/(laneCount+1))) : 0;
         const int parentHeight = std::max(7,laneHeight-laneCount*childHeight);
         if (folded) {
-            g.setColour(typeColour.withAlpha(.5f));
+            // Use the full clip lane for hidden tracks, behind the anchor's
+            // editable clips. Merge overlaps without bridging empty sections.
+            std::vector<std::pair<int, int>> spans;
             for (const auto& c : *arrangement) {
                 if (c.track == track || c.track < 0 || c.track >= arrangerTrackCount ||
                     arrangerFolderGroups[size_t(c.track)].load() != folder) continue;
-                const int x0 = 43 + int(std::clamp<int64_t>((c.position - int64_t(firstBar) * ticksPerBar) * barPixels / ticksPerBar, 0, 264));
-                const int x1 = 43 + int(std::clamp<int64_t>((c.position + c.length - int64_t(firstBar) * ticksPerBar) * barPixels / ticksPerBar, 0, 264));
-                if (x1 > x0) g.fillRect(x0, y + 1, x1 - x0, std::max(2, parentHeight / 3));
+                const auto [left, right] = clipPixels(c);
+                if (right > left) spans.emplace_back(left, right);
+            }
+            std::sort(spans.begin(), spans.end());
+            for (auto span = spans.begin(); span != spans.end();) {
+                auto [left, right] = *span++;
+                while (span != spans.end() && span->first < right) {
+                    right = std::max(right, span->second);
+                    ++span;
+                }
+                const juce::Rectangle<float> body {float(left + 1), float(y + 2),
+                    float(std::max(1, right - left - 2)), float(std::max(7, parentHeight - 4))};
+                paint.mainGradient(body, 2.5f, typeColour.darker(.52f).getARGB(), typeColour.darker(1.f).getARGB());
+                g.setColour(typeColour.withAlpha(.8f));
+                g.drawRoundedRectangle(body.reduced(.35f), 2.5f, .75f);
             }
         }
         for (const auto& c:*arrangement) {
             if (c.track!=track) continue;
-            const int x0=43+int(std::clamp<int64_t>((c.position-int64_t(firstBar)*ticksPerBar)*barPixels/ticksPerBar,0,264));
-            const int x1=43+int(std::clamp<int64_t>((c.position+c.length-int64_t(firstBar)*ticksPerBar)*barPixels/ticksPerBar,0,264));
+            const auto [x0, x1] = clipPixels(c);
             if (x1<=x0) continue;
             const bool groupSelected = !fromStudio && arrangerMultiCopyOpen &&
                 std::find(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), c.id) != arrangerMultiCopyClips.end();

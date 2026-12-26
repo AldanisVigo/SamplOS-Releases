@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_app.h"
+#include "opensampl/remote_protocol.h"
 #include <stdexcept>
 
 namespace kfx = opensampl_knob_fx;
@@ -140,6 +141,34 @@ int main() {
     check(app->toggleArrangerFolder(), "collapse folder");
     auto rows = app->arrangerTimelineRows();
     check(std::find(rows.begin(), rows.end(), childTrack) == rows.end(), "hide child track when collapsed");
+    app->playlistCursorBar.store(0);
+    app->playlistPixelsPerBar.store(40);
+    app->playlistVisibleTracks.store(4);
+    const auto drawArranger = [&] {
+        juce::Image frame(juce::Image::RGB, 320, 240, true);
+        juce::Graphics graphics(frame);
+        app->drawPage(graphics, false);
+        return frame;
+    };
+    const auto withChildren = drawArranger();
+    const auto fullPlaylist = app->playlist;
+    app->playlist.eraseMatching([&](const auto& item) {
+        return item.track == childTrack || item.track == thirdTrack;
+    });
+    app->publishPlaylist();
+    const auto anchorOnly = drawArranger();
+    app->playlist = fullPlaylist;
+    app->publishPlaylist();
+
+    constexpr int folderMiddle = 106 - opensampl_remote::arrangerTimelineLift + 16;
+    const auto differsAt = [&](int x) {
+        return withChildren.getPixelAt(x, folderMiddle) != anchorOnly.getPixelAt(x, folderMiddle);
+    };
+    check(differsAt(43 + 3 * 40 + 15) && differsAt(43 + 4 * 40 + 15),
+          "draw full-height folded blocks for overlap and single-child sections past the anchor");
+    check(!differsAt(43 + 2 * 40 + 30) && !differsAt(43 + 15),
+          "preserve the empty gap and draw the anchor clip over its children");
+
     app->projectNameDraft = "Folder test";
     check(app->saveProject(), "save exploded project");
     const auto project = app->projectCurrentFile;
