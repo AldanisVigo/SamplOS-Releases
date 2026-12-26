@@ -1,12 +1,12 @@
 import pathlib
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 class SequenceEq6Isolation(unittest.TestCase):
     def test_voice_owned_eq6_memory(self):
-        header = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
+        header = read_app_header(ROOT / 'src/opensampl/opensampl_app.h')
         self.assertIn('postEq6State', header)
 
     def test_sequence_snapshot_drives_eq6(self):

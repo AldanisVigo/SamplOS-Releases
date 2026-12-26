@@ -1,9 +1,9 @@
 from pathlib import Path
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 root=Path(__file__).resolve().parents[1]
 s=read_app_sources(root/'src/opensampl/opensampl_app.cpp')
-h=(root/'src/opensampl/opensampl_app.h').read_text()
+h=read_app_header(root/'src/opensampl/opensampl_app.h')
 keypad=(root/'src/opensampl/opensampl_lyrics.cpp').read_text()
 editor=(root/'src/opensampl/lyrics_editor.h').read_text()
 presets=(root/'src/opensampl/project_name_presets.h').read_text()

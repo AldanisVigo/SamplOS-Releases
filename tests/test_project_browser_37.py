@@ -1,5 +1,6 @@
 import pathlib, unittest
-CPP=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp').read_text()
+from opensampl_source import read_app_sources
+CPP=read_app_sources(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.cpp')
 SAVE=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_project_save.cpp').read_text()
 SESSION=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_project_session.cpp').read_text()
 HEADER=(pathlib.Path(__file__).resolve().parents[1]/'src/opensampl/opensampl_app.h').read_text()

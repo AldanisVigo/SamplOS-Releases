@@ -15,6 +15,7 @@ inline float eq6Q(float v) { return 0.35f * std::pow(28.0f, v); }
 
 struct FxPreset { const char* name; float amount, mix; float extra[6]; };
 
+juce::String advancedValueLabel(int type, int parameter, float value, bool sync);
 juce::String fxParameterDisplay(int type, int index, float v);
 const char* eq6PresetName(int index);
 void applyEq6Preset(std::array<std::atomic<float>, 20>& eq, int preset);

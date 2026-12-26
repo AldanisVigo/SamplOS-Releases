@@ -4,7 +4,7 @@ import unittest
 from opensampl_source import read_app_sources
 SRC = read_app_sources(Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
-TOOLS = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tools.cpp").read_text()
+TOOLS = (Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_sample_editing.cpp").read_text()
 
 class ChopSequenceSourceIsolation(unittest.TestCase):
     def test_chop_entry_snapshots_before_audition(self):

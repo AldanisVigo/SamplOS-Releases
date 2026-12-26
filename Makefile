@@ -18,10 +18,14 @@ build/obj/opensampl/opensampl_manual.o: build/opensampl-manual.h
 # Compile the curated catalog into immutable lookup tables for real-time playback.
 build/opensampl-harmony-data.h: data/opensampl-harmony.json tools/build_harmony.py
 	python3 tools/build_harmony.py $< $@
-build/obj/opensampl/opensampl_app.o: CPPFLAGS += -Ibuild
-build/obj/opensampl/opensampl_app.o: build/opensampl-harmony-data.h
-build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface.o: CPPFLAGS += -Ibuild
-build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface.o: build/opensampl-harmony-data.h
+build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface_global.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_audio.o build/obj/opensampl/opensampl_surface_global.o: build/opensampl-harmony-data.h
+build/obj/opensampl/opensampl_page_levels.o build/obj/opensampl/opensampl_page_mixer.o build/obj/opensampl/opensampl_app.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_page_levels.o build/obj/opensampl/opensampl_page_mixer.o build/obj/opensampl/opensampl_app.o: build/opensampl-harmony-data.h
+build/obj/opensampl/opensampl_page_mixer.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_page_mixer.o: build/rotary-cabinet-art.h build/rotary-backplate-art.h
+build/obj/opensampl/opensampl_audio_levels.o: CPPFLAGS += -Ibuild
+build/obj/opensampl/opensampl_audio_levels.o: build/opensampl-harmony-data.h
 build/obj/opensampl/opensampl_generate.o: CPPFLAGS += -Ibuild
 build/obj/opensampl/opensampl_generate.o: build/opensampl-harmony-data.h
 build/obj/opensampl/opensampl_project_load.o build/obj/opensampl/opensampl_project_save.o: CPPFLAGS += -Ibuild
@@ -46,11 +50,9 @@ build/obj/opensampl/analog_insert_panel.o: build/amp-cabinets-art.h
 build/rotary-cabinet-art.h: docs/images/rotary-cabinet.jpg
 	@mkdir -p $(@D)
 	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char rotaryCabinetArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
-build/obj/opensampl/opensampl_app.o: build/rotary-cabinet-art.h
 build/rotary-backplate-art.h: docs/images/rotary-backplate.jpg
 	@mkdir -p $(@D)
 	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char rotaryBackplateArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
-build/obj/opensampl/opensampl_app.o: build/rotary-backplate-art.h
 
 # Exercises the original App against an SD directory supplied by the host.
 build/obj/desktop/native-session-smoke.o: desktop/native/native-session-smoke.cpp

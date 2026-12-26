@@ -1,11 +1,11 @@
 from pathlib import Path
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 ROOT=Path(__file__).resolve().parents[1]
 CPP=read_app_sources(ROOT/'src/opensampl/opensampl_app.cpp')
 LOAD=(ROOT/'src/opensampl/opensampl_project_load.cpp').read_text()
 SAVE=(ROOT/'src/opensampl/opensampl_project_save.cpp').read_text()
-HDR=(ROOT/'src/opensampl/opensampl_app.h').read_text()
+HDR=read_app_header(ROOT/'src/opensampl/opensampl_app.h')
 class ArrangerLoopTests(unittest.TestCase):
     def test_loop_state(self):
         for token in ('arrangerLoopEnabled','arrangerLoopBars','arrangerLoopStartBar','arrangerLoopEditing'):

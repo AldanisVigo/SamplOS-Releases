@@ -1,9 +1,9 @@
 from pathlib import Path
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 
 SOURCE = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
-HEADER = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
+HEADER = read_app_header(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h')
 
 class LevelsRepeatTests(unittest.TestCase):
     def test_per_pad_repeat_and_rates(self):

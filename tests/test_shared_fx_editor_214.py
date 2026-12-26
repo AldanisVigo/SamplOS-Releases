@@ -1,14 +1,15 @@
 """Guard the Pad/Arranger shared editor and neutral EQ6 initialisation."""
 import pathlib
 import unittest
+from opensampl_source import read_app_sources
 
-APP = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+APP = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 LOAD = (pathlib.Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_load.cpp').read_text()
 
 class SharedEditor214(unittest.TestCase):
     def test_both_mixers_use_same_eq6_renderer(self):
-        self.assertIn('drawEq6Editor(arrangerEq6Params[', APP)
-        self.assertIn('drawEq6Editor(eq6Params[', APP)
+        self.assertIn('drawEq6Editor(paint, arrangerEq6Params[', APP)
+        self.assertIn('drawEq6Editor(paint, eq6Params[', APP)
     def test_both_mixers_use_same_compressor_renderer(self):
         self.assertIn('drawCompressorEditor(-48.f+amount*42.f', APP)
         self.assertIn('drawCompressorEditor(-48.f+insertAmount[', APP)

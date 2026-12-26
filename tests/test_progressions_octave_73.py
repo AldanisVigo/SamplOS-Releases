@@ -11,6 +11,6 @@ class ProgressionsOctaveTest(unittest.TestCase):
         self.assertIn("60 + root + 12 * levelsOctave.load(std::memory_order_relaxed) + chord.root", SOURCE)
     def test_octave_in_legend(self):
         self.assertIn('"K3 OCTAVE"', SOURCE)
-        self.assertIn('if (mode == 0 || mode == 3 || mode == 4 || mode == 5 || arpScreen) text("OCTAVE "', SOURCE)
+        self.assertIn('if (mode == 0 || mode == 3 || mode == 4 || mode == 5 || arpScreen) paint.text("OCTAVE "', SOURCE)
 
 if __name__ == "__main__": unittest.main()

@@ -1,9 +1,9 @@
 import pathlib
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CPP = read_app_sources(ROOT / "src/opensampl/opensampl_app.cpp")
-HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
+HEADER = read_app_header(ROOT / "src/opensampl/opensampl_app.h")
 class SequencePostDynamics(unittest.TestCase):
     def test_voice_owns_dynamics_state(self):
         for token in ("postLimiterEnvelope", "postPanPhase", "postGateState", "postDeEsserState"):

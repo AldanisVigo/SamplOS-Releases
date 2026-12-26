@@ -1,6 +1,7 @@
 import pathlib
 import unittest
-CPP = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp").read_text()
+from opensampl_source import read_app_sources
+CPP = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 class ClipMeterTest(unittest.TestCase):
     def test_both_mixers_share_renderer(self):
         self.assertIn('drawChannelMeters(x, meterTop, meterBottom, l, r, muted, 128 + ch);', CPP)

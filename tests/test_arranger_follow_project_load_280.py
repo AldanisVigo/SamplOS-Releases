@@ -19,7 +19,7 @@ class ArrangerFollowProjectLoad280(unittest.TestCase):
         self.assertIn('enabled == arrangerFollowPlayhead.load()', block)
         self.assertIn('arrangerFollowPlayhead.store(enabled)', block)
     def test_k2_is_not_fade_control(self):
-        block = SOURCE[SOURCE.index('// Playlist clip controls:'):SOURCE.index('// Mixer fader:', SOURCE.index('// Playlist clip controls:'))]
+        block = SOURCE[SOURCE.index('// Playlist clip controls:'):SOURCE.index('\n}', SOURCE.index('// Playlist clip controls:'))]
         self.assertNotIn('SurfaceControl::K2', block)
         self.assertIn('c.fadeOut', block)
     def test_loop_controls_unchanged(self):

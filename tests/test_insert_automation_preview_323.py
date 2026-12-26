@@ -1,8 +1,9 @@
 """Regression guards for child automation lanes without obscuring MIDI/audio clips."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
-SOURCE = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+SOURCE = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 
 class InsertAutomationPreviewTests(unittest.TestCase):

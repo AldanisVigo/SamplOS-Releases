@@ -4,7 +4,7 @@ from opensampl_source import read_app_sources
 
 SOURCE = read_app_sources(pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_app.cpp")
 
-TOOLS = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_cut_tools.cpp").read_text()
+TOOLS = (pathlib.Path(__file__).resolve().parents[1] / "src/opensampl/opensampl_sample_editing.cpp").read_text()
 
 class SampleEditNavigation(unittest.TestCase):
     def test_chop_opens_chop_tab(self):

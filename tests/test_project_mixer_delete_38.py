@@ -1,11 +1,11 @@
 import unittest
 from pathlib import Path
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 ROOT = Path(__file__).resolve().parents[1]
 CPP = read_app_sources(ROOT/'src/opensampl/opensampl_app.cpp')
 LOAD = (ROOT/'src/opensampl/opensampl_project_load.cpp').read_text()
 SAVE = (ROOT/'src/opensampl/opensampl_project_save.cpp').read_text()
-HDR = (ROOT/'src/opensampl/opensampl_app.h').read_text()
+HDR = read_app_header(ROOT/'src/opensampl/opensampl_app.h')
 class ProjectMixerDeleteTests(unittest.TestCase):
     def test_insert_state_roundtrip(self):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)

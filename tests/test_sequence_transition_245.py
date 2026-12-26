@@ -1,7 +1,8 @@
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
-CPP = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+CPP = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 class SequenceTransitionContract(unittest.TestCase):
     def test_voice_flush_on_sequence_change(self):

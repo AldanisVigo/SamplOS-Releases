@@ -1,7 +1,8 @@
 """Ensure individual pad edits never capture all live pads into a sequence."""
 from pathlib import Path
 import unittest
-SOURCE = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp').read_text()
+from opensampl_source import read_app_sources
+SOURCE = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 
 class SequencePadIsolation(unittest.TestCase):
     def test_scoped_capture_only_updates_one_pad(self):

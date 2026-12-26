@@ -1,13 +1,13 @@
 import json
 import pathlib
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = read_app_sources(ROOT / "src/opensampl/opensampl_app.cpp")
 LOAD = (ROOT / "src/opensampl/opensampl_project_load.cpp").read_text()
 SAVE = (ROOT / "src/opensampl/opensampl_project_save.cpp").read_text()
-HEADER = (ROOT / "src/opensampl/opensampl_app.h").read_text()
+HEADER = read_app_header(ROOT / "src/opensampl/opensampl_app.h")
 
 class ProgressionChordPads(unittest.TestCase):
     def test_each_pad_triggers_one_chord_without_autoplay(self):

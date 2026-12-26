@@ -1,10 +1,10 @@
 import pathlib
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = read_app_sources(ROOT / 'src/opensampl/opensampl_app.cpp')
-HDR = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
+HDR = read_app_header(ROOT / 'src/opensampl/opensampl_app.h')
 
 class ClipLoop286(unittest.TestCase):
     def test_shift_b2_arms_loop_edit(self):

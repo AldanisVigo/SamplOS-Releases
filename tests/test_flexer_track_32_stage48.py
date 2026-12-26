@@ -20,7 +20,7 @@ class FlexerTrack32Regression(unittest.TestCase):
         self.assertIn('int(takeIndex) == flexerSelectedTake', SOURCE)
     def test_lane_stays_drawn_when_selected(self):
         self.assertIn('flexerPerformanceRecording || flexerLaneSelected;', SOURCE)
-        self.assertIn('if (showFlexerLane) {\n            const int laneY', SOURCE)
+        self.assertRegex(SOURCE, r'if \(showFlexerLane\) \{\s+const int laneY')
     def test_clip_display_uses_actual_end(self):
         self.assertIn('const int64_t displayEnd = std::max(take.end, take.start + 1);', SOURCE)
 

@@ -1,11 +1,11 @@
 import pathlib
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 ROOT = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'opensampl'
 APP = read_app_sources(ROOT / 'opensampl_app.cpp')
 LOAD = (ROOT / 'opensampl_project_load.cpp').read_text()
 SAVE = (ROOT / 'opensampl_project_save.cpp').read_text()
-HEAD = (ROOT / 'opensampl_app.h').read_text()
+HEAD = read_app_header(ROOT / 'opensampl_app.h')
 DSP = (ROOT / 'arranger_input_fx.h').read_text()
 META = (ROOT / 'shared_arranger_fx_parameters.h').read_text()
 class ArrangerTimeFx197(unittest.TestCase):

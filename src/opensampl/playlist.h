@@ -47,6 +47,11 @@ inline int sequenceIndex(std::string_view source) noexcept {
     return parsed.ec == std::errc{} && parsed.ptr == end && number >= 1 && number <= 128
         ? number - 1 : -1;
 }
+inline bool clipUsesSequence(const opensampl_playlist::Clip& clip, const std::string& number) {
+    return clip.kind == opensampl_playlist::Kind::Pattern &&
+           (clip.source == number || clip.source == "pattern-" + number);
+}
+
 // Built with the immutable playback snapshot on the control thread. A
 // balanced tree over publication order skips inactive regions without changing
 // note trigger order for overlapping clips or allocating in the callback.

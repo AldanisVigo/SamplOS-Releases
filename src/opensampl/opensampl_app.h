@@ -15,11 +15,25 @@
 #pragma once
 #include "opensampl/tape_reel_clock.h"
 #include "runtime/app.h"
+#include "opensampl/project_browser_state.h"
+#include "opensampl/tempo_state.h"
+#include "opensampl/mixer_insert_state.h"
+#include "opensampl/pad_selection_state.h"
+#include "opensampl/mix_export_state.h"
+#include "opensampl/grid_state.h"
+#include "opensampl/performance_state.h"
+#include "opensampl/capture_state.h"
+#include "opensampl/arrangement_state.h"
+#include "opensampl/audio_cache_state.h"
+#include "opensampl/input_mixer_state.h"
+#include "opensampl/knob_fx_state.h"
+#include "opensampl/automation_state.h"
 #include "opensampl/instrument_library.h"
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
 #include "opensampl/sample_edit_waveform.h"
 #include "opensampl/sample.h"
+#include "opensampl/sample_voice.h"
 #include "opensampl/sample_lfo.h"
 #include "opensampl/opensampl_smart_kit.h"
 #include "opensampl/opensampl_mixer_presets.h"
@@ -55,7 +69,22 @@
 
 namespace opensampl_fx { struct AnalogReadout; }
 
-class OpenSamplApp : public App {
+namespace opensampl_display { class PagePainter; }
+
+class OpenSamplApp : public App,
+                    private opensampl::MixExportState,
+                    private opensampl::GridState,
+                    private opensampl::PerformanceState,
+                    private opensampl::CaptureState,
+                    private opensampl::ArrangementState,
+                    private opensampl::AudioCacheState,
+                    private opensampl::InputMixerState,
+                    private opensampl::KnobFxState,
+                    private opensampl::AutomationState,
+                    private opensampl::ProjectBrowserState,
+                    private opensampl::TempoState,
+                    private opensampl::MixerInsertState,
+                    private opensampl::PadSelectionState {
 public:
     explicit OpenSamplApp(std::atomic<int>* startupProgress = nullptr,
                           juce::File storageRoot = {});
@@ -89,27 +118,7 @@ public:
     bool claims_wheel_push() const override { return true; }
     bool finished() const override { return exitRequested.load(); }
 private:
-    opensampl_preview::Capture mixExportCapture {};
-    opensampl_export::MixWriter mixWriter;
-    opensampl_export::AlignedWriter alignedWriter;
-    std::atomic<bool> alignedExport {false}, exportOptionsOpen {false};
-    bool alignedWriteFailed = false;
-    std::atomic<bool> mixExportRequested {false}, mixExportActive {false};
-    std::atomic<bool> mixExportPreview {false};
-    std::atomic<bool> mixExportStart {false}, mixExportCancel {false};
-    std::atomic<uint64_t> mixExportFramesLeft {0};
-    uint64_t mixExportTotalFrames = 0;
-    std::atomic<int> mixExportTrack {-1}; // -1 renders the full mix.
-    std::atomic<uint64_t> bounceLeadFrames {0};
-    std::atomic<int> bounceConfirmTrack {-1};
-    std::atomic<uint32_t> bounceSelection {0}, mixBounceTracks {0};
-    std::atomic<float> mixBouncePeak {0.f};
-    static constexpr float mixBounceHeadroom = 256.f;
     bool insertCondensedTrack(uint32_t sources, int destination, const juce::File& wav);
-    std::atomic<bool> bounceReplaceOriginal {false};
-    int bounceEmptyTrack = -1;
-    int64_t bounceStartTick = 0, bounceLengthTicks = 0;
-    juce::File bounceDirectory;
     bool unusedArrangerTrack(int track) const;
     int findBounceTrackSpace(int source) const;
     bool insertBouncedTrack(int source, const juce::File& wav);
@@ -117,9 +126,6 @@ private:
     bool canDeleteArrangerTrack() const;
     void resetArrangerTrackInserts(size_t track);
     bool moveArrangerTrack(int from, int to, bool deleteSource = false);
-    std::shared_ptr<const juce::String> mixExportResult;
-    bool waitingForExportAudio = false;
-    Clock::time_point mixExportStartDeadline {};
     void serviceMixExport();
     void finishProjectSave(bool saved);
     std::atomic<int> mainCpuPercent {-1}, mainMemoryPercent {-1};
@@ -137,7 +143,6 @@ private:
     std::array<std::array<std::atomic<uint64_t>, 3>, 2> stagePeakUs {};
     std::array<std::array<std::atomic<uint64_t>, 3>, 2> stageTotalUs {};
     std::array<std::atomic<uint64_t>, 2> pathCallbackCount {};
-
 
     // Audio-thread-owned typed arrangement engine. Disabled until the UI can
     // publish a complete immutable arrangement and switch ownership safely.
@@ -174,6 +179,19 @@ private:
     using LegacySteps = std::array<std::array<uint8_t, 16>, 128>;
     std::array<std::shared_ptr<const LegacySteps>, 128> historySteps {};
     void surfaceImpl(const SurfaceEvent&);
+    bool surfaceOpeningDialogs(const SurfaceEvent& event);
+    bool surfaceFlexer(const SurfaceEvent& event);
+    bool surfaceBrowserAndChopDialogs(const SurfaceEvent& event);
+    bool surfaceMixerNavigation(const SurfaceEvent& event);
+    bool surfaceSequenceSelector(const SurfaceEvent& event);
+    bool surfaceSampleEditor(const SurfaceEvent& event, bool trimStartKnob, int trimValue, int previousTrimValue, int previousChopK3);
+    bool surfacePads(const SurfaceEvent& event);
+    bool surfaceGlobalControls(const SurfaceEvent& event);
+    bool surfaceArrangerControls(const SurfaceEvent& event);
+    bool surfaceMixerControls(const SurfaceEvent& event);
+    bool surfacePageControls(const SurfaceEvent& event, bool trimStartKnob, bool trimKnob, int trimValue, int previousTrimValue);
+    bool surfacePageButtons(const SurfaceEvent& event);
+    void surfaceButtonAction(const SurfaceEvent& event);
     EditState captureEditState();
     bool sameEditState(const EditSnapshot&, const EditSnapshot&) const;
     void recordEdit(EditState before, EditState after, int gesture = -1);
@@ -188,83 +206,21 @@ private:
     void visitFlexerEditControls(const std::function<void(std::atomic<unsigned>&)>&,
                                  const std::function<void(std::atomic<float>&)>&,
                                  const std::function<void(std::atomic<bool>&)>&);
-    struct StepEdit { int pattern, pad, step; uint8_t before, after; };
-    std::mutex editMutex;
-    midi_grid::Editor midiEditor;
-    std::atomic<int> pendingTakeUndo {0}; // -1 undo, +1 redo; service drains repeat queue first
-    // Immutable, lock-free audio-thread view of edited notes.
-    struct MidiPlayback {
-        struct Onset {
-            int pair;
-            size_t noteIndex;
-        };
-        std::vector<midi_grid::Note> notes;
-        std::array<std::vector<Onset>, 128> byPattern;
-    };
-    std::shared_ptr<const MidiPlayback> midiPlayback = std::make_shared<const MidiPlayback>();
-    std::atomic<int> midiTick {0};
-    std::atomic<int> midiAbsoluteTick {0};
-    // Monotonic across sequence and Arranger wraps; only advances on scheduled ticks.
-    std::atomic<uint64_t> midiRenderTick {0};
-    std::array<uint64_t,128> recordedNoteClip {};
-    std::array<int,128> recordedNoteId {}; // surface thread: active note per pad
-    std::array<int,128> recordedDurationLimit {};
-    std::array<uint64_t,128> recordedStartTick {}; // surface thread: monotonic MIDI render clock
-    static constexpr int defaultRecordGridTicks = 16; // 1/16 notes
-    std::atomic<bool> recordQuantizeEnabled {true}; // independent of grid division
-    std::atomic<int> swingPercent {midi_grid::straight_swing};
-    std::atomic<int> recordGridTicks {defaultRecordGridTicks}; // mirror of the editor division for the audio thread
-    int lastRecordGridTicks = defaultRecordGridTicks; // protected by editMutex
     void setRecordGridTicks(int ticks);
-    std::atomic<bool> fullLevelEnabled {false};
-    std::array<std::atomic<int>, 128> sequenceSpeedPercent {}; // 50, 100, 200; 0 initializes as 100
 
-
-    std::atomic<bool> midiHasNotes {false};
     void publishMidi();
-    std::atomic<int> gridMode {1}; // 0 drum grid, 1 piano roll
-    std::atomic<int> gridLanePage {0}; // 8 lanes per view
-    std::atomic<int> gridCursor {0}; // 1/64-note ticks
-    static constexpr int gridCutTool = 13, gridDrawTool = 14, gridHumanizeTool = 15,
-        gridSelectAllTool = 16, gridRangeTool = 17, gridVelocityTool = 18,
-        gridLegatoTool = 19, gridPanTool = 20, gridLengthTool = 21, gridMoveTool = 22, gridToolCount = 23;
-    int gridEditPattern = -1, gridEditTool = 0, gridPan = 0;
-    int gridRangeStart = 1, gridRangeEnd = 1;
-    bool gridRangeRowOnly = false;
-    int gridVelocityMode = 0, gridVelocityA = 100, gridVelocityB = 100;
     void openGridEditTool(int tool, int pattern);
     bool gridEditToolSurface(const SurfaceEvent&);
     void drawGridEditTool(juce::Graphics&);
     void cutGridNote(int pattern, int lane, int pitch, int at);
     int drawGridNote(int pattern, int lane, int pitch, int tick);
     void resizeDrawnNote(int delta);
-    int gridDrawNoteId = 0;
-    int gridHumanizePattern = -1;
-    int gridHumanizeTimingMs = 5, gridHumanizeVelocity = 7, gridHumanizeLength = 10;
-    uint32_t gridHumanizeSeed = 0;
     bool gridHumanizeSurface(const SurfaceEvent&);
     void drawGridHumanize(juce::Graphics&);
-    std::atomic<int> gridTool {0}; // selected editing operation
-    std::atomic<int> gridZoom {16}; // ticks per visible column: 4,8,16,32,64
-    int gridK1Last = -1; // absolute K1 position, surface thread only; no jump on first touch
-    int gridK1Remainder = 0; // fractional microtick accumulator (denominator 127)
-    std::atomic<bool> gridSelecting {false};
-    std::atomic<int> gridSelectAnchorTick {0};
-    std::atomic<int> gridSelectAnchorRow {0};
-    std::atomic<int> gridVisibleRows {8}; // fader vertical zoom: 4, 8 or 16 rows
-    std::atomic<int> gridRow {0}; // focused row, 0..7
-    bool drumIconPickerOpen = false;
-    int drumIconPickerPad = 0, drumIconPickerSequence = 0, drumIconChoice = 0;
-    std::array<bool, 16> drumIconConsumedPads {};
     bool drumIconSurface(const SurfaceEvent&);
     void drawDrumIconPicker(juce::Graphics&);
     void openPianoRoll();
     void focusPianoRoll(bool keepTime = false);
-    // editMutex protects the Piano Roll view and draft masks. An empty mask shows all pads.
-    std::bitset<128> pianoVisiblePads, pianoPadDraft;
-    int pianoTargetPad = 0, pianoDraftTarget = 0, pianoDraftBank = 0;
-    std::atomic<bool> pianoPadPickerOpen {false};
-    std::bitset<16> pianoPickerConsumedPads; // surface thread only
     bool pianoPadPickerSurface(const SurfaceEvent&);
     void drawPianoPadPicker(juce::Graphics&);
     void applyPianoPadView();
@@ -274,8 +230,6 @@ private:
     void pasteGridNotes(int tick, int pattern);
     static juce::String pianoPadLabel(int pad);
     static juce::Colour pianoPadColour(int pad);
-    std::atomic<int> gridPitchTop {63}; // highest visible piano pitch
-    std::vector<int> gridSelectionBeforeDrag; // Sorted IDs from before an additive gesture.
     void moveGridSelection(int microsteps, int grid = 0);
     void moveGridSelectionBySteps(int steps, bool fine = false);
     std::vector<StepEdit> undoSteps, redoSteps;
@@ -302,8 +256,6 @@ private:
         return repeatRates[size_t((triplet ? 4 : 0) + first + button)];
     }
     void stepRepeatRate(int delta);
-    static constexpr int levelsArpMode = 7;
-    static constexpr int levelsModeCount = levelsArpMode + 1;
     int lastArpPad = -1; // audio thread only
 
     std::array<std::atomic<unsigned>,128> padVelocity {};
@@ -368,8 +320,6 @@ private:
     void setPadInsertParameter(unsigned pad, unsigned slot, int parameter, float value, bool relative);
     // Lock-free, block-rate Arranger compressor display telemetry. Index 33 is input.
     static constexpr int instrumentFxChannel = opensampl_routing::lastMixerChannel + 1;
-    static constexpr size_t instrumentFxIndex = opensampl_routing::fxChannels;
-    static constexpr size_t insertEditorChannels = instrumentFxIndex + 1;
     std::array<std::array<std::atomic<float>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerCompInput {}, arrangerCompOutput {}, arrangerCompReduction {};
  // display thread only
 
@@ -470,8 +420,6 @@ private:
     std::array<TypedTimeFxSlot, 64> arrangerPadTimeFxPool {};
     size_t arrangerPadTimeFxClearIndex = 0;
     size_t typedTimeFxClearIndex = 0; // audio-thread-only incremental cleanup
-
-
 
     std::array<std::atomic<bool>, 16> shiftedPadConsumed {};
     void editPatternStep(int pattern, int pad, int step, uint8_t value);
@@ -706,7 +654,6 @@ private:
     void checkpointManualChop();
     void undoManualChop(bool redo);
 
-
     std::atomic<bool> chopMarkerSelected {true};
     int chopK3Last = -1;
 
@@ -726,7 +673,7 @@ private:
         float velocitySensitivity = 1.f;
     };
     static constexpr int maxPortamentoMs = 500;
-    enum class PadNoteOrigin : uint8_t { Sequence, Levels, External, Other };
+    using PadNoteOrigin = opensampl::PadNoteOrigin;
     struct GlideLane {
         uint64_t clip = 0;
         size_t midiPort = 0;
@@ -1054,6 +1001,30 @@ private:
     void remotePad(unsigned, uint8_t, uint64_t = 0);
     void remotePointerPress(int, int, uint64_t, bool localMouse = false);
     void drawContent(juce::Graphics&);
+    struct PageFrame;
+    bool drawDeviceOverlay(juce::Graphics& g);
+    void drawFlexerPage(juce::Graphics& g);
+    bool drawAutomationPage(juce::Graphics& g);
+    bool drawPageHeader(const PageFrame& frame);
+    void drawPageLegend(PageFrame& frame);
+    void drawTransportStrip(juce::Graphics& g, int pg, int y, int height);
+    void drawPageOverlays(const PageFrame& frame);
+    void drawEq6Editor(const opensampl_display::PagePainter& paint, const std::array<std::atomic<float>, 20>& parameters, int selected, juce::Colour theme, bool sampleEdit = false);
+    void drawLevelsPage(const PageFrame& frame);
+    void drawMainPage(const PageFrame& frame, const Slot& pageSlot, const juce::String& sampleName, const std::shared_ptr<const Sample>& selectedSample);
+    bool drawSampleEditPage(const PageFrame& frame, const Slot& pageSlot, const juce::String& sampleName,
+                            const std::shared_ptr<const Sample>& selectedSample, bool sliceTune);
+    void drawSequencerPage(const PageFrame& frame);
+    bool drawMixerPage(const PageFrame& frame, const Slot& pageSlot);
+    void drawFileList(const opensampl_display::PagePainter&, bool soundBrowser,
+                      const std::vector<juce::File>&, int selectedIndex, const juce::String& location,
+                      const char* emptyText, const std::function<juce::String(const juce::File&)>& label);
+    void drawBrowserPage(const PageFrame& frame);
+    void drawSamplerPage(const PageFrame& frame);
+    void drawArrangerPage(const PageFrame& frame);
+    void drawPadFxPage(const PageFrame& frame);
+    void drawProjectsPage(const PageFrame& frame);
+
     void serviceUsbMouse();
     void drawUsbMouse(juce::Graphics&);
     void applyUsbMouseEvents(const UsbMouse::Poll&);
@@ -1190,99 +1161,76 @@ private:
     int arrangerPresetTarget = -1, arrangerPresetIndex = -1;
     bool isInsertReorderGesture(const SurfaceEvent&) const;
     void moveMixerInsert(int direction);
-    struct Voice {
-        double lfoBeats = 0.;
-        int lfoSequence = -1;
-        opensampl_sample_lfo::Settings lfo;
-        opensampl_sample_lfo::PadClock lfoOrigin;
-        opensampl_sample_lfo::LowPass lfoFilter;
-        float notePan = 0.f;
-        std::shared_ptr<const Sample> sample;
-        std::shared_ptr<const InstrumentAssignment> instrument;
-        opensampl_knob_fx::ExternalFx::InstrumentVoice* pluginVoice = nullptr;
-        triad3::Engine synth;
-        opensampl_xland::Voice xland;
-        int instrumentSequence = -1, synthNote = 60, synthLevelKey = -1;
-        size_t externalPort = 0;
-        int externalChannel = 0, externalNote = -1;
-        bool externalGateReleased = false;
-        bool synthReleased = false;
-        int synthRecordOnset = -1, synthRecordPattern = -1, levelRecordPitch = 60;
-        uint64_t synthRecordClip = 0;
-        double synthRecordAge = 0., synthRecordTempo = 120.;
-        double position = 0.0;
-        double increment = 1.0;
-        double glideTarget = 1.0, glideFactor = 1.0;
-        size_t sampleLoopBegin = 0, sampleLoopEnd = 0, sampleLoopCrossfade = 0;
-        bool nativeKeygroup = false;
-        opensampl_keygroup::Envelope keygroupEnvelope;
-        bool keygroupPedalHeld = false;
-        int externalInputTrack = -1;
-        opensampl_midi_link::TrackInput::Port externalInputSource = opensampl_midi_link::TrackInput::Off;
-        double keygroupBend = 1.0;
-        double noteEndAge = -1.0;
-        unsigned glideFrames = 0;
-        unsigned layerIndex = 0;
-        PadNoteOrigin noteOrigin = PadNoteOrigin::Other;
-        size_t end = 0;
-        size_t begin = 0;
-        bool reverse = false;
-        bool sequenced = false;
-        bool chop = false;
-        bool extraLayer = false;
-        uint32_t layerStrike = 0;
-        bool progressionVoice = false; // 16 Levels progression voice budget
-        int arrangerTrack = -1; // -1: direct pad/sequence bus; 0..31: Arranger channel
-        uint64_t arrangerClipId = 0; // source clip identity for independent fades
-        int64_t songSegmentStart = -1;
-        unsigned pad = 0;
-        int soundSequence = -1;
-        unsigned gatePad = 0;
-        int articulation = 0, articulationHits = 0;
-        int articulationPeriod = 0, articulationNext = 0;
-        bool articulationGate = false;
-        std::shared_ptr<const opensampl_input_fx::PadEq6> sampleEq6;
-        std::array<opensampl_input_fx::Biquad, 6> sampleEq6Bands {};
-        int muteGroup = 0, muteGroupSequence = -1, muteGroupFade = -1;
-        std::shared_ptr<const SoundKit> soundKit;
-        std::shared_ptr<const InsertKit> insertKit;
-        // EQ belongs to the sounding voice, not the shared pad number.
-        std::array<float,3> sequenceEqGains {1.0f,1.0f,1.0f};
-        double durationSeconds = -1.0; // MIDI note gate; negative means sample-defined duration
-        double releaseStarted = -1.0;
-        float releaseLevel = 0.0f;
-        float gain = 0.0f;
-        bool active = false;
-        float lastLeft = 0.f, lastRight = 0.f;
-        int lastTrack = -1, lastInstrumentBus = -1;
-        double age = 0.0;
-        float eqLpL = 0, eqLpR = 0, eqHpL = 0, eqHpR = 0;
-        // Sequence-owned insert coefficients and filter memory. Never share
-        // these between concurrent voices using the same pad number.
-        std::array<float,padInsertSlots> fxFilterL {}, fxFilterR {};
-        std::array<float,padInsertSlots> fxEnvelope {}, fxSlowEnvelope {};
-        std::array<float,padInsertSlots> fxLowL {}, fxLowR {};
-        std::array<float,padInsertSlots> fxHoldL {}, fxHoldR {};
-        std::array<int,padInsertSlots> fxHoldCounter {};
-        // Arranger post-voice dynamics/modulation: voice-owned DSP state.
-        // This avoids cross-sequence state leakage on shared pad numbers.
-        std::array<int,padInsertSlots> timeFxSlots {[]{std::array<int,padInsertSlots> slots; slots.fill(-1); return slots;}()};
-        bool hasExtendedFx = false;
-        uint8_t sequenceInsertMask = 0;
-        int timeFxTailFrames = 0;
-        bool hasTimeFx = false;
-        std::array<float,padInsertSlots> postLimiterEnvelope {};
-        std::array<float,padInsertSlots> postPanPhase {};
-        std::array<opensampl_fx::GateState,padInsertSlots> postGateState {};
-        std::array<opensampl_fx::DeEsserState,padInsertSlots> postDeEsserState {};
-        // Six EQ6 biquads per insert, with independent delay elements per voice.
-        struct VoiceEq6State { float z1L=0, z2L=0, z1R=0, z2R=0; };
-        std::array<std::array<VoiceEq6State,6>,padInsertSlots> postEq6State {};
-
-
-    };
+    using Voice = opensampl::SampleVoice<SoundKit, InsertKit, padInsertSlots>;
     void releaseArrangerPadTimeFx(Voice&) noexcept;
     std::array<Voice, 256> voices; // Audio thread only
+    struct LooperTake;
+    struct ReadyAudioClip;
+    struct InstrumentVoiceRoute;
+    template<class OutputTime, class SendTimedLive>
+    struct LevelFrame;
+    template<class OutputTime, class SendTimedLive>
+    bool renderLevelFrame(const LevelFrame<OutputTime, SendTimedLive>& state);
+    template<class OutputTime, class TrackPlaysLocally, class SendSequencedNote, class TriggerMidiNotes, class StepAtTick, class TrackNeedsSignal, class UpdateTiming, class PlayPadRepeats>
+    struct SequencerFrame;
+    template<class OutputTime, class TrackPlaysLocally, class SendSequencedNote, class TriggerMidiNotes, class StepAtTick, class TrackNeedsSignal, class UpdateTiming, class PlayPadRepeats>
+    bool renderSequencerFrame(const SequencerFrame<OutputTime, TrackPlaysLocally, SendSequencedNote, TriggerMidiNotes, StepAtTick, TrackNeedsSignal, UpdateTiming, PlayPadRepeats>& state);
+    template<class RefreshExtendedBus, class DuckTarget, class MeterInstrument, class RackHasSignal, class ConfigureInstrumentBus, class TrackNeedsSignal, class VoiceClip, class MarkPad, class DuckAndColor, class AddClipBus>
+    struct VoiceMixFrame;
+    template<class RefreshExtendedBus, class DuckTarget, class MeterInstrument, class RackHasSignal, class ConfigureInstrumentBus, class TrackNeedsSignal, class VoiceClip, class MarkPad, class DuckAndColor, class AddClipBus>
+    void mixVoiceFrame(const VoiceMixFrame<RefreshExtendedBus, DuckTarget, MeterInstrument, RackHasSignal, ConfigureInstrumentBus, TrackNeedsSignal, VoiceClip, MarkPad, DuckAndColor, AddClipBus>& state);
+    template<class DuckTarget, class ShowsSpectrum, class MeterInstrument, class ApplyKnobFx, class TrackNeedsSignal, class MarkPad, class DuckAndColor, class AddClipBus, class FinishMixStage>
+    struct PadMixFrame;
+    template<class DuckTarget, class ShowsSpectrum, class MeterInstrument, class ApplyKnobFx, class TrackNeedsSignal, class MarkPad, class DuckAndColor, class AddClipBus, class FinishMixStage>
+    void mixPadFrame(const PadMixFrame<DuckTarget, ShowsSpectrum, MeterInstrument, ApplyKnobFx, TrackNeedsSignal, MarkPad, DuckAndColor, AddClipBus, FinishMixStage>& state);
+    template<class AudioWindowFor, class AddClipBus>
+    struct ClipMixFrame;
+    template<class AudioWindowFor, class AddClipBus>
+    void mixClipFrame(const ClipMixFrame<AudioWindowFor, AddClipBus>& state);
+    template<class DuckAndColor>
+    struct TrackMixFrame;
+    template<class DuckAndColor>
+    void mixTrackFrame(const TrackMixFrame<DuckAndColor>& state);
+    struct RenderStageTimer;
+    struct LegacyTransportStart;
+    struct VoiceInsertMeters;
+    bool prepareRenderStop();
+    LegacyTransportStart beginLegacyTransport();
+    void snapshotInsert(opensampl_input_fx::Slot& slot, size_t ch, size_t fx,
+                                     const std::atomic<float>& amount, const std::atomic<float>& mix,
+                                     const std::atomic<bool>& bypass);
+    void snapshotChannelInserts(bool transportPlaying, const opensampl_knob_fx::ExternalFx::RackState* externalTracks);
+    void renderTypedArrangement(AudioBlock& output, RenderStageTimer& stageTimer, bool transportPlaying,
+                                           bool externalMixerFx, const opensampl_knob_fx::ExternalFx::Inserts& externalMasterInserts,
+                                           const opensampl_knob_fx::ExternalFx::RackState* externalTracks);
+    void scheduleLevelGesture(const LevelGesture& gesture, int maxGrid = midi_grid::microticks_per_bar,
+                                       bool firstRepeat = false);
+    void drainLevelGestures();
+    unsigned compactActiveVoices();
+    struct VoiceInsertSnapshot;
+    struct VoicePadControl;
+    using VoicePadControls = std::array<VoicePadControl, 128>;
+    VoicePadControls snapshotVoicePadControls();
+    bool renderVoiceSource(Voice& voice, const VoicePadControl& control, const PadAssignment* sound,
+                                       unsigned frame, float effectTempo, double stretch, double ageSeconds,
+                                       float padGain, float& voiceL, float& voiceR, bool& sourceEnded);
+    void processVoiceInserts(Voice& voice, uint8_t voiceInsertMask, const std::array<VoiceInsertSnapshot, padInsertSlots>& inserts,
+                                        VoiceInsertMeters& insertMeters, float& voiceL, float& voiceR);
+    void processFlexerFrame(float& left, float& right, const Sample* scratchSampleForBlock, bool scratchSampleModeForBlock,
+                                       float flexerBypassTarget, float flexerBypassStep, float flexerSpeedSlew);
+    void publishCapturedFrames(bool captureArrangerForBlock, size_t takeFrames, const int16_t* streamBlock,
+                                           size_t streamFrames, bool padTakeFinished);
+    void publishMixProfiling(bool profiledFrame, const std::array<std::chrono::steady_clock::duration, 3>& profileTimes,
+                                         unsigned probeFrames, unsigned clampedFrames, float masterInputPeak, float outputPeak);
+    void publishInsertMeters(bool arrangerForBlock, const std::array<float, opensampl_routing::tracks>& trackPeakL,
+                                         const std::array<float, opensampl_routing::tracks>& trackPeakR,
+                                         const std::array<float, opensampl_routing::buses>& busPeakL,
+                                         const std::array<float, opensampl_routing::buses>& busPeakR,
+                                         int trackEqAnalyzer, int instrumentDisplayBus, int visualIndex, int visualChannel,
+                                         int sampleEqPad, const VoiceInsertMeters& insertMeters);
+    void publishMixOutput(AudioBlock& output, bool exportForBlock, bool previewForBlock, bool groupBounce, float groupPeak,
+                                      bool alignedForBlock, int bounceTrack, const AudioBlock& bouncedAudio, float listeningVolume);
+    void publishVoicePlayheads();
     // Dense active-voice index: maintained exclusively on the audio thread.
     std::array<unsigned, 256> activeVoiceIndices{};
     std::array<bool, 256> activeVoiceRegistered{};
@@ -1314,10 +1262,7 @@ private:
     std::array<std::atomic<float>, 128> padPlayhead {};
     std::array<std::atomic<unsigned>, 128> trigger {}; // MIDI -> audio thread
     std::array<std::atomic<int>, 128> triggerPitch {}; // 16 Levels audition pitch (MIDI 60 = unshifted)
-    std::atomic<int> levelsMode {0}; // 0 pitch, 1 velocity, 2 ratchet, 3 scales, 4 chords, 5 progressions, 6 patterns
     std::atomic<int> levelsSourcePad {0};
-    int levelsReturnPage = 0, levelsReturnInstrumentPage = 0; // Surface thread only.
-    std::atomic<bool> levelsFromArranger {false}; // Keep Arranger audio active while 16 Levels is open.
     std::atomic<uint64_t> levelsRecordClipId {0};
     uint64_t provisionalTakeClip = 0;
     int provisionalTakePreviousSequence = -1;
@@ -1355,7 +1300,6 @@ private:
     int midiClockResumeSong = 0;
     enum class MidiClockCommand { None, Start, Continue };
     MidiClockCommand midiClockPending = MidiClockCommand::None;
-    static constexpr int arrangerTrackCount = 32;
     struct RoutedInputEvent {
         uint64_t token = 0, rendered = 0;
         unsigned take = 0, transport = 0;
@@ -1406,53 +1350,7 @@ private:
     bool deliverMidiNote(MidiOutput&, MidiDelivery&, unsigned note, unsigned velocity);
     void stopMidiClock();
     void stopSequencerTransport();
-    // Single producer (surface) / single consumer (audio) fixed-size gesture queue.
-    // The producer writes payload before publishing the write index (release).
-    struct LevelGesture { int mode = 0, key = 0, velocity = 100, strum = 0; unsigned press = 0; };
-    static constexpr unsigned levelGestureCapacity = 256;
-    std::array<LevelGesture, levelGestureCapacity> levelGestures {};
-    std::atomic<unsigned> levelGestureWrite {0}, levelGestureRead {0};
-    std::atomic<unsigned> levelGestureOverflow {0};
-    // Diagnostic counters: UI pad press -> audio callback -> audible voice allocation.
-    std::atomic<unsigned> levelPadEvents {0}, levelAudioGestures {0}, levelVoiceStarts {0}, levelMissingSamples {0};
-    std::atomic<int> levelAudioOwner {0};
-    struct LevelHit { double frames = 0; int pitch = 60, velocity = 100, duration = 256; bool direct = false, pattern = false, progression = false; int patternKey = -1, physicalKey = -1; int quantizeOffset = 0, maxGrid = midi_grid::microticks_per_bar; bool followPad = false, firstRepeat = false, pitchedPad = false; int mode = -1; bool delayed = false, firstTone = false, repeating = false; unsigned press = 0; };
-    uint64_t levelHitMask = 0;
-    std::array<LevelHit, 64> levelHits {}; // audio thread, bounded and allocation-free
-    struct LevelRecordedHit {
-        int pad, pitch, velocity, microtick, pattern, duration;
-        uint64_t clipId;
-        bool resize = false;
-        uint64_t renderTick = 0;
-        unsigned stopGeneration = 0;
-    };
-    static constexpr unsigned levelRecordCapacity = 2048;
-    std::array<LevelRecordedHit, levelRecordCapacity> levelRecorded {};
-    std::atomic<unsigned> levelRecordWrite {0}, levelRecordRead {0};
-    std::atomic<int> levelsRoot {0}; // 0-11 chromatic root, adjusted by K1
-    std::atomic<bool> levelsMinor {false}; // legacy major/minor choice for other modes
-    std::atomic<int> levelsScale {0}; // K2 in Scales mode: shared scale library index
-    std::atomic<int> levelsPitchScale {14}; // Chromatic keeps the original Pitch layout.
     void browseProgressions(int delta);
-    std::atomic<int> progressionGenre {0};
-    std::atomic<int> progressionIndex {0}; // index within the active genre
-    std::atomic<bool> progressionStrumDown {false};
-    std::atomic<int> progressionStrum {0}; // Fader: 0 = simultaneous, 127 = maximum upward strum
-    std::atomic<int> levelsOctave {0}; // K3 in Scales and Progressions modes: -3 to +3 octaves, default 0
-    // Per-pad held state enables polyphonic note repeat in 16 Levels.
-    std::array<std::atomic<bool>, 16> levelsPadHeld {};
-    std::array<std::atomic<unsigned>, 16> levelsPadPress {};
-    std::array<std::atomic<int>, 16> levelsPadVelocity {};
-    std::array<double, 16> levelsRepeatFramesLeft {}; // audio thread only
-    std::array<bool, 16> levelsRepeatArmed {}; // audio thread only
-    std::atomic<int> levelsHeldRatchet {-1}; // momentary roll, -1 when released
-    std::atomic<int> levelsRatchetVelocity {100};
-    // Free-running Ratchet clocks for stopped audition and Ratchet alone.
-    std::array<double, 16> ratchetPadFramesLeft {}; // audio thread only
-    std::array<bool, 16> ratchetPadArmed {}; // audio thread only
-    std::atomic<int> levelsHeldPattern {-1}; // -1 stops held pattern playback
-    int levelLoopKey = -1; // audio thread
-    double levelLoopFrames = 0.0; // audio thread
 
     std::array<std::atomic<bool>, 128> held {};
     std::array<unsigned, 128> lastTrigger {}; // Audio thread only
@@ -1474,11 +1372,6 @@ private:
     int seqReturnPage = 2;
     void chooseSequence(int index, bool stopVoices = true);
     std::vector<uint64_t> audioClipsInCursorBar() const;
-    bool arrangerAudioSelection = false;
-    bool arrangerMultiCopyOpen = false;
-    uint64_t arrangerMultiCopyFocus = 0;
-    std::vector<uint64_t> arrangerMultiCopyClips;
-    juce::String arrangerMultiCopyStatus;
     bool arrangerMultiCopySurface(const SurfaceEvent&);
     void closeArrangerMultiCopy();
     std::vector<uint64_t> arrangerMultiCopyCandidates() const;
@@ -1593,60 +1486,9 @@ private:
     void openSectionEditor(int firstBar, int endBar, int destinationBar, SectionAction);
     bool applySectionEdit(SectionAction, int firstBar, int endBar, int destinationBar);
     void drawSectionEditor(juce::Graphics&);
-    enum class TimingEditor { Closed, Sequence, Marker, Project };
-    std::atomic<TimingEditor> timingEditor {TimingEditor::Closed};
-    int timingField = 0, draftTempoHundredths = 0, draftMeter = 0, editingMarkerBar = 0;
-    bool markerDeleteConfirm = false;
-    std::map<int, std::string> arrangerMarkers;
-    opensampl_lyrics::Editor markerEditor {24};
-    std::array<bool, 16> timingConsumedPads {};
-    static constexpr int defaultProjectBpm = 90;
-    std::atomic<float> bpm {defaultProjectBpm};
-    // Surface-thread tap history. Three taps (two intervals) establish tempo;
-    // subsequent taps average up to four recent intervals.
-    std::array<std::chrono::steady_clock::time_point, 5> tempoTaps {};
-    int tempoTapCount = 0;
-    std::array<std::atomic<int>, 128> sequenceBars {}; // per-pattern length, initialized to 1 bar
-    int seqK2Last = -1, seqK3Last = -1; // absolute controllers; surface thread only
-    int seqK3Remainder = 0;
-    std::atomic<bool> metronomeEnabled {true};
-    std::atomic<bool> countInEnabled {true};
-    std::atomic<bool> sequenceRecordReady {false}; // opens at first sequencer beat
-    std::atomic<bool> countInGraceWindow {false}; // final 50 ms of count-in; audio-thread published
-    std::atomic<int> countInRemaining {0}; // UI: beats remaining
-    int countInBeats = 0; // audio thread only
-    double beatFramesLeft = 0.0; // audio thread only
-    double clickPhase = 0.0; // audio thread only
-    int clickSamplesLeft = 0; // audio thread only
-    bool clickAccent = false;
 
-    std::atomic<int> currentStep {0}; // sixteenth-note cursor in the active sequence
-    // Home SHIFT+ERASE copy gesture; surface thread owns destination mask.
-    std::atomic<bool> eraseHeld {false};
-    std::array<std::atomic<bool>, 128> erasePadHeld {};
-    // Store pad index + 1 until the physical release, even across bank changes.
-    std::array<int, 16> erasePadTargets {};
-    int64_t eraseLastTick = -1;
-    int eraseLastSequence = -1;
     void serviceHeldPadErase();
-    std::atomic<int> clearPadConfirm {-1}; // -1 = closed, otherwise absolute pad index
-    std::atomic<int> clearPadStop {-1}; // audio thread owns voice shutdown
-    bool padCopyActive = false;
-    int padCopySource = -1;
-    std::array<bool, 128> padCopyDestinations {};
     void finishPadCopy();
-    std::atomic<int> selectedPad {0}; // absolute pad 0..127
-    static constexpr int browserPanelTop = 69;
-    static constexpr int browserRowsTop = browserPanelTop + 28;
-    static constexpr int browserRowHeight = 23;
-    static constexpr int browserVisibleRows = 4;
-    static constexpr int soundBrowserVisibleRows = 5;
-    std::atomic<int> browserDestinationPad {0}; // selected by tapping a pad in the sound browser
-    std::atomic<int> activeBank {0}; // bank A..H
-    std::array<std::atomic<int>, 16> physicalPadBank {}; // keep note-off routed to original bank
-    std::atomic<int> page {0}; // Pads, Sample, Sequence, Mixer, System, Browser, Recorder, Song, FX
-    std::atomic<int> parameter {0};
-    std::atomic<float> master {0.8f};
     // Project browser state lives on the control/service thread; UI reads snapshots.
     const juce::File storageRoot;
     juce::File sdRoot() const;
@@ -1656,31 +1498,10 @@ private:
     juce::File resolveProjectMedia(const std::string& path, const juce::File& projectDirectory) const;
     std::string serializeProjectMedia(const std::string& path) const;
     juce::File projectDirectory;
-    juce::File projectCurrentFile;
-    std::shared_ptr<const std::vector<juce::File>> projectFiles = std::make_shared<const std::vector<juce::File>>();
-    std::atomic<int> projectIndex {0};
-    std::atomic<bool> projectNaming {false};
-    std::atomic<bool> projectOverwriteConfirm {false};
-    std::atomic<bool> projectLoadConfirm {false};
-    std::atomic<bool> projectNewConfirm {false};
-    int projectReturnPage = 0;
-    std::atomic<bool> projectPreviewEnabled {false};
-    std::atomic<bool> projectNewRequested {false};
-    juce::File projectLoadTarget;
-    enum class ProjectReplacement { None, Open, New };
-    ProjectReplacement projectReplacementConfirm = ProjectReplacement::None;
-    ProjectReplacement projectAfterSave = ProjectReplacement::None;
     void confirmProjectReplacement(ProjectReplacement action);
     void performProjectReplacement(ProjectReplacement action);
     bool resetEmptyProject();
-    std::atomic<bool> projectDeleteConfirm {false};
-    std::atomic<bool> projectDeleteRequested {false};
-    juce::File projectDeleteTarget;
     bool deleteSelectedProject();
-    std::atomic<bool> projectOverwriteRequested {false};
-    juce::File projectOverwriteTarget;
-    opensampl_lyrics::Editor projectNameEditor {64};
-    std::array<bool,16> projectNameConsumedPads {};
     void beginProjectNameEditing(const juce::String& initial);
     bool projectNamePadSurface(const SurfaceEvent&);
     void drawPhoneKeypad(juce::Graphics&, int top, bool multiline);
@@ -1689,31 +1510,14 @@ private:
                                 juce::Rectangle<int>, float fontSize, juce::Colour);
     void drawBrowserKeypad(juce::Graphics&, const opensampl_lyrics::Editor&, const juce::String& title);
     void drawProjectNameEditor(juce::Graphics&);
-    bool shutdownInProgress = false;
-    std::atomic<bool> projectNameClearConfirm {false};
-    std::atomic<bool> projectNamePresetsOpen {false};
-    std::atomic<int> projectPresetCategory {0};
-    std::atomic<int> projectPresetIndex {0};
-    std::atomic<bool> projectPresetChooseCategory {true};
-    juce::String projectNameDraft {"NEW PROJECT"};
-    std::atomic<bool> projectRescanRequested {false};
     void scanProjects();
     bool projectEnter();
     bool projectBack();
     juce::File projectSelectedFile() const;
     bool projectPreviewAvailable() const;
-    std::shared_ptr<const juce::String> projectOperationMessage;
-    std::atomic<bool> projectOperationVisible {false};
-    std::atomic<bool> projectLoading {false};
-    std::atomic<int> projectLoadPercent {0};
-    std::shared_ptr<const juce::String> projectLoadStage;
-    std::shared_ptr<const juce::String> projectLoadFailure;
-    std::atomic<bool> saveRequested {false};
-    std::atomic<int> projectSaveProgress {-1}; // -1 idle, 0..99 during a requested save
     void drawProjectSaveProgress(juce::Graphics&, int progress) const;
     bool projectSaveBusy() const;
     void reportProjectSaveProgress(int progress);
-    std::atomic<bool> loadRequested {false};
     std::atomic<bool> exitRequested {false};
     double midiPhase = 0.0; // Audio thread only
  // Audio thread only
@@ -1725,19 +1529,11 @@ private:
     std::array<uint64_t, 2> idleMidiVoiceMask{}; // Audio-thread-only free pool
     void changeParameter(int delta);
     bool saveProject(bool recovery = false, bool collect = false);
-    std::atomic<bool> projectCollectRequested {false};
-    juce::File collectedProjectFolder;
     juce::File recoveryProjectFile() const;
     bool clearProjectRecovery();
     void serviceProjectRecovery();
-    enum class RecoveryAction { None, Recover, Discard };
-    RecoveryAction recoveryAction = RecoveryAction::None;
-    std::atomic<bool> recoveryPrompt {false};
-    bool recoveryChecked = false;
-    Clock::time_point nextRecoveryCheck {};
 
     bool renderProjectPreview(const juce::File& projectFile);
-    std::atomic<bool> projectPreviewRenderFailed {false};
     bool loadProject();
     bool loadProjectFile(const juce::File& file);
     juce::Typeface::Ptr font;
@@ -1953,69 +1749,20 @@ private:
     };
     std::optional<ChopAssignmentRequest> chopRequested; // guarded by insertAutomationMutex
     void serviceChopAssignment();
-    // 0 idle, 1 recording, 2 stop requested, 3 stopped and ready to write.
-    // Only audio thread transitions 2 -> 3, preventing capture buffer write races.
-    std::atomic<int> captureState {0};
-    std::atomic<size_t> capturedFrames {0};
-    // Arranger capture: UI confirms first; audio callback starts after count-in.
-    std::atomic<bool> arrangerRecordWarning {false};
-    std::atomic<const char*> arrangerRecordError {nullptr};
-    std::atomic<bool> arrangerCapture {false};
-    std::atomic<int> arrangerCaptureTrack {0};
-    std::atomic<int64_t> arrangerCaptureTick {0};
-    std::atomic<int64_t> arrangerCaptureEndTick {0}; // exclusive, zero for an unbounded take
-    std::atomic<float> arrangerCaptureBpm {120};
-    // SPSC ring: audio callback writes PCM, worker streams WAV to SD card.
-    dsp::StereoFrameQueue<int16_t> streamRing {1u << 19};
-    std::atomic<bool> streamStop {false}, streamFailed {false};
-    std::thread streamThread;
-    std::string streamPath;
-    uint64_t streamWritten = 0; // Read by the service thread after joining the writer.
     bool startArrangerVocalTake();
     bool startStream();
     void finishStream();
     bool requestCaptureStop() noexcept;
-    std::vector<float> captureBuffer; // allocated once, written only by audio thread
-    // Playlist edits occur on the UI/service thread. The audio callback only
-    // reads immutable snapshots; never lock or allocate in render().
-    opensampl_playlist::Playlist playlist;
-    // Immutable downsampled audio peaks. Built only by service(), never draw()/render().
-    struct WaveformPreview { std::vector<float> peaks; int sampleRate=48000; int64_t frames=0; };
-    using WaveformPreviews = std::map<std::string, WaveformPreview>;
-    std::shared_ptr<const WaveformPreviews> waveformPreviews = std::make_shared<const WaveformPreviews>();
-    std::shared_ptr<const std::vector<opensampl_playlist::Clip>> waveformPlaylistSeen;
-    std::shared_ptr<const opensampl_playlist::PlaybackIndex> playlistPlayback =
-        std::make_shared<const opensampl_playlist::PlaybackIndex>();
     std::shared_ptr<const std::vector<opensampl_playlist::Clip>> publishedPlaylist() const;
-    std::atomic<bool> playlistMode {false};
-    // Grid audition is a listening preference, independent of Arranger recording.
-    std::atomic<bool> sequenceArrangerMonitor {false};
     bool sequenceArrangerMonitoring() const noexcept {
         return page.load(std::memory_order_relaxed) == 2 &&
             sequenceArrangerMonitor.load(std::memory_order_relaxed) &&
             !classicSongOpen.load(std::memory_order_relaxed);
     }
-    bool sequenceArrangerWasActive = false; // audio thread only
 
-    std::atomic<int> playlistCursorBar {0};
-    std::atomic<bool> arrangerLoopEnabled {false};
     int64_t arrangerLoopStartTick() const noexcept;
     int64_t arrangerLoopEndTick() const noexcept;
     int64_t arrangerRecordStartTick(int64_t tick) const noexcept;
-    std::atomic<int> arrangerLoopStartBar {0}; // zero-based start; end is exclusive
-    std::atomic<int> arrangerLoopBars {8};
-    bool arrangerLoopSelectEnd = false;
-    std::atomic<bool> arrangerLoopEditing {false};
-    std::atomic<bool> arrangerFollowPlayhead {true};
-    int arrangerFollowK2Last = -1;
-    std::atomic<int> playlistTrack {0};
-    std::atomic<int> playlistPixelsPerBar {33}; // SHIFT+fader: horizontal arranger zoom
-    std::atomic<int> playlistVisibleTracks {4}; // fader: 2, 4, 6 or 8 arranger lanes
-    // Song editor track designations (not yet persisted or rendered by arrangement engine).
-    static constexpr int timelineTrackCount = arrangerTrackCount + 2;
-    static constexpr int flexibleTrack = 3;
-    static constexpr int mixerAutomationSlot = 20;
-    enum MixerAutomation { Volume, Pan, Mute, Solo };
     int arrangerTrackType(int track) const noexcept {
         return track >= 0 && track < arrangerTrackCount ? playlistTrackTypes[size_t(track)].load() : -1;
     }
@@ -2023,32 +1770,13 @@ private:
     static bool allowsAudio(int type) noexcept { return type == 2 || type == flexibleTrack; }
     static bool validAutomationTarget(int channel, int slot, int parameter);
     void setMixerAutomation(int channel, int parameter, float value, bool capture);
-    bool mixerAutomationTake = false;
-    std::array<std::atomic<int>, arrangerTrackCount> playlistTrackTypes {};
-    std::array<std::atomic<int>, arrangerTrackCount> playlistTrackColors {}; // palette index, persisted in project
-    // Folder membership affects timeline visibility; mixer routing stays independent.
-    std::array<std::atomic<int>, arrangerTrackCount> arrangerFolderGroups {};
-    std::array<std::atomic<bool>, arrangerTrackCount> arrangerFolderCollapsed {};
     int arrangerFolderAnchor(int track) const;
     std::vector<int> arrangerTimelineRows(bool studio = false) const;
     int arrangerTimelineRowIndex(const std::vector<int>& rows, int track) const;
     bool toggleArrangerFolder();
-    std::array<std::atomic<float>, arrangerTrackCount> arrangerGain {}, arrangerPan {}, arrangerPeakL {}, arrangerPeakR {};
-    std::array<std::atomic<bool>, arrangerTrackCount> arrangerMuted {}, arrangerSolo {};
     juce::String arrangerOutputLabel(int destination) const;
     int liveUsbTrack() const;
-    UsbStems usbTracks {}; // audio thread only
-    bool usbTracksActive = false;
-    unsigned typedUsbFrame = 0;
     void writeUsbTrackFrame(const opensampl_routing::Frame&, unsigned frame);
-    std::array<std::atomic<int>, arrangerTrackCount> arrangerTrackOutput {};
-    std::array<std::array<std::atomic<float>, opensampl_routing::returns>,
-               arrangerTrackCount + opensampl_routing::subs> arrangerSends {};
-    std::array<std::atomic<float>, opensampl_routing::buses> arrangerBusGain {}, arrangerBusPan {}, arrangerBusPeakL {}, arrangerBusPeakR {};
-    std::array<std::atomic<bool>, opensampl_routing::buses> arrangerBusMute {}, arrangerBusSolo {};
-    bool arrangerRoutingOpen = false, arrangerMidiRoutingOpen = false, arrangerMidiInputOpen = false;
-    std::array<std::atomic<int>, arrangerTrackCount> arrangerTrackMidi {}, arrangerTrackMidiInput {}, arrangerTrackMidiSource {};
-    std::array<std::atomic<bool>, arrangerTrackCount> arrangerTrackMidiArmed {};
     opensampl_input_fx::Chain::SidechainFrame arrangerSidechainFrame {};
     uint32_t arrangerSidechainSources = 0;
     opensampl_routing::Routing typedRouting; // audio thread snapshot for typed playback
@@ -2084,67 +1812,12 @@ private:
     std::atomic<bool> arrangerMixerOpen {false};
     std::atomic<bool> arrangerInputInsertsOpen {false};
     std::atomic<int> arrangerMixerChannel {0}; // 0..31 tracks, 32 input, 33 master
-    UsbAudioInput arrangerUsbInput;
-    // Keep existing numeric IDs stable for saved projects.
-    enum class ArrangerInputSource { Off, Line, Mic, Usb, Interface, LineLeft, LineRight };
-    static constexpr std::array arrangerInputChoices {
-        ArrangerInputSource::Off, ArrangerInputSource::Line, ArrangerInputSource::LineLeft,
-        ArrangerInputSource::LineRight, ArrangerInputSource::Mic, ArrangerInputSource::Usb,
-        ArrangerInputSource::Interface
-    };
-    static constexpr const char* arrangerInputNames[] {
-        "off", "line", "mic", "usb", "interface", "line-left", "line-right"
-    };
-    static constexpr const char* arrangerInputLabels[] {
-        "Off", "Rear Line 1/L + 2/R (Stereo)", "Built-in Mic", "USB-C from Computer",
-        "USB Audio Interface", "Rear Line 1/L (Mono)", "Rear Line 2/R (Mono)"
-    };
-    std::atomic<ArrangerInputSource> arrangerInputSource {ArrangerInputSource::Line};
-    std::atomic<int> arrangerInputSourceRequest {-1};
-    int arrangerInputSourceChoice = -1; // UI thread; -1 closes the picker.
-    bool arrangerInputSourceInitialized = false; // Service thread.
-    std::atomic<bool> arrangerInputRouteFailed {false};
     void openInputSourcePicker();
     void drawInputSourcePicker(juce::Graphics&);
     void serviceInputSource(Hardware&);
     void resetInputInserts(bool useDefaults = true);
-    std::atomic<float> arrangerInputGain {1.f}, arrangerInputPan {0.f}, arrangerMasterGain {1.f};
-    std::atomic<bool> arrangerInputMonitor {false}, arrangerInputMute {false}, arrangerRecordWet {true};
-    std::atomic<float> arrangerInputPeakL {0.f}, arrangerInputPeakR {0.f};
-    opensampl_input_fx::InputChain arrangerInputFx {}; // DSP state is audio-thread-owned
-    // Track, master and bus DSP state is only touched by the audio callback.
-    std::array<opensampl_input_fx::Chain,opensampl_routing::fxChannels> arrangerChannelFx {};
-    std::array<std::array<std::atomic<int>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerChannelFxType {};
-    std::array<std::array<std::atomic<float>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerChannelFxAmount {};
-    std::array<std::array<std::atomic<float>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerChannelFxMix {};
-    std::array<std::array<std::atomic<bool>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerChannelFxBypass {};
-    std::atomic<int> arrangerChannelFxSlot {0};
-    std::atomic<int> arrangerInputFxSlot {0};
-    std::atomic<bool> arrangerFxDetailOpen {false};
-    std::atomic<int> arrangerFxParameter {0};
-    opensampl_knob_fx::ExternalFx externalKnobFx;
-    std::array<std::atomic<int64_t>, opensampl_knob_fx::knobCount> knobFxSettings {{opensampl_knob_fx::master << 8,
-        opensampl_knob_fx::master << 8, opensampl_knob_fx::master << 8}};
-    std::shared_ptr<const opensampl_knob_fx::Timeline> knobFxPlayback =
-        std::make_shared<const opensampl_knob_fx::Timeline>();
-    std::atomic<bool> knobFxOpen {false}, knobFxEditing {false};
-    std::atomic<unsigned> knobFxTouched {0};
-    opensampl_knob_fx::StereoBank knobFxMaster {}, knobFxPads {};
-    std::array<opensampl_knob_fx::StereoBank, arrangerTrackCount> knobFxTrackPads {};
-    std::array<std::array<unsigned, opensampl_knob_fx::knobCount>, arrangerTrackCount> knobFxTrackTail {};
-    uint32_t knobFxTailTracks = 0;
-    std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount> knobFxPrevious {};
-    std::array<int, opensampl_knob_fx::knobCount> knobFxReleaseBlocks {};
-    opensampl_knob_fx::Take knobFxPending;
-    opensampl_knob_fx::Timeline knobFxStaged;
-    size_t knobFxPointsRemaining = 0, knobFxTakesRemaining = 0;
     void closeKnobFxGesture();
-    std::atomic<bool> knobFxRecording {false};
-    bool knobFxDelete = false, knobFxFull = false, knobFxLaneSelected = false;
-    bool knobFxEditorFromLane = false;
     void selectKnobFxTake(int index);
-    int knobFxSelected = 0, knobFxTake = -1, knobFxPoint = 0;
-    int64_t knobFxLastTick = 0;
     void publishKnobFx(opensampl_knob_fx::Timeline);
     void resetKnobFx();
     void finishKnobFxTake();
@@ -2152,90 +1825,19 @@ private:
     bool knobFxSurface(const SurfaceEvent&);
     void drawKnobFx(juce::Graphics&);
 
-    // Experimental live insert automation: UI/service-thread owned, not audio callback.
-    struct InsertAutomationPoint {
-        int64_t tick = 0;
-        uint8_t channel = 0, slot = 0, parameter = 0;
-        float value = 0.f;
-    };
-    // An automation region is an editable timeline object; points remain the
-    // playback source, so the existing audio engine is unchanged.
-    struct InsertAutomationClip {
-        uint64_t id = 0;
-        int64_t start = 0, end = 0;
-        uint8_t channel = 0, slot = 0, parameter = 0;
-    };
-    std::vector<InsertAutomationClip> insertAutomationClips;
-    uint64_t nextInsertAutomationClipId = 1;
-    uint64_t selectedInsertAutomationClip = 0;
-    bool automationEditorOpen = false;
-    int automationEditorZoom = 0;
-    bool automationEditorReplaceRecording = false;
-    int64_t automationEditorLastWriteTick = -1;
-    float automationEditorLastWriteValue = 0.f;
-    int automationEditorK1 = -1, automationEditorK2 = -1, automationEditorK3 = -1, automationEditorFader = -1;
-    uint64_t automationTakeFirstClipId = 1;
-    int automationK1Last = -1;
-    int automationK2Last = -1;
-    int automationK3Last = -1;
-    int64_t selectedAutomationPointTick = -1;
-    mutable std::recursive_mutex insertAutomationMutex;
-    std::vector<InsertAutomationPoint> insertAutomationPoints;
-    bool insertAutomationArmed = false;
-    int64_t insertAutomationLastTick = -1;
     void captureInsertAutomation(int channel, int slot, int parameter, float value);
     void writeAutomationEditorReplacePoint(int64_t tick, float value);
     void applyInsertAutomation();
     void extendMixerAutomationTake(int64_t tick);
 
-    // Compressor parameters shared by the arranger input/track instances.
-    // Indexed 0=ratio, 1=knee, 2=makeup, 3=attack, 4=release.
-    std::array<std::array<std::array<std::atomic<float>,5>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerCompressorParams {};
-    // EQ6: 6 x frequency/gain/Q plus edge filter shapes, one state per arranger insert.
-    std::array<std::array<std::array<std::atomic<float>,20>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerEq6Params {};
-    // Delay: feedback/spread/tone; Reverb: predelay/damping/width.
-    std::array<std::array<std::array<std::atomic<float>,3>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerTimeFxParams {};
-    // Key, scale, correction speed, and formant shift per Arranger insert.
-    std::array<std::array<std::array<std::atomic<float>,opensampl_fx::advancedControlCount>,
-                          opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerAdvancedParams {};
-    std::array<std::array<std::array<std::atomic<float>,4>,opensampl_input_fx::inputSlots>,insertEditorChannels> arrangerPitchParams {};
-
-    std::array<std::atomic<int>,opensampl_input_fx::inputSlots> arrangerInputFxType {};
-    std::array<std::atomic<float>,opensampl_input_fx::inputSlots> arrangerInputFxAmount {};
-    std::array<std::atomic<float>,opensampl_input_fx::inputSlots> arrangerInputFxMix {};
-    std::array<std::atomic<bool>,opensampl_input_fx::inputSlots> arrangerInputFxBypass {};
-    std::atomic<bool> playlistTrackTypeEditing {false};
-    std::atomic<int> playlistTypeChoice {0};
-    std::atomic<uint64_t> playlistSelected {0};
-    std::optional<opensampl_playlist::Clip> pendingArrangerPlacement;
     int emptyArrangerPlacementTrack(int after) const;
     void finishArrangerPlacement(opensampl_playlist::Clip clip, bool replace);
-    std::atomic<bool> playlistMoving {false};
-    std::atomic<bool> playlistLoopEditing {false};
-    bool arrangerCutTool = false;
-    bool arrangerStretchTool = false;
-    juce::String cutStatus;
     void cutArrangerAtCursor();
     juce::String cutPatternClip(const opensampl_playlist::Clip&, int64_t);
     void explodeArrangerClip();
     bool sameSequenceSounds(int left, int right) const;
     static bool sameSoundKit(const SoundKit&, const SoundKit&);
     static bool sameInsertKit(const InsertKit&, const InsertKit&);
-    std::atomic<int> playlistFineOffset {0};
-    // Disk-backed playback cache. Worker performs all file I/O; callback only
-    // reads an immutable, bounded PCM window. Supports long recordings.
-    struct AudioWindow {
-        uint64_t clipId = 0;
-        int64_t firstFrame = 0;
-        uint64_t sourceFrames = 0;
-        uint32_t sampleRate = 0;
-        std::string source;
-        std::shared_ptr<const std::vector<float>> pcm;
-    };
-    std::shared_ptr<const std::vector<AudioWindow>> audioWindows;
-    std::atomic<bool> audioWorkerStop {false};
-    std::atomic<int64_t> audioWantedTick {0};
-    std::thread audioWorker;
     void audioPlaybackWorker();
     void prepareArrangerMidiTake();
     void extendArrangerMidiClip(uint64_t id, int pattern, int64_t sourceEnd, int64_t timelineEnd);

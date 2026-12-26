@@ -5,11 +5,13 @@ ROOT = Path(__file__).resolve().parents[1]
 class LiveCallbackContract(unittest.TestCase):
     def test_exclusive_render_before_legacy_processing(self):
         src = read_app_sources(ROOT / 'src/opensampl/opensampl_app.cpp')
-        start = src.index('void OpenSamplApp::render(')
-        branch = src.index('arrangementBridge.renderExclusiveInt32(output.data(), audio_frames);', start)
-        legacy = src.index('const unsigned requestedStop', start)
+        callback = src.split('void OpenSamplApp::render(', 1)[1]
+        branch = callback.index('renderTypedArrangement(output,')
+        legacy = callback.index('beginLegacyTransport();')
         self.assertLess(branch, legacy)
-        self.assertIn('return;', src[branch:legacy])
+        self.assertIn('return;', callback[branch:legacy])
+        typed = (ROOT / 'src/opensampl/opensampl_audio_arrangement.cpp').read_text()
+        self.assertIn('arrangementBridge.renderExclusiveInt32(output.data(), audio_frames);', typed)
     def test_disabled_by_default(self):
         header = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
         self.assertIn('typedArrangementEnabled {false}', header)

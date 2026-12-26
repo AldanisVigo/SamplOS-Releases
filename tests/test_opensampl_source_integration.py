@@ -8,7 +8,7 @@ CPP = read_app_sources(ROOT / 'src/opensampl/opensampl_app.cpp')
 LOAD = (ROOT / 'src/opensampl/opensampl_project_load.cpp').read_text()
 SAVE = (ROOT / 'src/opensampl/opensampl_project_save.cpp').read_text()
 HEADER = (ROOT / 'src/opensampl/opensampl_app.h').read_text()
-CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_cut_tools.cpp').read_text()
+CUT_TOOLS = (ROOT / 'src/opensampl/opensampl_offline_sample_edit.cpp').read_text()
 
 class OpenSamplSourceIntegration(unittest.TestCase):
     def test_pitch_applies_to_playback_and_is_bounded(self):

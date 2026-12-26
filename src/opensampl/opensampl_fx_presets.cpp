@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#include "opensampl/arranger_input_fx.h"
+#include "opensampl/shared_fx_time.h"
+#include "drivers/audio.h"
 #include "opensampl/opensampl_fx_presets.h"
 #include "opensampl/shared_fx_dynamics.h"
 #include "opensampl/shared_fx_selection.h"
@@ -6,6 +9,67 @@
 #include <cmath>
 
 namespace opensampl_fx {
+juce::String advancedValueLabel(int type, int parameter, float value, bool sync) {
+    const auto hz = [](float frequency) { return juce::String(juce::roundToInt(frequency)) + " Hz"; };
+    if (type == arrangerSidechainEffect) {
+        if (parameter == 0) return juce::String(expanderThreshold(value), 1) + " dB";
+        if (parameter == 2) return "TRACK " + juce::String(sidechainTrack(value) + 1);
+        if (parameter == 3) return juce::String(1.f + value * 19.f, 1) + ":1";
+    }
+    if (type == arrangerConvolutionEffect && parameter == 0) return convolutionRooms[size_t(convolutionRoom(value))];
+    if (type == arrangerConvolutionEffect && parameter == 2) return juce::String(1.f + value * 100.f, 0) + " ms";
+    if (type == arrangerBeatRepeatEffect && parameter == 0) return delayDivision(value).label;
+    if (type == arrangerBeatRepeatEffect && parameter == 3) return value >= .5f ? "HOLD" : "LIVE";
+    if (type == arrangerPitchShiftEffect && parameter == 0)
+        return juce::String(pitchShiftInterval(value)) + " st";
+    if (type == arrangerPitchShiftEffect && parameter == 2)
+        return juce::String(18.f + 50.f * value, 0) + " ms";
+    if (type == arrangerHarmonizerEffect && (parameter == 0 || parameter == 2))
+        return juce::String(harmonyInterval(value)) + " st";
+    if (type == arrangerUtilityEffect) {
+        static constexpr const char* polarity[] {"NORMAL", "LEFT", "RIGHT", "BOTH"};
+        if (parameter == 0) return juce::String((value - .5f) * 48.f, 1) + " dB";
+        if (parameter == 2) return polarity[std::clamp(int(value * 4.f), 0, 3)];
+    }
+    if (type == arrangerExpanderEffect) {
+        if (parameter == 0) return juce::String(expanderThreshold(value), 1) + " dB";
+        if (parameter == 2) return juce::String(1.f + value * 7.f, 1) + ":1";
+    }
+    if (type >= arrangerNotchEffect && type <= arrangerAutoFilterEffect) {
+        if (parameter == 0) return hz(filterFrequency(value));
+        if (parameter == 2) return juce::String(.35f + 7.65f * value, 2);
+        if (parameter == 3) return juce::String(modulationRate(value), 2) + " Hz";
+    }
+    if (type == arrangerRingModEffect && parameter == 0) return hz(ringFrequency(value));
+    if (type == arrangerVibratoEffect && parameter == 2) return juce::String(modulationRate(value), 2) + " Hz";
+    if (type == arrangerVolumeShapeEffect && parameter == 2) return delayDivision(value).label;
+    if (type == arrangerAmpEffect && parameter == 2) return ampCabinetNames[size_t(ampCabinet(value))];
+    if (type == arrangerRotaryEffect && parameter == 0) return juce::String(.45f + 7.15f * value * value, 2) + " Hz";
+    if (isAdvancedDelay(type)) {
+        if (parameter == 0) return sync ? juce::String(delayDivision(value).label) :
+            juce::String(juce::roundToInt(freeDelaySeconds(value) * 1000.f)) + " ms";
+        if (parameter == 3) return value >= .5f ? "ON" : "OFF";
+        if (parameter == 4) return juce::String(.5f + value, 2) + "x";
+        if (parameter == 5) return hz(delayHighPass(value));
+        if (parameter == 7) return hz(delayDampFrequency(value));
+        if (parameter == 9) return hz(delayResonanceFrequency(value));
+    } else if (type == arrangerMultibandEffect) {
+        if (parameter == 0) return juce::String((value - .5f) * 24.f, 1) + " dB";
+        if (parameter >= 2 && parameter <= 4) return juce::String(-60.f + value * 60.f, 1) + " dB";
+        if (parameter >= 5 && parameter <= 7) return juce::String(1.f + value * 11.f, 1) + ":1";
+        if (parameter == 8) return hz(lowCrossover(value));
+        if (parameter == 9) return hz(highCrossover(value));
+        if (parameter == 10) return juce::String(1.f + 69.f * value * value, 1) + " ms";
+        if (parameter == 11) return juce::String(25.f + 775.f * value * value, 1) + " ms";
+    } else if (type == arrangerBitcrusherEffect) {
+        if (parameter == 0) return juce::String(bitcrusherBits(value)) + " bit";
+        if (parameter == 2) return juce::String(juce::roundToInt(float(audio_rate) / bitcrusherHold(value))) + " Hz";
+    } else if (type <= arrangerTremoloEffect && parameter == 2) {
+        return juce::String(modulationRate(value), 2) + " Hz";
+    }
+    return juce::String(juce::roundToInt(value * 100.f)) + "%";
+}
+
 // 0 = main/drive, 1 = wet/dry; remaining indices are effect-specific.
 juce::String fxParameterDisplay(int type, int index, float v) {
     if (type == 17 && index == 2) return juce::String(int(opensampl_fx::deEsserFrequency(v))) + " Hz";

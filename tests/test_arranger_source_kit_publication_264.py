@@ -2,9 +2,10 @@
 import pathlib
 import re
 import unittest
+from opensampl_source import read_app_sources
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP = (ROOT / "src/opensampl/opensampl_app.cpp").read_text()
+APP = read_app_sources(ROOT / "src/opensampl/opensampl_app.cpp")
 RENDERER = (ROOT / "src/opensampl/arrangement_drum_renderer.h").read_text()
 
 

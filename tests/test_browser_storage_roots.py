@@ -1,9 +1,10 @@
 """Source integration guards for confirmed MPC Sample storage locations."""
 from pathlib import Path
 import unittest
+from opensampl_source import read_app_sources
 
 APP = Path(__file__).resolve().parents[1] / 'src/opensampl'
-SRC = (APP / 'opensampl_app.cpp').read_text()
+SRC = read_app_sources(APP / 'opensampl_app.cpp')
 
 class BrowserStorageRoots(unittest.TestCase):
     def test_verified_roots(self):

@@ -1,10 +1,10 @@
 from pathlib import Path
 import unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 
 CPP = read_app_sources(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.cpp')
 SESSION = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_project_session.cpp').read_text()
-HDR = (Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h').read_text()
+HDR = read_app_header(Path(__file__).resolve().parents[1] / 'src/opensampl/opensampl_app.h')
 
 class ProjectManager134(unittest.TestCase):
     def test_controls_and_footer(self):

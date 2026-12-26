@@ -1,8 +1,8 @@
 import pathlib, unittest
-from opensampl_source import read_app_sources
+from opensampl_source import read_app_header, read_app_sources
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 CPP=read_app_sources(ROOT/'src/opensampl/opensampl_app.cpp')
-HDR=(ROOT/'src/opensampl/opensampl_app.h').read_text()
+HDR=read_app_header(ROOT/'src/opensampl/opensampl_app.h')
 class ScalesOctave(unittest.TestCase):
     def test_octave_atomic(self): self.assertIn('std::atomic<int> levelsOctave {0}', HDR)
     def test_knob(self): self.assertIn('SurfaceControl::K3', CPP); self.assertIn('levelsOctave.store(', CPP)
