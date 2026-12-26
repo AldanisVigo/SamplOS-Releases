@@ -126,7 +126,7 @@ bool OpenSamplApp::chopTuneSurface(const SurfaceEvent& event) {
     const size_t begin = std::min(frames, opensampl_sample_analysis::chopFrame(tune.start.load(), frames));
     const size_t end = std::min(frames, opensampl_sample_analysis::chopFrame(tune.end.load(), frames));
     if (end > begin)
-        requestChopPreview(chopTuneSample, begin, end, tune.pitch.load() + tune.fineTune.load() / 100.0,
+        requestChopPreview(unsigned(chopTuneSource), chopTuneSample, begin, end, tune.pitch.load() + tune.fineTune.load() / 100.0,
                            tune.reverse.load());
     return true;
 }
@@ -137,7 +137,7 @@ bool OpenSamplApp::auditionRecordedChop(unsigned pad, std::shared_ptr<const Samp
         return false;
     const auto frames = sample->frames();
     const unsigned strike = fullLevelEnabled.load() ? 127u : velocity;
-    requestChopPreview(sample, first, last, pitch, reverse, true, strike / 127.f);
+    requestChopPreview(pad, sample, first, last, pitch, reverse, true, strike / 127.f);
     if (sequenceRecordReady.load(std::memory_order_acquire) ||
         countInGraceWindow.load(std::memory_order_acquire) || !countInEnabled.load()) {
         recordPadNote(pad, midi_grid::drum_key_for_pad(int(pad)), strike,
@@ -146,7 +146,7 @@ bool OpenSamplApp::auditionRecordedChop(unsigned pad, std::shared_ptr<const Samp
     return true;
 }
 
-void OpenSamplApp::requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
+void OpenSamplApp::requestChopPreview(unsigned pad, std::shared_ptr<const Sample> sample, size_t first, size_t last,
                                      double pitch, bool reverse, bool direct, float gain) {
     if (!sample || first >= last || last > sample->frames()) return;
     const auto frames = sample->frames();
@@ -155,7 +155,7 @@ void OpenSamplApp::requestChopPreview(std::shared_ptr<const Sample> sample, size
     // is still cooking. Use a stable voice for the entire hit.
     auto voice = std::make_shared<PreviewVoice>(PreviewVoice{
         sample, first, last, std::exp2(pitch / 12.0), reverse, 1,
-        float(first) / frames, float(last) / frames, gain});
+        float(first) / frames, float(last) / frames, gain, int(pad)});
     if (rendered) {
         voice->sample = std::move(rendered);
         voice->begin = 0;

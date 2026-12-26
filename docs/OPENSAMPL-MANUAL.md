@@ -323,7 +323,7 @@ The sample generator runs Stable Audio Open Small offline on the MPC. See the AI
 ### Open the tool grid
 Tap the source sample pad on Main, then press SHIFT + CHOP. Tap a lit pad to open its tool. The pad number on the tile is the shortcut. The source pad and sample name are shown above the grid. Hold SHIFT while the grid is open to see a second bank. Pad 1 opens LFO. Release SHIFT to return to the main bank.
 
-Press SHIFT + CHOP from an editor to reopen the grid. Press SAMPLE without SHIFT to go back to Main. In the original editors, B1 and B2 also move between neighboring tabs.
+Press SHIFT + CHOP from an editor to reopen the grid. Press SAMPLE without SHIFT to go back to Main. In the original editors, B1 and B2 also move between neighboring tabs. Sample Edit auditions follow the source pad’s level on MAIN.
 
 ### Shifted Sample Edit grid
 ![The shifted Sample Edit bank opens LFO on Pad 1.](manual-images/sample-tools-shift.png)
@@ -1060,7 +1060,7 @@ From Arranger, stop and press SHIFT + B3, then B1 Stereo Mix to render a stereo 
 ### Build a song from sequences
 From the Arranger, press **SHIFT+SONG** (**SHIFT+Pad 12**) to open Song Mode. Press it again to return to the Arranger. The song list is saved with the project. Press **16 Levels** to play the active sound while the song runs. Press **16 Levels** again to return to your song list.
 
-Press **B1**, turn the wheel to choose a sequence, and press **B2** or push the wheel to insert it after the highlighted row. Each new row starts at bar 1, ends at the sequence's last bar, and plays once. You can add the same sequence several times and set each row independently.
+Press **B1** to open the sequence pad grid. Pad 1 is at the bottom left and Pad 16 is at the top right. Tap any lit pad to insert its sequence after the highlighted row. Press **BANK** or turn the wheel to browse banks A through H. Keep tapping to add more entries, then press **B1** to return to the list. Each new row starts at bar 1, ends at the sequence's last bar, and plays once. You can add the same sequence several times and set each row independently.
 
 ### Set the range and repeats
 
@@ -1070,7 +1070,7 @@ Press **PLAY** to play the list from the start at the project tempo. Song Mode h
 
 ### Remove a song entry
 
-Highlight any row and press **ERASE** or **B2**. Press **B2** or push the wheel to confirm, or press **B1** to cancel. Removing a row leaves its source sequence and Arranger clips intact. Use **SHIFT+−** to undo or **SHIFT++** to redo.
+Highlight any row and press **ERASE** or **B2** to remove it. Removing a row leaves its source sequence and Arranger clips intact. Use **SHIFT+−** to undo or **SHIFT++** to redo.
 
 ### Convert a song
 

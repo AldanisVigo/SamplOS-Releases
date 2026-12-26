@@ -62,11 +62,13 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
     const int screen = page.load();
     const bool piano = screen == 2 && gridMode.load();
     const bool sequenceBank = sequenceSelector.load();
+    const bool songPicker = screen == 7 && classicSongOpen.load() && classicSongView == SongView::Picker;
+    const int pickerBank = songPicker ? classicSongBank.load() : sequenceSelectorBank.load();
     const bool pickingPianoPads = piano && !sequenceBank && pianoPadPickerOpen.load();
     // Both selectors browse banks independently of the performance pads.
     // The Piano Roll picker sets its bank together with its pad lights below.
     if (!pickingPianoPads) {
-        const int indicatedBank = std::clamp(sequenceBank ? sequenceSelectorBank.load() : activeBank.load(), 0, 7);
+        const int indicatedBank = std::clamp((sequenceBank || songPicker) ? pickerBank : activeBank.load(), 0, 7);
         for (unsigned i = 0; i < 8; ++i)
             lights.bank(i, int(i) == indicatedBank);
     }
@@ -144,9 +146,9 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
         }
         return;
     }
-    if (sequenceSelector.load()) {
+    if (sequenceBank || songPicker) {
         for (unsigned pad = 0; pad < 16; ++pad) {
-            const int seq = sequenceSelectorBank.load() * 16 + int(pad);
+            const int seq = pickerBank * 16 + int(pad);
             const bool existing = sequenceCreated[size_t(seq)].load();
             const bool selected = seq == activePattern.load();
             lights.pad(pad, selected ? Rgb {127, 0, 0} : existing ? Rgb {0, 0, 110} : Rgb {});

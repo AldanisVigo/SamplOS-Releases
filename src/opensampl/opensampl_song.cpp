@@ -2,6 +2,7 @@
 #include "opensampl/display_type.h"
 #include "opensampl/opensampl_app.h"
 #include "opensampl/popup_style.h"
+#include "opensampl/page_painter.h"
 
 void OpenSamplApp::stopClassicSong() {
     playing.store(false);
@@ -12,13 +13,6 @@ void OpenSamplApp::stopClassicSong() {
     midiAbsoluteTick.store(0);
     midiTick.store(0);
     currentStep.store(0);
-}
-
-std::vector<int> OpenSamplApp::classicSongChoices() const {
-    std::vector<int> choices;
-    for (size_t i = 0; i < sequenceCreated.size(); ++i)
-        if (sequenceCreated[i].load() || int(i) == activePattern.load()) choices.push_back(int(i));
-    return choices;
 }
 
 std::vector<opensampl_playlist::Clip> OpenSamplApp::classicSongClips() const {
@@ -59,6 +53,7 @@ bool OpenSamplApp::classicSongSurface(const SurfaceEvent& event) {
         return true;
     }
     if (event.pad == 11 && (event.midi.status & 0xf0) == 0x90 && event.midi.value && shiftHeld.load()) {
+        shiftedPadConsumed[11].store(true);
         stopClassicSong();
         classicSongOpen.store(false);
         playlistMode.store(true);
@@ -74,16 +69,6 @@ bool OpenSamplApp::classicSongSurface(const SurfaceEvent& event) {
         return true;
     }
     if (playing.load()) return true;
-    if (classicSongView == SongView::Remove) {
-        if (button(SurfaceButton::TopLeft)) classicSongView = SongView::List;
-        if (button(SurfaceButton::TopMiddle) || button(SurfaceButton::WheelPush)) {
-            if (!classicSong.empty()) classicSong.erase(classicSong.begin() + classicSongRow);
-            classicSongRow = std::min(classicSongRow, std::max(0, int(classicSong.size()) - 1));
-            classicSongStatus = "SONG ENTRY REMOVED";
-            classicSongView = SongView::List;
-        }
-        return true;
-    }
     if (classicSongView == SongView::Convert) {
         if (button(SurfaceButton::TopLeft)) classicSongView = SongView::List;
         if (button(SurfaceButton::TopMiddle) || button(SurfaceButton::TopRight)) {
@@ -93,17 +78,18 @@ bool OpenSamplApp::classicSongSurface(const SurfaceEvent& event) {
         return true;
     }
     if (classicSongView == SongView::Picker) {
-        const auto choices = classicSongChoices();
-        classicSongChoice = std::clamp(classicSongChoice + wheel, 0, int(choices.size()) - 1);
         if (button(SurfaceButton::TopLeft)) classicSongView = SongView::List;
-        if (button(SurfaceButton::TopMiddle) || button(SurfaceButton::WheelPush)) {
-            const int sequence = choices[size_t(classicSongChoice)];
-            classicSongRow = classicSong.empty() ? 0 : classicSongRow + 1;
-            classicSong.insert(classicSong.begin() + classicSongRow,
-                {sequence, 1, sequenceBars[size_t(sequence)].load(), 1});
-            sequenceCreated[size_t(sequence)].store(true);
-            classicSongStatus.clear();
-            classicSongView = SongView::List;
+        else if (button(SurfaceButton::PadBank)) classicSongBank.store((classicSongBank.load() + 1) % 8);
+        else if (wheel) classicSongBank.store((classicSongBank.load() + wheel % 8 + 8) % 8);
+        else if (event.pad >= 0 && event.pad < 16 && (event.midi.status & 0xf0) == 0x90 &&
+                 event.midi.value && !shiftHeld.load() && classicSong.size() < classicSongLimit) {
+            const int sequence = classicSongBank.load() * 16 + event.pad;
+            if (sequenceCreated[size_t(sequence)].load() || sequence == activePattern.load()) {
+                classicSongRow = classicSong.empty() ? 0 : classicSongRow + 1;
+                classicSong.insert(classicSong.begin() + classicSongRow,
+                    {sequence, 1, sequenceBars[size_t(sequence)].load(), 1});
+                sequenceCreated[size_t(sequence)].store(true);
+            }
         }
         return true;
     }
@@ -117,15 +103,16 @@ bool OpenSamplApp::classicSongSurface(const SurfaceEvent& event) {
     } else if (button(SurfaceButton::TopLeft)) {
         if (classicSong.size() >= classicSongLimit) classicSongStatus = "SONG LIST IS FULL";
         else {
-            const auto choices = classicSongChoices();
-            classicSongChoice = int(std::find(choices.begin(), choices.end(), activePattern.load()) - choices.begin());
+            classicSongStatus.clear();
             classicSongView = SongView::Picker;
         }
     } else if (!classicSong.empty()) {
         if (button(SurfaceButton::TopRight)) classicSongView = SongView::Convert;
-        else if (button(SurfaceButton::Erase) || button(SurfaceButton::TopMiddle))
-            classicSongView = SongView::Remove;
-        else if (button(SurfaceButton::WheelPush)) classicSongField = (classicSongField + 1) % 4;
+        else if (button(SurfaceButton::Erase) || button(SurfaceButton::TopMiddle)) {
+            classicSong.erase(classicSong.begin() + classicSongRow);
+            classicSongRow = std::min(classicSongRow, std::max(0, int(classicSong.size()) - 1));
+            classicSongStatus = "SONG ENTRY REMOVED";
+        } else if (button(SurfaceButton::WheelPush)) classicSongField = (classicSongField + 1) % 4;
         else if (wheel && !classicSongField) {
             classicSongRow = std::clamp(classicSongRow + wheel, 0, int(classicSong.size()) - 1);
         } else {
@@ -164,30 +151,24 @@ void OpenSamplApp::drawClassicSong(juce::Graphics& g) {
     };
     label("Song Mode", 12, 3, 170, 27, 19, ink);
     label(playing.load() ? "PLAYING" : "SHIFT+SONG  ARRANGER", 170, 3, 140, 27, 10, accent, juce::Justification::centredRight);
-    const int selectedRowForSong = std::clamp(classicSongRow, 0, std::max(0, int(classicSong.size()) - 1));
-    if (classicSongView == SongView::Remove) {
-        card(g, {12.f, 49.f, 296.f, 139.f});
-        label("Remove song entry?", 24, 67, 272, 25, 18, ink);
-        if (!classicSong.empty())
-            label("Row " + juce::String(selectedRowForSong + 1) + "  /  Sequence " +
-                      juce::String(classicSong[size_t(selectedRowForSong)].sequence + 1),
-                  24, 105, 272, 23, 14, accent);
-        label("The source sequence stays in the project.", 24, 140, 272, 22, 11, muted);
-        label("B1 CANCEL     B2 / PUSH REMOVE", 12, 206, 296, 25, 12, ink);
+    if (classicSongView == SongView::Picker) {
+        const int bank = classicSongBank.load();
+        const auto bankName = juce::String::charToString(juce::juce_wchar('A' + bank));
+        label("Add sequence  /  Bank " + bankName, 12, 46, 296, 26, 17, ink);
+        label(classicSong.size() == classicSongLimit ? "SONG LIST IS FULL" :
+                  "TAP A LIT PAD TO ADD  /  " + juce::String(int(classicSong.size())) + " IN SONG",
+              12, 77, 296, 18, 10, accent);
+        drawSequencePadGrid(opensampl_display::PagePainter(g, font), bank, true);
+        label("B1 BACK", 12, 222, 112, 18, 11, ink);
+        label("BANK NEXT", 199, 222, 107, 18, 11, ink, juce::Justification::centredRight);
         return;
     }
-    if (classicSongView != SongView::List) {
+    if (classicSongView == SongView::Convert) {
         card(g, {12.f, 49.f, 296.f, 139.f});
-        const bool picking = classicSongView == SongView::Picker;
-        const auto choices = classicSongChoices();
-        label(picking ? "Add sequence" : "Convert song to", 24, 67, 272, 25, 18, ink);
-        label(picking ? "Sequence " + juce::String(choices[size_t(std::clamp(classicSongChoice, 0, int(choices.size()) - 1))] + 1)
-                      : "Keep the song list and source sequences",
-              24, 105, 272, 23, 14, accent);
-        label(picking ? "Turn wheel to choose" : "Append clips to the existing Arranger",
-              24, 140, 272, 22, 11, muted);
-        label(picking ? "B1 BACK     B2 / PUSH ADD" : "B1 BACK     B2 SEQUENCE     B3 ARRANGER",
-              12, 206, 296, 25, 12, ink);
+        label("Convert song to", 24, 67, 272, 25, 18, ink);
+        label("Keep the song list and source sequences", 24, 105, 272, 23, 14, accent);
+        label("Append clips to the existing Arranger", 24, 140, 272, 22, 11, muted);
+        label("B1 BACK     B2 SEQUENCE     B3 ARRANGER", 12, 206, 296, 25, 12, ink);
         return;
     }
     label("Sequence", 17, 38, 120, 20, 12, muted);

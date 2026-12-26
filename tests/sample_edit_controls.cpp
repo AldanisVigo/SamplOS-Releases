@@ -36,12 +36,70 @@ int main() {
     const auto wheel = [&](int detents) { cc(SurfaceControl::Wheel, detents & 127); };
     const auto fader = [&](int value) { cc(SurfaceControl::Fader, value); };
     auto sample = std::make_shared<OpenSamplApp::Sample>();
-    sample->stereo.assign(128, .2f);
+    sample->stereo.assign(8192, .2f);
+    sample->rate = audio_rate;
+    const auto wav = root.getChildFile("Test sample.wav");
+    check(OpenSamplApp::writeFloatWav(wav, sample->stereo.data(), sample->frames(), audio_rate),
+          "write audition fixture");
+    sample->path = wav.getFullPathName();
     sample->name = "Test sample";
     auto& slot = app->slots[0];
     std::atomic_store(&slot.sample, std::shared_ptr<const OpenSamplApp::Sample>(sample));
     app->captureSoundKitPad(0, 0);
+    press(SurfaceButton::Sample);
+    fader(76);
+    const float mainPadLevel = slot.gain.load();
+    check(mainPadLevel > 0.f && mainPadLevel < 1.f, "set the source pad level on MAIN");
+    app->previewVolume.store(0.f);
+    app->master.store(.5f);
+    const auto tap = [&](int pad) {
+        emit({0x99, surface_pad_notes[size_t(pad)], 127}, pad);
+        emit({0x89, surface_pad_notes[size_t(pad)], 0}, pad);
+    };
+    const auto checkAudition = [&](float scale, const char* message) {
+        std::array<int32_t, 128> frames {};
+        app->mixBrowserPreview(frames.data(), frames.size() / 2);
+        const auto actual = frames.back() / 2147483647.0;
+        check(std::abs(actual - .2 * mainPadLevel * .5 * scale) < .00001, message);
+    };
+
+    press(SurfaceButton::Chop);
+    if (app->manualChopMode.load()) {
+        button(SurfaceButton::Shift, true);
+        press(SurfaceButton::TopMiddle);
+        button(SurfaceButton::Shift, false);
+    }
+    check(!app->manualChopMode.load() && !app->thresholdChopMode, "enter automatic Chop");
+    tap(1);
+    checkAudition(1.f, "automatic Chop follows the source pad level instead of the physical slice pad");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::TopMiddle);
+    button(SurfaceButton::Shift, false);
+    app->serviceChopAssignment();
+    tap(0);
+    checkAudition(1.f, "threshold Chop follows the MAIN pad level");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::TopMiddle);
+    button(SurfaceButton::Shift, false);
+    tap(0);
+    tap(0);
+    checkAudition(1.f, "a manual Chop slice follows the MAIN pad level");
+    press(SurfaceButton::TopMiddle);
+    press(SurfaceButton::TopMiddle);
+    check(app->tuningChops(), "open the recorded slice Tune view");
+    tap(0);
+    checkAudition(1.f, "slice Tune preview follows the MAIN pad level");
+    press(SurfaceButton::Sample);
+
     app->page.store(1);
+    app->openPadWaveEditor();
+    press(SurfaceButton::Play);
+    checkAudition(1.f, "Wave Edit playback follows the MAIN pad level");
+    app->clipEditorWaveform.wait();
+    app->serviceClipEditor();
+    press(SurfaceButton::TopMiddle);
+    checkAudition(1.f, "Wave Edit range preview follows the MAIN pad level");
+    press(SurfaceButton::TopLeft);
 
     app->editTab.store(4);
     app->editControl.store(3);
@@ -116,6 +174,8 @@ int main() {
     cc(SurfaceControl::K3, 127);
     const auto layers = std::atomic_load(&slot.layers);
     check(layers->layers[0].gain == 2.f, "layer knob reaches the imported gain ceiling");
+    press(SurfaceButton::TopMiddle);
+    checkAudition(2.f, "layer audition combines its own gain with the MAIN pad level");
     cc(SurfaceControl::K3, 127);
     check(std::atomic_load(&slot.layers) == layers, "unchanged control value leaves the snapshot intact");
     emit({0x99, 36, 127}, 0);

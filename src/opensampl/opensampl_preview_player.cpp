@@ -110,8 +110,12 @@ void OpenSamplApp::mixBrowserPreview(int32_t* output, unsigned frames) {
     }
     const double step = previewPlaying
         ? voice->sample->rate / double(audio_rate) * voice->rate * (voice->reverse ? -1.0 : 1.0) : 0.0;
-    const float level = previewPlaying ? previewVolume.load(std::memory_order_relaxed) *
-        voice->gain * master.load(std::memory_order_relaxed) : 0.f;
+    float level = 0.f;
+    if (previewPlaying) {
+        const float sourceLevel = voice->pad >= 0 ? slots[size_t(voice->pad)].gain.load(std::memory_order_relaxed) :
+            previewVolume.load(std::memory_order_relaxed);
+        level = sourceLevel * voice->gain * master.load(std::memory_order_relaxed);
+    }
     for (unsigned i = 0; i < frames && (previewPlaying || previewTailFrames); ++i) {
         const float tail = float(previewTailFrames) / previewRampFrames;
         if (previewTailFrames) --previewTailFrames;

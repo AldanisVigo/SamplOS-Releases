@@ -17,8 +17,8 @@ class BankSourceTests(unittest.TestCase):
         self.assertIn('physicalPadBank[physical].load()', CPP)
     def test_physical_bank_leds_follow_current_context(self):
         self.assertIn('const bool sequenceBank = sequenceSelector.load()', CPP)
-        self.assertIn('const int indicatedBank = std::clamp(sequenceBank', CPP)
-        self.assertIn('sequenceSelectorBank.load() : activeBank.load()', CPP)
+        self.assertIn('(sequenceBank || songPicker) ? pickerBank : activeBank.load()', CPP)
+        self.assertIn('songPicker ? classicSongBank.load() : sequenceSelectorBank.load()', CPP)
         self.assertIn('lights.bank(i, int(i) == indicatedBank)', CPP)
     def test_current_format_only(self):
         self.assertIn('out << \"OPENSAMPL 39\\n\"', SAVE)

@@ -197,7 +197,7 @@ bool OpenSamplApp::surfacePads(const SurfaceEvent& event) {
             const double pitch = settings.pitch.load() + settings.fineTune.load() / 100.0;
             const bool reverse = settings.reverse.load();
             if (!auditionRecordedChop(pad, source, first, last, pitch, reverse, event.midi.value))
-                requestChopPreview(source, first, last, pitch, reverse);
+                requestChopPreview(pad, source, first, last, pitch, reverse);
             return true;
         }
     }
@@ -233,7 +233,7 @@ bool OpenSamplApp::surfacePads(const SurfaceEvent& event) {
                 if (!auditionRecordedChop(source, manualSourceSample, first, last, pitch + fine / 100.0, reverse,
                                           event.midi.value)) {
                     const float gain = resumeCapture && !fullLevelEnabled.load() ? event.midi.value / 127.f : 1.f;
-                    requestChopPreview(manualSourceSample, first, last, pitch + fine / 100.0, reverse, false, gain);
+                    requestChopPreview(source, manualSourceSample, first, last, pitch + fine / 100.0, reverse, false, gain);
                 }
             } else if (!recording.load() && physical == assigned && manualSourceSample) {
                 const int source = manualChopSource.load();
@@ -390,6 +390,7 @@ bool OpenSamplApp::surfacePads(const SurfaceEvent& event) {
                     if (page.load() == 7 && !editTakeActive()) {
                         stopClassicSong();
                         classicSongView = SongView::List;
+                        classicSongBank.store(0);
                         classicSongField = 0;
                         classicSongStatus.clear();
                         classicSongOpen.store(true);

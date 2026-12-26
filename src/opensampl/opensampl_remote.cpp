@@ -229,9 +229,13 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
                 const int row = first + (y - 60) / 21;
                 if (row < int(classicSong.size())) classicSongRow = row;
             }
+        } else if (classicSongView == SongView::Picker) {
+            pad = padGrid(sequenceGridX, sequenceGridY, sequenceGridDX, sequenceGridDY,
+                          sequenceGridW, sequenceGridH);
+            if (in(12, 222, 112, 18)) button = softKey(0);
+            else if (in(199, 222, 107, 18)) button = int(SurfaceButton::PadBank);
         } else if (in(12, 206, 296, 25)) {
-            if (classicSongView == SongView::Convert) button = softKey(third());
-            else button = softKey(x < 99 ? 0 : 1);
+            button = softKey(third());
         }
     } else if (arrangerRecordWarning.load()) {
         if (in(20, 170, 280, 25)) button = softKey(x < 113 ? 0 : x < 207 ? 1 : 2);
@@ -294,7 +298,8 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
     } else if (sequenceSelector.load()) {
         if (sequenceDeleteTarget >= 0) {
             if (in(20, 153, 280, 18)) button = softKey(x < 100 ? 0 : 2);
-        } else pad = padGrid(12, 102, 76, 30, 68, 28);
+        } else pad = padGrid(sequenceGridX, sequenceGridY, sequenceGridDX, sequenceGridDY,
+                             sequenceGridW, sequenceGridH);
     } else if (pg == 4 && projectNaming.load()) {
         if (projectNamePresetsOpen.load() || projectNameClearConfirm.load()) {
             if (in(18, 151, 280, 32) && projectNameClearConfirm.load()) button = softKey(x < 78 ? 1 : 0);

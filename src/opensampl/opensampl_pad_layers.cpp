@@ -113,7 +113,7 @@ bool OpenSamplApp::padLayersSurface(const SurfaceEvent& event) {
         const auto frames = sample->frames();
         const float start = row == 0 ? slot.start.load() : layer.start;
         const float end = row == 0 ? slot.end.load() : layer.end;
-        requestChopPreview(sample,
+        requestChopPreview(pad, sample,
             std::min(frames - 1, size_t(start * frames)),
             std::min(frames, size_t(std::ceil(end * frames))),
             slot.pitch.load() + slot.fineTune.load() / 100.0 + layer.tune,

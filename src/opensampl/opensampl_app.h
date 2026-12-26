@@ -784,7 +784,7 @@ private:
     void refreshChopTune(unsigned source, bool manual);
     void clearChopTune();
     void publishRecordedChopTune(const Slot&, int control);
-    void requestChopPreview(std::shared_ptr<const Sample> sample, size_t first, size_t last,
+    void requestChopPreview(unsigned pad, std::shared_ptr<const Sample> sample, size_t first, size_t last,
                             double pitch, bool reverse, bool direct = false, float gain = 1.f);
     std::shared_ptr<const Sample> renderChopPitch(const Sample& source, size_t first, size_t last,
                                                    double pitch, bool save);
@@ -1554,6 +1554,7 @@ private:
         int page = 5;
         float chopStart = -1.f, chopEnd = -1.f;
         float gain = 1.f;
+        int pad = -1;
     };
     struct PreviewRequest {
         juce::File file, sourceRoot;
@@ -1856,14 +1857,18 @@ private:
     std::vector<SongEntry> classicSong;
     std::atomic<bool> classicSongOpen {false};
     std::shared_ptr<const std::vector<opensampl_playlist::Clip>> classicSongPlayback;
-    enum class SongView { List, Picker, Convert, Remove };
-    SongView classicSongView = SongView::List;
-    int classicSongRow = 0, classicSongChoice = 0, classicSongField = 0;
+    enum class SongView { List, Picker, Convert };
+    std::atomic<SongView> classicSongView {SongView::List};
+    std::atomic<int> classicSongBank {0};
+    int classicSongRow = 0, classicSongField = 0;
     juce::String classicSongStatus;
     void stopClassicSong();
     bool classicSongSurface(const SurfaceEvent&);
     void drawClassicSong(juce::Graphics&);
-    std::vector<int> classicSongChoices() const;
+    void drawSequencePadGrid(const opensampl_display::PagePainter&, int bank, bool labelPads) const;
+    static constexpr int sequenceGridX = 12, sequenceGridY = 102;
+    static constexpr int sequenceGridDX = 76, sequenceGridDY = 30;
+    static constexpr int sequenceGridW = 68, sequenceGridH = 28;
     std::vector<opensampl_playlist::Clip> classicSongClips() const;
     juce::String convertClassicSong(bool toArranger);
     std::vector<midi_grid::Note> notesForSequenceEdit(int sequence) const;

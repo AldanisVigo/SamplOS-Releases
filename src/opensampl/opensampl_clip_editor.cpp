@@ -233,7 +233,8 @@ bool OpenSamplApp::clipEditorSurface(const SurfaceEvent& event) {
             std::shared_ptr<const PreviewVoice> voice;
             if (is_button(event.input, SurfaceButton::Play) && editor.padSource)
                 voice = std::make_shared<const PreviewVoice>(
-                    PreviewVoice{editor.padSource, 0, editor.padSource->frames(), 1.0, false, editor.previewPage});
+                    PreviewVoice{editor.padSource, 0, editor.padSource->frames(), 1.0, false,
+                                 editor.previewPage, -1.f, -1.f, 1.f, editor.pad});
             std::atomic_store(&previewPublished, std::move(voice));
         }
         return true;
@@ -307,7 +308,8 @@ bool OpenSamplApp::clipEditorSurface(const SurfaceEvent& event) {
     }
     if (preview && editor.pad >= 0 && editor.padSource) {
         std::atomic_store(&previewPublished, std::make_shared<const PreviewVoice>(
-            PreviewVoice{editor.padSource, size_t(editor.start), size_t(editor.end), 1.0, false, editor.previewPage}));
+            PreviewVoice{editor.padSource, size_t(editor.start), size_t(editor.end), 1.0, false,
+                         editor.previewPage, -1.f, -1.f, 1.f, editor.pad}));
         return true;
     }
     if (preview && editor.gainOnly) return true;

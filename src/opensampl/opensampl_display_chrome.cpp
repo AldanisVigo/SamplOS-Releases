@@ -17,6 +17,26 @@ using opensampl_routing::flexerMixerChannel;
 namespace routing = opensampl_routing;
 constexpr int inputSlotCount = int(opensampl_input_fx::inputSlots);
 
+void OpenSamplApp::drawSequencePadGrid(const opensampl_display::PagePainter& paint, int bank, bool labelPads) const {
+    const auto bankName = juce::String::charToString(juce::juce_wchar('A' + bank));
+    for (int pad = 0; pad < 16; ++pad) {
+        const int seq = bank * 16 + pad;
+        const int x = sequenceGridX + (pad % 4) * sequenceGridDX;
+        const int y = sequenceGridY + (3 - pad / 4) * sequenceGridDY;
+        const bool selected = activePattern.load() == seq;
+        const bool created = sequenceCreated[size_t(seq)].load();
+        const auto number = "SEQ " + juce::String(seq + 1);
+        const auto title = labelPads ? bankName + juce::String(pad + 1) : number;
+        const auto status = labelPads && (selected || created) ? number :
+            juce::String(selected ? "ACTIVE" : created ? "READY" : "EMPTY");
+        const auto textColour = selected || created ? paint.fg : paint.dim;
+        paint.box(x, y, sequenceGridW, sequenceGridH, selected ? juce::Colour(0xffb52b38) :
+            created ? juce::Colour(0xff205aaf) : paint.panel, selected);
+        paint.text(title, x, y + 2, sequenceGridW, 16, 11, textColour, juce::Justification::centred);
+        paint.text(status, x, y + 16, sequenceGridW, 11, 8, textColour, juce::Justification::centred);
+    }
+}
+
 void OpenSamplApp::drawTransportStrip(juce::Graphics& g, int pg, int y, int height) {
     const int pattern = std::clamp(activePattern.load(), 0, 127);
     int64_t totalMicro = std::max(1, sequenceLengthTicks(pattern));
@@ -685,18 +705,7 @@ void OpenSamplApp::drawPageOverlays(const PageFrame& frame) {
              sequenceCopySource.load() >= 0 ? "COPY: SELECT DESTINATION PAD" :
              sequenceEraseArmed ? "ERASE: SELECT A LIT SEQUENCE PAD" :
              "WHEEL: BANK   ERASE: DELETE   SHIFT+ERASE: COPY", 12, 78, 296, 18, 9, dim);
-        for (int i = 0; i < 16; ++i) {
-            const int seq = sequenceSelectorBank.load() * 16 + i;
-            const int x = 12 + (i % 4) * 76, y = 102 + (3 - i / 4) * 30;
-            const bool selected = activePattern.load() == seq;
-            const bool created = sequenceCreated[size_t(seq)].load();
-            paint.box(x, y, 68, 28, selected ? juce::Colour(0xffb52b38) :
-                created ? juce::Colour(0xff205aaf) : panel, selected);
-            paint.text("SEQ " + juce::String(seq + 1), x, y+2, 68, 16, 11,
-                 selected || created ? fg : dim, juce::Justification::centred);
-            paint.text(selected ? "ACTIVE" : created ? "READY" : "EMPTY", x, y+16, 68, 11, 8,
-                 selected || created ? fg : dim, juce::Justification::centred);
-        }
+        drawSequencePadGrid(paint, sequenceSelectorBank.load(), false);
     }
     if (sequenceSelector.load() && sequenceDeleteTarget >= 0) {
         const auto number = std::to_string(sequenceDeleteTarget + 1);

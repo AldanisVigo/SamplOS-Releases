@@ -16,7 +16,7 @@ class ManualChopPlayhead237(unittest.TestCase):
         branch = SOURCE.split('const bool resumeCapture =', 1)[1].split('} else if (!recording.load() && physical == assigned', 1)[0]
         self.assertIn('manualChopRunning.store(resumeCapture);', branch)
         self.assertIn('stagedChopTune(source, unsigned(physical), 0)', branch)
-        self.assertIn('requestChopPreview(manualSourceSample, first, last, pitch + fine / 100.0, reverse', branch)
+        self.assertIn('requestChopPreview(source, manualSourceSample, first, last, pitch + fine / 100.0, reverse', branch)
         self.assertNotIn('trigger[', branch)
         self.assertIn('float position = chopPlaybackPosition();', SOURCE)
 
