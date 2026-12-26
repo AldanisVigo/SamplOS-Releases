@@ -273,74 +273,84 @@ bool OpenSamplApp::surfaceArrangerControls(const SurfaceEvent& event) {
         }
         return true;
     }
-    // Playlist clip controls: K1 fade, K3 right trim, SHIFT+K3 left trim.
-    // Trim at 1/64-note resolution (64 ticks); never change pad/mixer gains.
-    if (page.load() == 7 && !event.syncing &&
-        (is_control(event.input, SurfaceControl::K1) ||
-         is_control(event.input, SurfaceControl::K3))) {
-        const auto selected = playlistSelected.load();
-        if (const auto* existing = playlist.find(selected)) {
-            auto c = *existing;
-            const int64_t value = std::clamp<int64_t>(event.input.value, 0, 127);
-            constexpr int64_t trimStep = 64; // 1/64 note at 4096 ticks/bar
-            if (is_control(event.input, SurfaceControl::K1) && shiftHeld.load())
-                c.fadeOut = value * c.length / 254;
-            else if (is_control(event.input, SurfaceControl::K1))
-                c.fadeIn = value * c.length / 254;
-            else if (c.kind == opensampl_playlist::Kind::Audio && arrangerStretchTool) {
-                using namespace opensampl_playlist;
-                const double sourceDuration = double(c.length) * c.playbackRate;
-                const bool anchorRight = shiftHeld.load();
-                const int64_t shortest = std::max<int64_t>(1, int64_t(std::ceil(sourceDuration / maxAudioRate - 1e-9)));
-                const int64_t longest = int64_t(std::floor(sourceDuration / minAudioRate + 1e-9));
-                const int64_t limit = anchorRight ? std::min(longest, c.position + c.length) : longest;
-                if (limit < shortest) return true;
-                const double ratio = std::exp2(double(value - 64) / 32.0);
-                const auto length = std::clamp<int64_t>(std::llround(sourceDuration * ratio), shortest, limit);
-                if (!stretchAudioClip(c, length, anchorRight)) return true;
-            } else if (c.kind == opensampl_playlist::Kind::Audio &&
-                       (c.playbackRate != 1.0 || c.sourceFraction != 0.0)) {
-                if (shiftHeld.load()) {
-                    const auto before = c.loop ? c.length : int64_t(std::floor(
-                        (double(c.sourceOffset) + c.sourceFraction) / c.playbackRate));
-                    const auto earliest = std::max(-c.position, -before);
-                    const auto delta = earliest + value * (c.length - 1 - earliest) / 127;
-                    if (playlist.trimLeft(selected, delta)) publishPlaylist();
-                } else {
-                    const auto maxLength = c.loop ? std::max<int64_t>(c.length, 16 * projectBarTicks())
-                        : int64_t(std::floor((double(c.sourceLength - c.sourceOffset) - c.sourceFraction) / c.playbackRate + 1e-6));
-                    if (maxLength > 0 && playlist.resizeRight(selected, 1 + value * (maxLength - 1) / 127))
-                        publishPlaylist();
-                }
-                return true;
-            } else if (shiftHeld.load()) {
-                // The right edge remains fixed; moving the left edge also
-                // advances the source offset so copies retain the trimmed part.
-                const int64_t right = c.position + c.length;
-                const int64_t sourceEnd = c.sourceOffset + c.length;
-                const int64_t maxOffset = std::max<int64_t>(0, sourceEnd - trimStep);
-                const int64_t steps = maxOffset / trimStep;
-                const int64_t newOffset = (value * steps / 127) * trimStep;
-                const int64_t newLength = sourceEnd - newOffset;
-                const int64_t newPosition = right - newLength;
-                if (newPosition >= 0 && newOffset < c.sourceLength && newLength > 0 &&
-                    (c.loop || newOffset + newLength <= c.sourceLength)) {
-                    c.position = newPosition;
-                    c.sourceOffset = newOffset;
-                    c.length = newLength;
-                }
-            } else {
-                const int64_t maxLength = c.loop ? std::max<int64_t>(c.sourceLength, 16 * projectBarTicks())
-                                                 : c.sourceLength - c.sourceOffset;
-                const int64_t steps = std::max<int64_t>(1, maxLength / trimStep);
-                c.length = std::min<int64_t>(maxLength,
-                    (1 + value * (steps - 1) / 127) * trimStep);
+    // Playlist clip controls: K1 edits the fades and K3 edits the clip edges.
+    if (page.load() != 7 || event.syncing) return false;
+    const bool fade = is_control(event.input, SurfaceControl::K1);
+    if (!fade && !is_control(event.input, SurfaceControl::K3)) return false;
+
+    const bool left = shiftHeld.load();
+    const int64_t value = std::clamp<int64_t>(event.input.value, 0, 127);
+    // Multi Select always trims. Rate stretch remains a single-clip tool.
+    const bool group = arrangerMultiCopyOpen;
+    const bool stretch = arrangerStretchTool && !group;
+    const auto edit = [&](uint64_t id) {
+        const auto* existing = playlist.find(id);
+        if (!existing) return false;
+        auto c = *existing;
+        constexpr int64_t trimStep = 64; // 1/64 note at 4096 ticks/bar
+        if (fade && left)
+            c.fadeOut = value * c.length / 254;
+        else if (fade)
+            c.fadeIn = value * c.length / 254;
+        else if (c.kind == opensampl_playlist::Kind::Audio && stretch) {
+            using namespace opensampl_playlist;
+            const double sourceDuration = double(c.length) * c.playbackRate;
+            const int64_t shortest = std::max<int64_t>(1, int64_t(std::ceil(sourceDuration / maxAudioRate - 1e-9)));
+            const int64_t longest = int64_t(std::floor(sourceDuration / minAudioRate + 1e-9));
+            const int64_t limit = left ? std::min(longest, c.position + c.length) : longest;
+            if (limit < shortest) return false;
+            const double ratio = std::exp2(double(value - 64) / 32.0);
+            const auto length = std::clamp<int64_t>(std::llround(sourceDuration * ratio), shortest, limit);
+            if (!stretchAudioClip(c, length, left)) return false;
+        } else if ((group && left && c.loop) ||
+                   (c.kind == opensampl_playlist::Kind::Audio &&
+                    (c.playbackRate != 1.0 || c.sourceFraction != 0.0))) {
+            if (left) {
+                const auto before = c.loop ? c.length : int64_t(std::floor(
+                    (double(c.sourceOffset) + c.sourceFraction) / c.playbackRate));
+                const auto earliest = std::max(-c.position, -before);
+                const auto delta = earliest + value * (c.length - 1 - earliest) / 127;
+                return playlist.trimLeft(id, delta);
             }
-            c.fadeIn = std::min(c.fadeIn, c.length);
-            c.fadeOut = std::min(c.fadeOut, c.length - c.fadeIn);
-            if (playlist.update(selected, c)) publishPlaylist();
+            const auto maxLength = c.loop ? std::max<int64_t>(c.length, 16 * projectBarTicks())
+                : int64_t(std::floor((double(c.sourceLength - c.sourceOffset) - c.sourceFraction) / c.playbackRate + 1e-6));
+            return maxLength > 0 && playlist.resizeRight(id, 1 + value * (maxLength - 1) / 127);
+        } else if (left) {
+            // The right edge remains fixed; moving the left edge also
+            // advances the source offset so copies retain the trimmed part.
+            const int64_t right = c.position + c.length;
+            const int64_t sourceEnd = c.sourceOffset + c.length;
+            const int64_t maxOffset = std::max<int64_t>(0, sourceEnd - trimStep);
+            const int64_t steps = maxOffset / trimStep;
+            const int64_t newOffset = (value * steps / 127) * trimStep;
+            const int64_t newLength = sourceEnd - newOffset;
+            const int64_t newPosition = right - newLength;
+            if (newPosition >= 0 && newOffset < c.sourceLength && newLength > 0 &&
+                (c.loop || newOffset + newLength <= c.sourceLength)) {
+                c.position = newPosition;
+                c.sourceOffset = newOffset;
+                c.length = newLength;
+            }
+        } else {
+            const int64_t maxLength = c.loop ? std::max<int64_t>(c.sourceLength, 16 * projectBarTicks())
+                                             : c.sourceLength - c.sourceOffset;
+            const int64_t steps = std::max<int64_t>(1, maxLength / trimStep);
+            c.length = std::min<int64_t>(maxLength,
+                (1 + value * (steps - 1) / 127) * trimStep);
         }
-        return true;
+        c.fadeIn = std::min(c.fadeIn, c.length);
+        c.fadeOut = std::min(c.fadeOut, c.length - c.fadeIn);
+        return playlist.update(id, c);
+    };
+
+    bool changed = false;
+    if (group) {
+        for (const auto id : arrangerMultiCopyClips)
+            changed |= edit(id);
+        if (changed) arrangerMultiCopyStatus.clear();
+    } else {
+        changed = edit(playlistSelected.load());
     }
-    return false;
+    if (changed) publishPlaylist();
+    return true;
 }

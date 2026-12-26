@@ -52,7 +52,7 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
         !flexerLaneSelected && !knobFxLaneSelected;
     const auto timelineLabel = !fromStudio && arrangerMultiCopyOpen ?
         (arrangerMultiCopyStatus.isNotEmpty() ? arrangerMultiCopyStatus :
-         "MULTI COPY  |  " + juce::String(int(arrangerMultiCopyClips.size())) + " SELECTED") :
+         "MULTI SELECT  |  " + juce::String(int(arrangerMultiCopyClips.size())) + " SELECTED") :
         playlistTrackTypeEditing.load() ? juce::String("B1 UP  /  B3 DOWN") :
         arrangerCutTool ? (cutStatus.isEmpty() ? juce::String("PUSH CUT B3 EXPLODE B2 FOLD") : cutStatus) :
         loopLabel + (clipFocused ? (selectedClip->muted ? " | UNMUTE CLIP" : " | MUTE CLIP")

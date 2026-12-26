@@ -47,7 +47,7 @@ The [Remote manual](docs/OPENSAMPL-MANUAL.md#samplos-remote) covers setup and tr
 
 ## Changes in v0.1.0-beta.157-instruments.21
 
-- **Arranger Multi Copy.** Press SHIFT + PAD BANK to select several audio and pattern clips. B3 copies the group with its track placement and spacing intact. Occupied destinations cancel the copy, and one undo removes the whole group.
+- **Arranger Multi Select.** Press SHIFT + PAD BANK to select audio and pattern clips across tracks. Use K1 for fades, K3 for trims, MUTE for clip mute, or B3 to copy the selection.
 - **Aligned track export.** In Arranger, press SHIFT + B3 and choose Aligned Tracks. Track WAVs include inserts and automation. Shared effects returns and a stereo reference mix are included, with every file starting at bar 1.
 - **Collect All and Save.** In Projects, press SHIFT + B1 to collect the editable project and its referenced samples, recordings, and imported keygroups into one folder you can move between cards.
 - **Project recovery.** SamplOS periodically saves a separate recovery snapshot while transport is stopped. At launch, Recover opens the snapshot as an unsaved project, and Discard clears it.

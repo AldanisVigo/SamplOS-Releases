@@ -119,6 +119,8 @@ bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
         return false;
     }
     if (is_control(event.input, SurfaceControl::MainVolume)) return false;
+    if (is_control(event.input, SurfaceControl::K1) || is_control(event.input, SurfaceControl::K3))
+        return surfaceArrangerControls(event);
     const auto kind = event.midi.status & 0xf0;
     if (event.pad >= 0 && (kind == 0x80 || (kind == 0x90 && !event.midi.value))) return false;
     if (is_control(event.input, SurfaceControl::Wheel)) {
@@ -153,6 +155,21 @@ bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
             else arrangerMultiCopyClips.erase(selected);
         }
         arrangerMultiCopyStatus.clear();
+    } else if (is_button(event.input, SurfaceButton::Mute) && !shiftHeld.load() && !event.syncing) {
+        const bool mute = std::any_of(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), [&](uint64_t id) {
+            const auto* clip = playlist.find(id);
+            return clip && !clip->muted;
+        });
+        bool changed = false;
+        for (const auto id : arrangerMultiCopyClips) {
+            const auto* clip = playlist.find(id);
+            if (!clip || clip->muted == mute) continue;
+            auto updated = *clip;
+            updated.muted = mute;
+            changed |= playlist.update(id, updated);
+        }
+        if (changed) publishPlaylist();
+        arrangerMultiCopyStatus = arrangerMultiCopyClips.empty() ? "PUSH TO SELECT CLIPS" : juce::String{};
     } else if (is_button(event.input, SurfaceButton::TopRight)) {
         if (arrangerMultiCopyClips.empty()) { arrangerMultiCopyStatus = "PUSH TO SELECT CLIPS"; return true; }
         const auto destination = int64_t(playlistCursorBar.load()) * projectBarTicks();

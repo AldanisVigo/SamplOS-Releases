@@ -534,13 +534,17 @@ void OpenSamplApp::drawPageLegend(PageFrame& frame) {
         if (!activeClip && !selectedInsertAutomationClip && !flexerLaneSelected && !knobFxLaneSelected)
             shifted[4] = "S: RIPPLE";
         if (arrangerMultiCopyOpen) {
-            controls[0] = "PUSH SELECT";
-            controls[1] = "S+WHEEL TRACK";
-            controls[2] = "";
+            const bool hasClips = !arrangerMultiCopyClips.empty();
+            controls[0] = hasClips ? "K1 FADE IN" : "";
+            controls[1] = "PUSH SELECT";
+            controls[2] = hasClips ? "K3 TRIM END" : "";
             controls[3] = "B1 BACK";
             controls[4] = "B2 NEXT CLIP";
             controls[5] = "B3 COPY";
             for (auto& label : shifted) label.clear();
+            shifted[0] = hasClips ? "S: FADE OUT" : "";
+            shifted[1] = "S+WHEEL TRACK";
+            shifted[2] = hasClips ? "S: TRIM START" : "";
             shifted[4] = "S: RIPPLE";
         }
     }

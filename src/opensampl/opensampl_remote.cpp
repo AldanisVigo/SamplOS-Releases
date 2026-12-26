@@ -422,7 +422,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
     } else if (pg == 7 && in(9, 89 - arrangerTimelineLift, 298, 150)) {
         const int timelineY = y + arrangerTimelineLift;
         const int barWidth = std::clamp(playlistPixelsPerBar.load(), 16, 66);
-        const bool following = playing.load() && arrangerFollowPlayhead.load();
+        const bool following = !arrangerMultiCopyOpen && playing.load() && arrangerFollowPlayhead.load();
         const int anchor = following ? int(midiAbsoluteTick.load() / projectBarTicks()) : playlistCursorBar.load();
         const int firstBar = std::max(0, anchor - 2);
         const auto trackRows = arrangerTimelineRows();

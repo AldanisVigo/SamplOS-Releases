@@ -103,4 +103,95 @@ int main() {
     press(SurfaceButton::TopRight);
     check(app->playlist.clips().size() == 5 && app->insertAutomationClips.size() == 6,
           "confirming with every lane unchecked must still copy the media clip");
+
+    const auto knob = [&](SurfaceControl control, uint8_t value, bool syncing = false) {
+        const MidiEvent event{0xb0, surface_controls[size_t(control)].number, value};
+        SurfaceEvent input{event, surface_input(event)};
+        input.syncing = syncing;
+        app->surface(input);
+    };
+    clip = {};
+    clip.source = "1";
+    clip.position = 12 * bar;
+    clip.length = clip.sourceLength = bar;
+    const auto patternId = app->playlist.add(clip);
+    clip.kind = opensampl_playlist::Kind::Audio;
+    clip.source = "audio.wav";
+    clip.track = 1;
+    clip.length = 2 * bar;
+    clip.sourceLength = 4 * bar;
+    clip.playbackRate = 2.;
+    clip.muted = true;
+    const auto audioId = app->playlist.add(clip);
+    check(patternId && audioId, "create a pattern and a rate-stretched audio clip");
+    app->publishPlaylist();
+    app->playlistTrack.store(0);
+    app->playlistCursorBar.store(12);
+    app->playlistSelected.store(patternId);
+    app->arrangerStretchTool = true;
+    app->clearEditHistory();
+
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::PadBank);
+    button(SurfaceButton::Shift, false);
+    check(app->arrangerMultiCopyOpen, "enter Multi Select from the surface");
+    press(SurfaceButton::Mute);
+    knob(SurfaceControl::K1, 127);
+    check(!app->arrangerMuted[0].load() && app->playlist.find(patternId)->fadeIn == 0,
+          "an empty selection leaves clips and tracks alone");
+    press(SurfaceButton::WheelPush);
+    button(SurfaceButton::Shift, true);
+    turn(1);
+    button(SurfaceButton::Shift, false);
+    press(SurfaceButton::WheelPush);
+    check(app->arrangerMultiCopyClips == std::vector<uint64_t>{patternId, audioId},
+          "select clips across tracks with wheel push");
+
+    knob(SurfaceControl::K1, 127, true);
+    check(app->playlist.find(patternId)->fadeIn == 0 && app->playlist.find(audioId)->fadeIn == 0,
+          "ignore hardware position sync");
+    knob(SurfaceControl::K1, 127);
+    button(SurfaceButton::Shift, true);
+    knob(SurfaceControl::K1, 127);
+    button(SurfaceButton::Shift, false);
+    check(app->playlist.find(patternId)->fadeIn == bar / 2 && app->playlist.find(patternId)->fadeOut == bar / 2 &&
+          app->playlist.find(audioId)->fadeIn == bar && app->playlist.find(audioId)->fadeOut == bar,
+          "apply both fades in proportion to each selected clip length");
+    check(app->playlist.find(parent)->fadeIn == 0 && app->playlist.find(parent)->fadeOut == 0,
+          "leave an unselected clip on the same track alone");
+
+    knob(SurfaceControl::K3, 64);
+    const auto patternLength = app->playlist.find(patternId)->length;
+    const auto audioLength = app->playlist.find(audioId)->length;
+    check(patternLength < bar && audioLength < 2 * bar && app->playlist.find(audioId)->playbackRate == 2.,
+          "trim both right edges with each clip's source bounds and keep the audio playback rate");
+    button(SurfaceButton::Shift, true);
+    knob(SurfaceControl::K3, 64);
+    button(SurfaceButton::Shift, false);
+    const auto* pattern = app->playlist.find(patternId);
+    const auto* audio = app->playlist.find(audioId);
+    check(pattern->position > 12 * bar && audio->position > 12 * bar &&
+          pattern->position + pattern->length == 12 * bar + patternLength &&
+          audio->position + audio->length == 12 * bar + audioLength &&
+          pattern->sourceOffset == pattern->position - 12 * bar &&
+          audio->sourceOffset == (audio->position - 12 * bar) * 2,
+          "trim both left edges while keeping their right edges fixed and advancing both sources");
+
+    press(SurfaceButton::Mute);
+    check(app->playlist.find(patternId)->muted && app->playlist.find(audioId)->muted &&
+          !app->playlist.find(parent)->muted && !app->arrangerMuted[1].load(),
+          "mute the mixed selection together without muting its tracks");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::Minus);
+    button(SurfaceButton::Shift, false);
+    check(!app->playlist.find(patternId)->muted && app->playlist.find(audioId)->muted &&
+          app->arrangerMultiCopyClips.size() == 2, "one undo restores the mixed mute state and keeps the group");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::Plus);
+    button(SurfaceButton::Shift, false);
+    press(SurfaceButton::Mute);
+    check(!app->playlist.find(patternId)->muted && !app->playlist.find(audioId)->muted,
+          "redo mute, then unmute the entire group");
+    press(SurfaceButton::TopLeft);
+    check(!app->arrangerMultiCopyOpen && app->arrangerMultiCopyClips.empty(), "leave Multi Select with B1");
 }

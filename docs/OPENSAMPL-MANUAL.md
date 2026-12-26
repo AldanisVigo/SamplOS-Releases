@@ -103,7 +103,7 @@ Q controls whether recording is quantized. TC shows whether a time-correction di
 
 ### v0.1.0-beta.157-instruments.21
 
-- **Arranger Multi Copy.** Press SHIFT + PAD BANK to select several audio and pattern clips. B3 copies the group with its track placement and spacing intact. Occupied destinations cancel the copy, and one undo removes the whole group.
+- **Arranger Multi Select.** Press SHIFT + PAD BANK to select audio and pattern clips across tracks. Use K1 for fades, K3 for trims, MUTE for clip mute, or B3 to copy the selection.
 - **Aligned track export.** In Arranger, press SHIFT + B3 and choose Aligned Tracks. Track WAVs include inserts and automation. Shared effects returns and a stereo reference mix are included, with every file starting at bar 1.
 - **Collect All and Save.** In Projects, press SHIFT + B1 to collect the editable project and its referenced samples, recordings, and imported keygroups into one folder you can move between cards.
 - **Project recovery.** SamplOS periodically saves a separate recovery snapshot while transport is stopped. At launch, Recover opens the snapshot as an unsaved project, and Discard clears it.
@@ -931,15 +931,17 @@ Move the cursor to the track and bar you want to edit, then push the encoder to 
 ### Move, nudge, copy and delete clips
 Push over a clip to select it. Press B2 to grab it, then turn the encoder to change bars or hold SHIFT and turn to move to a compatible track. Press B2 or push to drop. Minus and Plus nudge in smaller steps using TC, or 1/16 when TC is off.
 
-To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). When automation on the same track overlaps the clip, B3 opens **Copy Automation**. Turn the encoder to highlight a lane, then push it to toggle that lane. **B2** selects or clears all lanes. **B3** copies the clip with the checked lanes, or the clip alone if none are checked. **B1** cancels. The copy includes the portion of each selected lane that falls within the source clip. If a checked lane already has automation at the destination, uncheck that lane or cancel and choose another destination. This also works in Multi Copy. The footer shows B3 Copy while a clip and one of its automation lanes are selected. Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
+To repeat a clip, select it, move the cursor to the destination bar and press B3 (Copy). When automation on the same track overlaps the clip, B3 opens **Copy Automation**. Turn the encoder to highlight a lane, then push it to toggle that lane. **B2** selects or clears all lanes. **B3** copies the clip with the checked lanes, or the clip alone if none are checked. **B1** cancels. The copy includes the portion of each selected lane that falls within the source clip. If a checked lane already has automation at the destination, uncheck that lane or cancel and choose another destination. This also works in Multi Select. The footer shows B3 Copy while a clip and one of its automation lanes are selected. Press ERASE or SHIFT + B1 to delete the selected clip. SHIFT + Minus and SHIFT + Plus undo and redo edits.
 
-### Arranger Multi Copy screen
-![Multi Copy highlights selected clips across tracks.](manual-images/arranger-multicopy.png)
+### Arranger selection screen
+![Selected clips highlighted across tracks.](manual-images/arranger-multicopy.png)
 
-### Copy multiple clips
-In Arranger, press **SHIFT + PAD BANK** to enter Multi Copy. Turn the encoder to move between bars, and hold **SHIFT** while turning it to move between tracks. Push the encoder to add or remove a clip from the selection. If clips share a bar, press **B2 Next Clip** to cycle through them before pushing the encoder.
+### Edit multiple clips
+In Arranger, press **SHIFT + PAD BANK** to enter Multi Select. Turn the encoder to move between bars, and hold **SHIFT** while turning it to move between tracks. Push the encoder to add or remove a clip from the selection. If clips share a bar, press **B2 Next Clip** to cycle through them before pushing the encoder.
 
-Move the cursor to the destination bar and press **B3 Copy**. The earliest selected clip starts at that bar, and the copies keep their original tracks and spacing. Pattern clips and audio clips can be copied together. If a destination is occupied on any of those tracks, the Arranger leaves the selection in place so you can pick a different bar. **SHIFT + Minus** undoes the whole copy. Press **B1 Back** to leave Multi Copy.
+Use **K1** for fade-in and **SHIFT + K1** for fade-out. The fade length scales with each clip's duration. Use **K3** to trim the end and **SHIFT + K3** to trim the start, within each clip's available source. Press **MUTE** to mute every selected clip. If all selected clips are muted, **MUTE** unmutes them. **SHIFT + Minus** or **SHIFT + Plus** undoes or redoes the last edit for the whole selection.
+
+To copy the selection, move the cursor to the destination bar and press **B3 Copy**. The earliest selected clip starts at that bar, and the copies keep their original tracks and spacing. Pattern clips and audio clips can be copied together. If a destination is occupied on any of those tracks, the Arranger leaves the selection in place so you can pick a different bar. **SHIFT + Minus** undoes the whole copy. Press **B1 Back** to leave Multi Select.
 
 ### Trim or fade a clip
 Select a clip. K3 moves its right edge and SHIFT + K3 moves its left edge. Use the clip edges to remove unwanted audio or shorten the playable part of a sequence clip. The source remains available for other edits.
@@ -970,7 +972,7 @@ With the Arranger loop on, MIDI recording wraps at End and continues overdubbing
 
 ### Insert, delete or move time across the Arranger
 
-Stop transport and cue the first bar you want to edit. With no clip selected, press **SHIFT + B2** to open Arrange Section at that bar. The same shortcut works from Multi Copy. For a named section, you can also open the marker dialog with **SHIFT + Pad 5**, then press **SHIFT + B3**.
+Stop transport and cue the first bar you want to edit. With no clip selected, press **SHIFT + B2** to open Arrange Section at that bar. The same shortcut works from Multi Select. For a named section, you can also open the marker dialog with **SHIFT + Pad 5**, then press **SHIFT + B3**.
 
 Push the encoder or press **B2** to select a field, then turn the encoder to set its value. The range includes both the first and last bars.
 
