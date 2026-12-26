@@ -282,6 +282,7 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
       flattenController(*this),
       browserSearchController(*this),
       sampleMatchController(*this),
+      rollingCapture(*this),
       storageRoot(prepareStorageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root))),
       projectDirectory(sdRoot().getChildFile("SamplOS/Projects")) {
     for (auto& playhead : padPlayhead) playhead.store(-1.f, std::memory_order_relaxed);
@@ -1663,8 +1664,8 @@ void OpenSamplApp::saveRecording() {
         else notice.store(2);
         return;
     }
-    if (mainSampleRecorder) {
-        prepareRecordedSampleAssignment(frames);
+    if (rollingCapture.recording()) {
+        rollingCapture.prepareAssignment(frames);
         return;
     }
     if (!frames || frames > size_t(audio_rate) * 30) { notice.store(2); return; }
@@ -3066,7 +3067,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     activeVoiceCount = survivingVoices;
     const auto inputSource = arrangerInputSource.load(std::memory_order_acquire);
     const bool padRecorderActive = page.load(std::memory_order_relaxed) == 6 &&
-        mainSampleRecorder.load(std::memory_order_relaxed) && captureState.load(std::memory_order_relaxed) <= 1;
+        rollingCapture.recording() && captureState.load(std::memory_order_relaxed) <= 1;
     // The built-in mic can feed back through the speaker. Only the IN
     // channel's explicit monitor switch may route it to the output.
     const bool autoMonitor = padRecorderActive && inputSource != ArrangerInputSource::Mic;
@@ -8854,8 +8855,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         return;
     }
-    if (flattenController.surface(event) || sampleEditToolsSurface(event) || chopTuneSurface(event) || padMuteTargetsSurface(event) || rollingSurface(event) || projectNamePadSurface(event) || motherDuckySurface(event) || timingMarkerSurface(event) || drumIconSurface(event)) return;
-    if (mainSampleRecorderSurface(event) || generateController.surface(event)) return;
+    if (flattenController.surface(event) || sampleEditToolsSurface(event) || chopTuneSurface(event) || padMuteTargetsSurface(event) || rollingCapture.surface(event) || projectNamePadSurface(event) || motherDuckySurface(event) || timingMarkerSurface(event) || drumIconSurface(event)) return;
+    if (rollingCapture.recorderSurface(event) || generateController.surface(event)) return;
     if (mixExportActive.load(std::memory_order_acquire) || mixExportRequested.load()) {
         if (is_control(event.input, SurfaceControl::MainVolume) && !event.syncing)
             master.store(main_volume_gain(event.input.value));
@@ -12179,14 +12180,8 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
             }
         } else if (captureState.load() == 0) {
             const int sequence = activePattern.load();
-            mainSampleRecorder = page.load() == 0 &&
-                !std::atomic_load(&sequenceInstruments[size_t(sequence)]);
-            if (mainSampleRecorder) {
-                mainSampleRecordPad = -1;
-                mainSampleRecordSlices.clear();
-                rollingBank = activeBank.load();
-                rollingSequence = sequence;
-            }
+            rollingCapture.armRecorder(page.load() == 0 &&
+                !std::atomic_load(&sequenceInstruments[size_t(sequence)]), activeBank.load(), sequence);
             page.store(6);
         }
     }
@@ -12949,7 +12944,7 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
             lights.pad(pad, tools[pad] >= 0 ? Rgb {100, 20, 18} : Rgb {});
         return;
     }
-    if (rollingLights(lights)) return;
+    if (rollingCapture.lights(lights)) return;
     if (generateController.promptOpen() || timingEditor == TimingEditor::Marker ||
         (lyricsOpen.load(std::memory_order_relaxed) && !lyricsReadMode.load(std::memory_order_relaxed)) ||
         mixerPresetsController.naming() ||
@@ -13665,8 +13660,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawSampleEditTools(g);
         return;
     }
-    if (rollingStage != RollingStage::Closed) {
-        drawRollingCapture(g);
+    if (rollingCapture.stage() != RollingCaptureController::Stage::Closed) {
+        rollingCapture.draw(g);
         return;
     }
     if (arrangerRoutingOpen && page.load() == 3 && arrangerMixerOpen.load()) {
@@ -16631,13 +16626,13 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     } else if (pg == 6) {
         box(9,69,302,121,panel);
         const int state=captureState.load();
-        const bool recordingPad = state == 1 && mainSampleRecorder && mainSampleRecordPad >= 0;
-        text(recordingPad ? "RECORDING PAD " + juce::String(mainSampleRecordPad % 16 + 1) :
+        const bool recordingPad = state == 1 && rollingCapture.recording() && rollingCapture.activePad() >= 0;
+        text(recordingPad ? "RECORDING PAD " + juce::String(rollingCapture.activePad() % 16 + 1) :
              state==1?"RECORDING INPUT":state==0?"READY TO SAMPLE":"PROCESSING TAKE",18,80,284,32,17,state==1?juce::Colour(0xffed5754):fg);
         text(juce::String(double(capturedFrames.load())/double(audio_rate),1)+" SEC",18,123,284,34,25,accent);
-        text(mainSampleRecorder
+        text(rollingCapture.recording()
                  ? (state == 0 ? "TAP A PAD TO START  |  B1 CANCEL"
-                               : state == 1 ? (mainSampleRecordPad >= 0
+                               : state == 1 ? (rollingCapture.activePad() >= 0
                                     ? juce::String("TAP ANOTHER TO CHOP  |  SAME PAD OR STOP")
                                     : juce::String("PUSH WHEEL, STOP OR SAMPLE REC"))
                                     : juce::String("PREPARING PAD ASSIGNMENT"))
@@ -21385,7 +21380,7 @@ void OpenSamplApp::service(Hardware& hardware) {
     serviceNetworkRemote();
     if (serviceDeviceDialogs(hardware)) return;
     serviceDisplayTextPreference();
-    serviceRollingCapture();
+    rollingCapture.service();
     serviceSampleEdit();
     flattenController.service();
     serviceClipEditor();

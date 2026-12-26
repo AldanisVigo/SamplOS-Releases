@@ -32,6 +32,7 @@
 #include "opensampl/midi_grid.h"
 #include "opensampl/midi_link.h"
 #include "opensampl/rolling_audio.h"
+#include "opensampl/opensampl_rolling.h"
 #include "opensampl/arranger_routing.h"
 #include "opensampl/playlist.h"
 #include "opensampl/external_knob_fx.h"
@@ -476,39 +477,7 @@ private:
     void editPatternStep(int pattern, int pad, int step, uint8_t value);
     void undoPatternStep(bool redo);
 
-    enum class RollingStage { Closed, Preparing, Select, Confirm, Saving, Error };
-    std::atomic<RollingStage> rollingStage {RollingStage::Closed};
     opensampl_rolling::StereoHistory rollingAudio {audio_rate * 20, audio_rate * 4};
-    struct RollingSlice {
-        int pad = -1; // -1 for an unreserved take that can be assigned to any pad
-        std::vector<uint32_t> frames;
-    };
-    std::vector<RollingSlice> rollingSlices;
-    const std::vector<uint32_t>* rollingAudioForPad(size_t pad) const;
-    std::array<bool, 128> rollingDestinations {};
-    std::array<bool, 16> rollingConsumedPads {};
-    uint64_t rollingEnd = 0, rollingRequest = 0;
-    int rollingBank = 0, rollingSequence = 0;
-    std::atomic<bool> mainSampleRecorder {false};
-    int mainSampleRecordPad = -1;
-    struct MainSampleRecordSlice {
-        int pad = -1;
-        size_t start = 0;
-        size_t end = 0;
-        bool closed = false;
-        bool micStart = false;
-        size_t stopFrame = 0;
-        bool micStop = false;
-    };
-    std::vector<MainSampleRecordSlice> mainSampleRecordSlices; // guarded by insertAutomationMutex
-    bool assignRecordedSample = false;
-    bool mainSampleRecorderSurface(const SurfaceEvent&);
-    void prepareRecordedSampleAssignment(size_t frames);
-    juce::String rollingMessage;
-    bool rollingSurface(const SurfaceEvent&);
-    bool rollingLights(SurfaceLights&);
-    void drawRollingCapture(juce::Graphics&);
-    void serviceRollingCapture();
     using Sample = opensampl::Sample;
     const opensampl_sample_edit::Waveform& sampleEditWaveform(
         const std::shared_ptr<const Sample>&, opensampl_sample_edit::WaveformView);
@@ -664,12 +633,14 @@ private:
     friend class FlattenController;
     friend class BrowserSearchController;
     friend class SampleMatchController;
+    friend class RollingCaptureController;
     SmartKitController smartKitController;
     MixerPresetsController mixerPresetsController;
     GenerateController generateController;
     FlattenController flattenController;
     BrowserSearchController browserSearchController;
     SampleMatchController sampleMatchController;
+    RollingCaptureController rollingCapture;
     std::future<StemResult> stemTask;
     std::atomic<bool> stemCancel {false};
     std::atomic<int> stemProgress {0};

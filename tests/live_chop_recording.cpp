@@ -104,11 +104,11 @@ int main() {
     app->arrangerInputSource.store(OpenSamplApp::ArrangerInputSource::Line);
     app->page.store(0);
     press(SurfaceButton::SampleRecord);
-    check(app->mainSampleRecorder.load() && app->page.load() == 6 && app->captureState.load() == 0,
+    check(app->rollingCapture.recording() && app->page.load() == 6 && app->captureState.load() == 0,
           "Main SAMPLE RECORD arms the recorder");
 
     tapPad(0);
-    check(app->captureState.load() == 1 && app->mainSampleRecordPad == 0,
+    check(app->captureState.load() == 1 && app->rollingCapture.activePad() == 0,
           "first pad starts recording into that pad");
     renderSignal(quarter);
     renderSignal(half);
@@ -118,7 +118,7 @@ int main() {
           sameColour(lights[2], {}), "active pad is red and the next pad is cyan");
 
     tapPad(1);
-    check(app->captureState.load() == 1 && app->mainSampleRecordPad == 1,
+    check(app->captureState.load() == 1 && app->rollingCapture.activePad() == 1,
           "a second pad switches the live chop without stopping capture");
     renderSignal(quarter / 2);
     lights = surfacePadColours();
@@ -135,44 +135,44 @@ int main() {
     tapPad(2);
     check(app->captureState.load() == 2, "tapping the recording pad again requests stop");
     finishTake();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Select && !app->mainSampleRecorder.load(),
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select && !app->rollingCapture.recording(),
           "finishing a live chop opens Assign Recording");
-    check(app->rollingSlices.size() == 3 && app->rollingSlices[0].pad == 0 &&
-          app->rollingSlices[1].pad == 1 && app->rollingSlices[2].pad == 2,
+    check(app->rollingCapture.slices.size() == 3 && app->rollingCapture.slices[0].pad == 0 &&
+          app->rollingCapture.slices[1].pad == 1 && app->rollingCapture.slices[2].pad == 2,
           "each tapped pad keeps its own slice");
-    check(app->rollingSlices[0].frames.size() == 2 * audio_frames &&
-          app->rollingSlices[1].frames.size() == audio_frames &&
-          app->rollingSlices[2].frames.size() == audio_frames, "slices split exactly at pad taps");
-    check(app->rollingSlices[0].frames.front() == stereoFrame(0.25f) &&
-          app->rollingSlices[0].frames[audio_frames - 1] == stereoFrame(0.25f) &&
-          app->rollingSlices[0].frames[audio_frames] == stereoFrame(0.5f) &&
-          app->rollingSlices[0].frames.back() == stereoFrame(0.5f),
+    check(app->rollingCapture.slices[0].frames.size() == 2 * audio_frames &&
+          app->rollingCapture.slices[1].frames.size() == audio_frames &&
+          app->rollingCapture.slices[2].frames.size() == audio_frames, "slices split exactly at pad taps");
+    check(app->rollingCapture.slices[0].frames.front() == stereoFrame(0.25f) &&
+          app->rollingCapture.slices[0].frames[audio_frames - 1] == stereoFrame(0.25f) &&
+          app->rollingCapture.slices[0].frames[audio_frames] == stereoFrame(0.5f) &&
+          app->rollingCapture.slices[0].frames.back() == stereoFrame(0.5f),
           "first slice contains both blocks of its pad");
-    check(std::all_of(app->rollingSlices[1].frames.begin(), app->rollingSlices[1].frames.end(),
+    check(std::all_of(app->rollingCapture.slices[1].frames.begin(), app->rollingCapture.slices[1].frames.end(),
                       [](uint32_t frame) { return frame == stereoFrame(0.125f); }),
           "second slice contains only the second pad's interval");
-    check(std::all_of(app->rollingSlices[2].frames.begin(), app->rollingSlices[2].frames.end(),
+    check(std::all_of(app->rollingCapture.slices[2].frames.begin(), app->rollingCapture.slices[2].frames.end(),
                       [](uint32_t frame) { return frame == stereoFrame(0.75f); }),
           "third slice contains only the third pad's interval");
-    check(app->rollingDestinations[0] && app->rollingDestinations[1] && app->rollingDestinations[2] &&
-          !app->rollingDestinations[3], "all chopped pads are preselected in Assign Recording");
+    check(app->rollingCapture.destinations[0] && app->rollingCapture.destinations[1] && app->rollingCapture.destinations[2] &&
+          !app->rollingCapture.destinations[3], "all chopped pads are preselected in Assign Recording");
     lights = surfacePadColours();
     check(sameColour(lights[0], {0, 100, 65}) && sameColour(lights[1], {0, 100, 65}) &&
           sameColour(lights[2], {0, 100, 65}) && sameColour(lights[3], {}),
           "Assign Recording lights the preselected chop pads");
 
     tapPad(3);
-    check(!app->rollingDestinations[3], "multi-chop review only toggles recorded pads");
+    check(!app->rollingCapture.destinations[3], "multi-chop review only toggles recorded pads");
     tapPad(1);
-    check(!app->rollingDestinations[1], "tapping a selected chop pad deselects it");
+    check(!app->rollingCapture.destinations[1], "tapping a selected chop pad deselects it");
     tapPad(1);
-    check(app->rollingDestinations[1], "tapping again reselects the chop pad");
+    check(app->rollingCapture.destinations[1], "tapping again reselects the chop pad");
 
     press(SurfaceButton::TopMiddle);
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Saving,
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Saving,
           "B2 starts saving when destination pads are empty");
-    app->serviceRollingCapture();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Closed, "saving closes the assignment screen");
+    app->rollingCapture.service();
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Closed, "saving closes the assignment screen");
     const auto& slot0 = app->slots[0];
     const auto& slot1 = app->slots[1];
     const auto& slot2 = app->slots[2];
@@ -198,21 +198,21 @@ int main() {
     renderSignal(half);
     press(SurfaceButton::Stop);
     finishTake();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Select &&
-          app->rollingDestinations[0] && app->rollingDestinations[1] &&
-          !app->rollingDestinations[2], "a second live chop preselects only its own pads");
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select &&
+          app->rollingCapture.destinations[0] && app->rollingCapture.destinations[1] &&
+          !app->rollingCapture.destinations[2], "a second live chop preselects only its own pads");
     press(SurfaceButton::TopMiddle);
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Confirm,
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Confirm,
           "occupied chop destinations require overwrite confirmation");
     press(SurfaceButton::TopRight);
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Select,
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select,
           "B3 returns to edit the chop pads");
     press(SurfaceButton::TopMiddle);
     press(SurfaceButton::TopMiddle);
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Saving,
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Saving,
           "B2 confirms the chop overwrite");
-    app->serviceRollingCapture();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Closed &&
+    app->rollingCapture.service();
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Closed &&
           app->slots[0].sample && app->slots[1].sample &&
           app->slots[0].sample != firstPad0 && app->slots[1].sample != firstPad1,
           "confirmed overwrite replaces both chopped pads");
@@ -233,17 +233,17 @@ int main() {
     renderSignal(threeQuarters);
     tapPad(0);
     finishTake();
-    check(app->rollingSlices.size() == 2 && app->rollingSlices[0].pad == 1 &&
-          app->rollingSlices[1].pad == 0 &&
-          app->rollingSlices[0].frames.size() == audio_frames &&
-          app->rollingSlices[1].frames.size() == audio_frames &&
-          app->rollingSlices[1].frames.front() == stereoFrame(0.75f) &&
-          app->rollingDestinations[0] && app->rollingDestinations[1] &&
-          !app->rollingDestinations[2],
+    check(app->rollingCapture.slices.size() == 2 && app->rollingCapture.slices[0].pad == 1 &&
+          app->rollingCapture.slices[1].pad == 0 &&
+          app->rollingCapture.slices[0].frames.size() == audio_frames &&
+          app->rollingCapture.slices[1].frames.size() == audio_frames &&
+          app->rollingCapture.slices[1].frames.front() == stereoFrame(0.75f) &&
+          app->rollingCapture.destinations[0] && app->rollingCapture.destinations[1] &&
+          !app->rollingCapture.destinations[2],
           "re-chopping a pad discards its earlier slice and keeps the latest take");
     press(SurfaceButton::TopLeft);
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Closed &&
-          app->rollingSlices.empty(), "B1 cancels the chop review");
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Closed &&
+          app->rollingCapture.slices.empty(), "B1 cancels the chop review");
 
     // A single recorded pad still lets Assign Recording copy the take to other pads.
     app = std::make_unique<OpenSamplApp>(nullptr, storage.getFile());
@@ -253,18 +253,18 @@ int main() {
     renderSignal(half);
     tapPad(4);
     finishTake();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Select &&
-          app->rollingSlices.size() == 1 && app->rollingSlices[0].pad == 4,
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select &&
+          app->rollingCapture.slices.size() == 1 && app->rollingCapture.slices[0].pad == 4,
           "a single-pad take prepares one slice");
-    check(app->rollingDestinations[4] && !app->rollingDestinations[5],
+    check(app->rollingCapture.destinations[4] && !app->rollingCapture.destinations[5],
           "the recorded pad is preselected");
     tapPad(5);
-    check(app->rollingDestinations[5], "a single-slice take can still be copied to another pad");
+    check(app->rollingCapture.destinations[5], "a single-slice take can still be copied to another pad");
     tapPad(4);
-    check(!app->rollingDestinations[4], "the recorded pad can be deselected");
+    check(!app->rollingCapture.destinations[4], "the recorded pad can be deselected");
     tapPad(4);
     press(SurfaceButton::TopMiddle);
-    app->serviceRollingCapture();
+    app->rollingCapture.service();
     check(app->slots[4].sample && app->slots[5].sample && app->slots[4].sample == app->slots[5].sample,
           "copied destinations share the single recorded slice");
     check(app->slots[4].sample->frames() == audio_frames, "single-pad slice keeps its duration");
@@ -274,25 +274,25 @@ int main() {
     app->arrangerInputSource.store(OpenSamplApp::ArrangerInputSource::Line);
     press(SurfaceButton::SampleRecord);
     press(SurfaceButton::WheelPush);
-    check(app->captureState.load() == 1 && app->mainSampleRecordPad == -1,
+    check(app->captureState.load() == 1 && app->rollingCapture.activePad() == -1,
           "encoder starts a generic take");
     renderSignal(quarter);
     tapPad(7);
-    check(app->captureState.load() == 1 && app->mainSampleRecordPad == -1,
+    check(app->captureState.load() == 1 && app->rollingCapture.activePad() == -1,
           "pad taps stay ignored during an encoder-started take");
     press(SurfaceButton::WheelPush);
     check(app->captureState.load() == 2, "encoder requests stop");
     finishTake();
-    check(app->rollingStage.load() == OpenSamplApp::RollingStage::Select &&
-          app->rollingSlices.size() == 1 && app->rollingSlices[0].pad == -1 &&
-          app->rollingSlices[0].frames.size() == audio_frames, "generic take becomes one assignable buffer");
-    check(std::none_of(app->rollingDestinations.begin(), app->rollingDestinations.end(),
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select &&
+          app->rollingCapture.slices.size() == 1 && app->rollingCapture.slices[0].pad == -1 &&
+          app->rollingCapture.slices[0].frames.size() == audio_frames, "generic take becomes one assignable buffer");
+    check(std::none_of(app->rollingCapture.destinations.begin(), app->rollingCapture.destinations.end(),
                        [](bool selected) { return selected; }),
           "encoder-started take awaits destination pad taps");
     tapPad(6);
-    check(app->rollingDestinations[6], "any pad can be chosen for a generic take");
+    check(app->rollingCapture.destinations[6], "any pad can be chosen for a generic take");
     press(SurfaceButton::TopMiddle);
-    app->serviceRollingCapture();
+    app->rollingCapture.service();
     check(app->slots[6].sample && app->slots[6].sample->frames() == audio_frames,
           "generic take saves to the selected pad");
 
@@ -311,15 +311,40 @@ int main() {
     const size_t boundary = 40 * audio_frames;
     const size_t expectedFirst = boundary - stopGuard - startGuard;
     const size_t expectedSecond = (2 * boundary - stopGuard) - (boundary + startGuard);
-    check(app->rollingSlices.size() == 2 && app->rollingSlices[0].pad == 0 &&
-          app->rollingSlices[1].pad == 1, "mic live chop keeps both pad slices");
-    check(app->rollingSlices[0].frames.size() == expectedFirst &&
-          app->rollingSlices[1].frames.size() == expectedSecond,
+    check(app->rollingCapture.slices.size() == 2 && app->rollingCapture.slices[0].pad == 0 &&
+          app->rollingCapture.slices[1].pad == 1, "mic live chop keeps both pad slices");
+    check(app->rollingCapture.slices[0].frames.size() == expectedFirst &&
+          app->rollingCapture.slices[1].frames.size() == expectedSecond,
           "mic live chop trims pad strikes on both sides of each boundary");
-    check(app->rollingSlices[0].frames.front() == 0 && app->rollingSlices[0].frames.back() == 0 &&
-          app->rollingSlices[0].frames[expectedFirst / 2] == stereoFrame(0.25f) &&
-          app->rollingSlices[1].frames[expectedSecond / 2] == stereoFrame(0.5f),
+    check(app->rollingCapture.slices[0].frames.front() == 0 && app->rollingCapture.slices[0].frames.back() == 0 &&
+          app->rollingCapture.slices[0].frames[expectedFirst / 2] == stereoFrame(0.25f) &&
+          app->rollingCapture.slices[1].frames[expectedSecond / 2] == stereoFrame(0.5f),
           "mic slices keep their content between the cleanup edges");
+
+    // Rolling Capture uses the same assignment screen with an unreserved take
+    // from the mixed-output history. A later callback must not extend the take.
+    app = std::make_unique<OpenSamplApp>(nullptr, storage.getFile());
+    renderSignal(0, 2);
+    sendButton(SurfaceButton::Shift, true);
+    tapPad(10);
+    sendButton(SurfaceButton::Shift, false);
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Preparing,
+          "Shift+Pad 11 freezes Rolling Capture history");
+    renderSignal(0);
+    app->rollingCapture.service();
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Select &&
+          app->rollingCapture.slices.size() == 1 && app->rollingCapture.slices[0].pad == -1 &&
+          app->rollingCapture.slices[0].frames.size() == 2 * audio_frames,
+          "Rolling Capture freezes the output through the shortcut event");
+    tapPad(7);
+    tapPad(8);
+    press(SurfaceButton::TopMiddle);
+    app->rollingCapture.service();
+    check(app->rollingCapture.stage() == RollingCaptureController::Stage::Closed &&
+          app->slots[7].sample && app->slots[8].sample == app->slots[7].sample &&
+          app->slots[7].sample->frames() == 2 * audio_frames &&
+          app->slots[7].sample->name.startsWith("Rolling Capture"),
+          "Rolling Capture saves once and shares the WAV across selected pads");
 
     std::cout << "Live multi-pad chopping passed with per-pad slices, lights and WAV assignment\n";
 }

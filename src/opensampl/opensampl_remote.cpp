@@ -246,10 +246,10 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
     } else if (sampleEditToolsOpen.load()) {
         pad = padGrid(sampleToolsX, sampleToolsY, sampleToolsDX, sampleToolsDY, sampleToolsW, sampleToolsH);
         if (pad < 0 && in(13, 213, 88, 15)) button = softKey(0);
-    } else if (rollingStage != RollingStage::Closed) {
+    } else if (rollingCapture.stage() != RollingCaptureController::Stage::Closed) {
         pad = padGrid(13, 90, 75, 26, 69, 22);
         if (pad < 0 && in(13, 204, 293, 25))
-            button = third() == 2 && rollingStage == RollingStage::Select ?
+            button = third() == 2 && rollingCapture.stage() == RollingCaptureController::Stage::Select ?
                 int(SurfaceButton::PadBank) : softKey(third());
     } else if (timingEditor != TimingEditor::Closed) {
         if (timingEditor == TimingEditor::Marker) {

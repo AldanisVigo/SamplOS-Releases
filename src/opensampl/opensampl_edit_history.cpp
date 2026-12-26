@@ -616,7 +616,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
     if (historyScreen && !pianoPadPickerOpen.load() && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitController.closed() && timeCorrectPattern < 0 && !normalizeTarget && !flattenController.active() && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
         generateController.closed() &&
-        !settingsOpen && rollingStage == RollingStage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
+        !settingsOpen && rollingCapture.stage() == RollingCaptureController::Stage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
         event.input.pressed && (undo || redo) && !isInsertReorderGesture(event)) {
         if (classicSongOpen.load() && playing.load()) stopClassicSong();
         if (playlistMoving.load()) playlistMoving.store(false);
@@ -634,7 +634,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     const bool isEditEvent = event.input.kind != SurfaceInput::Kind::None || kind == 0x90 || kind == 0x80;
     const bool authoring = !manualOpen && (historyScreen || currentPage == 1 || currentPage == 5) &&
                            !projectBusy && !exporting && !event.syncing && isEditEvent &&
-                           rollingStage == RollingStage::Closed &&
+                           rollingCapture.stage() == RollingCaptureController::Stage::Closed &&
                            !is_button(event.input, SurfaceButton::Shift) &&
                            !is_control(event.input, SurfaceControl::MainVolume);
     // Controls emit a stream of absolute values. One turn is one undo step.
