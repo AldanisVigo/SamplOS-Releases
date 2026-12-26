@@ -419,7 +419,7 @@ bool OpenSamplApp::motherDuckySurface(const SurfaceEvent& event) {
         !settingsOpen && !instrumentPage.load() && !sequenceSelector.load() &&
         !flexerOpen.load() && !knobFxOpen.load() && !projectLoading.load() &&
         !projectOperationVisible.load() && timingEditor == TimingEditor::Closed &&
-        !generateTask.valid() && generateStage == GenerateStage::Closed) {
+        !generateController.busy() && generateController.closed()) {
         motherDuckyOpen = !motherDuckyOpen;
         motherDuckyPickSource = motherDuckySource.load() < 0;
         motherDuckyTrackView = page.load() == 3 || motherDuckySource.load() >= duckTrackSourceBase;

@@ -38,7 +38,7 @@ bool OpenSamplApp::display_changed() {
     const bool idleMain = currentPage == 0 && !instrumentEditor && displayLayout.load(std::memory_order_relaxed) == DisplayLayout::Main &&
         !looperOpen.load(std::memory_order_relaxed) && !projectLoading.load(std::memory_order_relaxed) && !projectOperationVisible.load(std::memory_order_relaxed) &&
         !projectSaveBusy() && !projectNewRequested.load(std::memory_order_relaxed) &&
-        generateStage.load(std::memory_order_relaxed) == GenerateStage::Closed;
+        generateController.closed();
     const bool mainChanged = idleMain != wasIdleMain;
     wasIdleMain = idleMain;
     if (live || !idleMain) {

@@ -40,7 +40,7 @@ bool OpenSamplApp::projectTimingAvailable() const {
         !settingsOpen && !lyricsOpen && !instrumentPage.load() && !sequenceSelector.load() &&
         !flexerOpen.load() && !manualOpen && !arrangerRecordWarning.load() && !automationEditorOpen &&
         !playlistTrackTypeEditing.load() && deviceDialog == DeviceDialog::None &&
-        generateStage == GenerateStage::Closed && !projectOperationVisible.load() && !storageActivityInProgress();
+        generateController.closed() && !projectOperationVisible.load() && !storageActivityInProgress();
 }
 
 void OpenSamplApp::registerTempoTap(Clock::time_point now) {

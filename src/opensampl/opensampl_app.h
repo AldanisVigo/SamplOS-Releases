@@ -24,6 +24,7 @@
 #include "opensampl/sample_flatten.h"
 #include "opensampl/opensampl_smart_kit.h"
 #include "opensampl/opensampl_mixer_presets.h"
+#include "opensampl/opensampl_generate.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -668,30 +669,10 @@ private:
     void serviceStemSeparation();
     friend class SmartKitController;
     friend class MixerPresetsController;
+    friend class GenerateController;
     SmartKitController smartKitController;
     MixerPresetsController mixerPresetsController;
-    enum class GenerateStage { Closed, Prompt, Confirm, Running, Done, Error };
-    struct GenerateResult {
-        juce::File file;
-        juce::String message;
-    };
-    std::atomic<GenerateStage> generateStage {GenerateStage::Closed};
-    opensampl_lyrics::Editor generateEditor {180};
-    int generatePad = 0, generatePattern = 0, generateLength = 0;
-    bool generateUseContext = true;
-    std::array<bool, 16> generateConsumedPads {};
-    std::shared_ptr<const Sample> generateOriginal;
-    juce::String generateContext, generateMessage;
-    std::future<GenerateResult> generateTask;
-    std::atomic<bool> generateCancel {false};
-    std::atomic<int> generateProgress {0};
-    bool generationSurface(const SurfaceEvent&);
-    void drawGeneration(juce::Graphics&);
-    void openGeneration();
-    void startGeneration();
-    void serviceGeneration();
-    juce::String generationContext() const;
-    const char* generationProgressionGenre() const;
+    GenerateController generateController;
     std::future<StemResult> stemTask;
     std::atomic<bool> stemCancel {false};
     std::atomic<int> stemProgress {0};

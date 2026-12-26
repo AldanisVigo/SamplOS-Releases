@@ -174,11 +174,11 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         if (in(24, 184, 272, 26)) button = softKey(0);
     } else if (arrangerTrackDeleteTarget >= 0) {
         if (in(24, 151, 272, 18)) button = softKey(x < 160 ? 0 : 2);
-    } else if (generateStage != GenerateStage::Closed) {
-        if (generateStage == GenerateStage::Prompt) {
+    } else if (generateController.active()) {
+        if (generateController.promptOpen()) {
             pad = padGrid(12, 141, 75, 20, 71, 17);
             if (pad < 0 && y >= 220) button = softKey(x < 60 ? 0 : x < 127 ? 1 : 2);
-        } else if (generateStage == GenerateStage::Confirm && y >= 190 && y < 225)
+        } else if (generateController.confirmOpen() && y >= 190 && y < 225)
             button = softKey(x < 140 ? 0 : 1);
         else if (y >= 190 && y < 225 && x < 110) button = softKey(0);
     } else if (manualOpen) {

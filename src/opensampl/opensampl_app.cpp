@@ -278,6 +278,7 @@ void OpenSamplApp::projectOpenTrace(const juce::String& message) {
 OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
     : smartKitController(*this),
       mixerPresetsController(*this),
+      generateController(*this),
       storageRoot(prepareStorageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root))),
       projectDirectory(sdRoot().getChildFile("SamplOS/Projects")) {
     for (auto& playhead : padPlayhead) playhead.store(-1.f, std::memory_order_relaxed);
@@ -1519,8 +1520,7 @@ OpenSamplApp::~OpenSamplApp() {
     if (sampleEditTask.valid()) sampleEditTask.wait();
     if (clipEditJob.valid()) clipEditJob.wait();
     if (xlandLoad.valid()) xlandLoad.wait();
-    generateCancel.store(true);
-    if (generateTask.valid()) generateTask.wait();
+    generateController.shutdown();
     stemCancel.store(true, std::memory_order_release);
     if (stemTask.valid()) stemTask.wait();
     smartKitController.shutdown();
@@ -8125,7 +8125,7 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
             }
             else if (row == settingsGenerateRow) {
                 settingsOpen = false;
-                openGeneration();
+                generateController.open();
             } else toggle(row);
         }
     }
@@ -8341,11 +8341,6 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
     const float rowCount = float(settingsRowCount());
     g.fillRoundedRectangle(311.f, 54.f + 180.f * float(first) / rowCount, 3.f,
                            180.f * settingsVisibleRows / rowCount, 1.5f);
-}
-
-const char* OpenSamplApp::generationProgressionGenre() const {
-    const int genre = std::clamp(progressionGenre.load(), 0, int(std::size(opensampl_harmony::genres)) - 1);
-    return opensampl_harmony::genres[genre].name;
 }
 
 void OpenSamplApp::startPitchKeyAnalysis(int channel, int slot) {
@@ -8858,7 +8853,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         return;
     }
     if (flattenSurface(event) || sampleEditToolsSurface(event) || chopTuneSurface(event) || padMuteTargetsSurface(event) || rollingSurface(event) || projectNamePadSurface(event) || motherDuckySurface(event) || timingMarkerSurface(event) || drumIconSurface(event)) return;
-    if (mainSampleRecorderSurface(event) || generationSurface(event)) return;
+    if (mainSampleRecorderSurface(event) || generateController.surface(event)) return;
     if (mixExportActive.load(std::memory_order_acquire) || mixExportRequested.load()) {
         if (is_control(event.input, SurfaceControl::MainVolume) && !event.syncing)
             master.store(main_volume_gain(event.input.value));
@@ -12953,7 +12948,7 @@ void OpenSamplApp::lights(SurfaceLights& lights, Clock::time_point now) {
         return;
     }
     if (rollingLights(lights)) return;
-    if (generateStage == GenerateStage::Prompt || timingEditor == TimingEditor::Marker ||
+    if (generateController.promptOpen() || timingEditor == TimingEditor::Marker ||
         (lyricsOpen.load(std::memory_order_relaxed) && !lyricsReadMode.load(std::memory_order_relaxed)) ||
         mixerPresetsController.naming() ||
         instrumentPage.load(std::memory_order_relaxed) == 6 ||
@@ -13647,8 +13642,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
     if (gridHumanizePattern >= 0) { drawGridHumanize(g); return; }
     if (mixerPresetsController.isOpen()) { mixerPresetsController.draw(g); return; }
     if (classicSongOpen.load() && page.load() == 7) { drawClassicSong(g); return; }
-    if (generateStage != GenerateStage::Closed) {
-        drawGeneration(g);
+    if (generateController.active()) {
+        generateController.draw(g);
         return;
     }
     if (manualOpen) {
@@ -21835,7 +21830,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);
         serviceStemSeparation();
         smartKitController.service();
-        serviceGeneration();
+        generateController.service();
         serviceTempoHold();
         syncInstrumentInsertEditor();
         servicePitchKeyAnalysis();

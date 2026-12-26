@@ -615,7 +615,7 @@ void OpenSamplApp::surface(const SurfaceEvent& event) {
     };
     if ((takeHistoryBefore || !editUndoRequests.empty()) && historyReady()) serviceEditHistory();
     if (historyScreen && !pianoPadPickerOpen.load() && !arrangerAutomationCopy && gridHumanizePattern < 0 && smartKitController.closed() && timeCorrectPattern < 0 && !normalizeTarget && flattenPad < 0 && projectReplacementConfirm == ProjectReplacement::None && !pendingArrangerPlacement && arrangerTrackDeleteTarget < 0 && !projectBusy && !exporting && deviceDialog == DeviceDialog::None &&
-        generateStage == GenerateStage::Closed &&
+        generateController.closed() &&
         !settingsOpen && rollingStage == RollingStage::Closed && !arrangerRecordWarning.load() && shiftHeld.load() &&
         event.input.pressed && (undo || redo) && !isInsertReorderGesture(event)) {
         if (classicSongOpen.load() && playing.load()) stopClassicSong();
