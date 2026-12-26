@@ -13,5 +13,6 @@ routing priority and locking. App-wide source-inspection tests read all
 three modules.
 
 Verification covers the ARM64 build, Python suite, application self-test,
-all 19 native regressions and a save/reopen smoke test using a generated
-legacy project and WAV on a disposable SD-card fixture.
+six display previews, all 18 native regression binaries, and a save/reopen
+smoke test using a generated legacy project and WAV on a disposable
+SD-card fixture.

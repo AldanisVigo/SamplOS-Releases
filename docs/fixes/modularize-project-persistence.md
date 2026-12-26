@@ -12,6 +12,7 @@ code. Flexer pattern storage and interpolation now live in PatternBank,
 with snapshot and replacement methods for persistence. Factory banks and
 atomic publication retain their existing behavior.
 
-Verified with the ARM64 Docker build, all 19 Makefile native regressions
-and the 404-test Python suite (23 skipped). Source-inspection tests now
+Verified with the ARM64 Docker build, all 18 native regression binaries,
+the 404-test Python suite (23 skipped), and a native save/reopen smoke test
+with a disposable synthetic SD-card fixture. Source-inspection tests now
 read the modules that own the code they check.
