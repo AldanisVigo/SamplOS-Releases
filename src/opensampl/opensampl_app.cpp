@@ -279,6 +279,7 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
     : smartKitController(*this),
       mixerPresetsController(*this),
       generateController(*this),
+      flattenController(*this),
       storageRoot(prepareStorageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root))),
       projectDirectory(sdRoot().getChildFile("SamplOS/Projects")) {
     for (auto& playhead : padPlayhead) playhead.store(-1.f, std::memory_order_relaxed);
@@ -1521,6 +1522,7 @@ OpenSamplApp::~OpenSamplApp() {
     if (clipEditJob.valid()) clipEditJob.wait();
     if (xlandLoad.valid()) xlandLoad.wait();
     generateController.shutdown();
+    flattenController.shutdown();
     stemCancel.store(true, std::memory_order_release);
     if (stemTask.valid()) stemTask.wait();
     smartKitController.shutdown();
@@ -8852,7 +8854,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
         }
         return;
     }
-    if (flattenSurface(event) || sampleEditToolsSurface(event) || chopTuneSurface(event) || padMuteTargetsSurface(event) || rollingSurface(event) || projectNamePadSurface(event) || motherDuckySurface(event) || timingMarkerSurface(event) || drumIconSurface(event)) return;
+    if (flattenController.surface(event) || sampleEditToolsSurface(event) || chopTuneSurface(event) || padMuteTargetsSurface(event) || rollingSurface(event) || projectNamePadSurface(event) || motherDuckySurface(event) || timingMarkerSurface(event) || drumIconSurface(event)) return;
     if (mainSampleRecorderSurface(event) || generateController.surface(event)) return;
     if (mixExportActive.load(std::memory_order_acquire) || mixExportRequested.load()) {
         if (is_control(event.input, SurfaceControl::MainVolume) && !event.syncing)
@@ -13658,7 +13660,7 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawPadMuteTargets(g);
         return;
     }
-    if (flattenPad >= 0) { drawFlatten(g); return; }
+    if (flattenController.active()) { flattenController.draw(g); return; }
     if (sampleEditToolsOpen.load()) {
         drawSampleEditTools(g);
         return;
@@ -21385,7 +21387,7 @@ void OpenSamplApp::service(Hardware& hardware) {
     serviceDisplayTextPreference();
     serviceRollingCapture();
     serviceSampleEdit();
-    serviceFlatten();
+    flattenController.service();
     serviceClipEditor();
     {
         std::lock_guard<std::recursive_mutex> guard(insertAutomationMutex);

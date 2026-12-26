@@ -1018,9 +1018,7 @@ bool OpenSamplApp::sampleEditToolsSurface(const SurfaceEvent& event) {
             sampleEditToolsConsumed[index] = true;
             const int tab = sampleEditTools(shiftHeld.load())[index];
             if (tab == 13) {
-                flattenPad = std::clamp(selectedPad.load(), 0, 127);
-                flattenSequence = activePattern.load();
-                flattenMessage.clear();
+                flattenController.openForSelectedPad();
             } else if (tab == 14) {
                 smartKitController.open();
             } else if (tab == 15) {

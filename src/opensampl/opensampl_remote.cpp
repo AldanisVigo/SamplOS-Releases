@@ -154,7 +154,7 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         if (pad < 0 && in(12, 208, 296, 22)) button = softKey(third());
     } else if (timeCorrectPattern >= 0 && deviceDialog == DeviceDialog::None) {
         if (in(16, 151, 288, 30)) button = softKey(x < 160 ? 0 : 2);
-    } else if (flattenPad >= 0 && deviceDialog == DeviceDialog::None) {
+    } else if (flattenController.active() && deviceDialog == DeviceDialog::None) {
         if (in(12, 177, 296, 33)) button = softKey(third());
     } else if (sectionEditorOpen && deviceDialog == DeviceDialog::None) {
         if (in(12, 200, 296, 32)) button = softKey(third());

@@ -9,7 +9,7 @@ bool OpenSamplApp::storageActivityInProgress() const {
     return captureState.load() != 0 || recording.load() || mixExportActive.load() ||
         mixExportRequested.load() || stemTask.valid() || smartKitController.busy() || generateController.busy() || sampleEditTask.valid() || projectLoading.load() ||
         projectSaveBusy() || loadRequested.load() || projectNewRequested.load() ||
-        projectDeleteRequested.load() || flattenTask.valid() || clipEditJob.valid() ||
+        projectDeleteRequested.load() || flattenController.busy() || clipEditJob.valid() ||
         clipEditorWaveform.valid() || clipEditorPreview.valid() || expansionScan.valid() || expansionMediaJob.valid() ||
         browserSearchWorker.valid();
 }

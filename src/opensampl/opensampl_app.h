@@ -21,10 +21,10 @@
 #include "opensampl/sample_edit_waveform.h"
 #include "opensampl/sample.h"
 #include "opensampl/sample_lfo.h"
-#include "opensampl/sample_flatten.h"
 #include "opensampl/opensampl_smart_kit.h"
 #include "opensampl/opensampl_mixer_presets.h"
 #include "opensampl/opensampl_generate.h"
+#include "opensampl/opensampl_flatten.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -643,17 +643,6 @@ private:
     void serviceSampleEdit();
     void startTuneAnalysis(unsigned pad);
     void trimSelectedSample();
-    using FlattenSettings = opensampl_sample_flatten::Settings;
-    int flattenPad = -1, flattenSequence = -1;
-    FlattenSettings flattenSettings;
-    std::shared_ptr<const Sample> flattenSource;
-    std::future<std::shared_ptr<const Sample>> flattenTask;
-    juce::String flattenMessage;
-    bool flattenSurface(const SurfaceEvent&);
-    void drawFlatten(juce::Graphics&);
-    FlattenSettings flattenParameters(unsigned pad) const;
-    void startFlatten();
-    void serviceFlatten();
     int timeCorrectPattern = -1, timeCorrectGrid = 0;
     bool timeCorrectSurface(const SurfaceEvent&);
     void drawTimeCorrect(juce::Graphics&);
@@ -670,9 +659,11 @@ private:
     friend class SmartKitController;
     friend class MixerPresetsController;
     friend class GenerateController;
+    friend class FlattenController;
     SmartKitController smartKitController;
     MixerPresetsController mixerPresetsController;
     GenerateController generateController;
+    FlattenController flattenController;
     std::future<StemResult> stemTask;
     std::atomic<bool> stemCancel {false};
     std::atomic<int> stemProgress {0};
