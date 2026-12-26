@@ -25,6 +25,7 @@
 #include "opensampl/opensampl_mixer_presets.h"
 #include "opensampl/opensampl_generate.h"
 #include "opensampl/opensampl_flatten.h"
+#include "opensampl/opensampl_browser_search.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -660,10 +661,12 @@ private:
     friend class MixerPresetsController;
     friend class GenerateController;
     friend class FlattenController;
+    friend class BrowserSearchController;
     SmartKitController smartKitController;
     MixerPresetsController mixerPresetsController;
     GenerateController generateController;
     FlattenController flattenController;
+    BrowserSearchController browserSearchController;
     std::future<StemResult> stemTask;
     std::atomic<bool> stemCancel {false};
     std::atomic<int> stemProgress {0};
@@ -1858,28 +1861,11 @@ private:
     void browserOpenOrLoad();
     void queueBrowserFile(const juce::File&);
     void queueBrowserFile(const juce::File&, const juce::File& sourceRoot);
-    struct BrowserSearchItem {
-        juce::File file, root;
-    };
-    using BrowserSearchResults = std::vector<BrowserSearchItem>;
-    std::shared_ptr<const BrowserSearchResults> browserSearchResults;
-    std::future<BrowserSearchResults> browserSearchWorker;
-    std::shared_ptr<std::atomic<bool>> browserSearchCancel;
-    bool browserSearchOpen = false, browserSearchPending = false;
-    bool browserSearchForceRefresh = false;
-    std::atomic<bool> browserSearchEditing {false};
-    int browserSearchRow = 0;
-    std::array<bool, 16> browserSearchPadConsumed {};
-    opensampl_lyrics::Editor browserSearchKeyboard {64};
-    juce::String browserSearchQuery, browserSearchError;
+    using BrowserSearchItem = BrowserSearchController::Item;
+    using BrowserSearchResults = BrowserSearchController::Results;
     static BrowserSearchResults searchBrowserSamples(std::array<juce::File, 3> roots, juce::String query,
                                                      const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups = true,
                                                      bool refresh = false);
-    bool browserSearchSurface(const SurfaceEvent&);
-    void serviceBrowserSearch();
-    void drawBrowserSearch(juce::Graphics&);
-    void closeBrowserSearch();
-    void auditionBrowserSearch(bool automatic, double rate = 1.0);
     struct SampleMatchEntry {
         juce::File file, root;
         opensampl_sample_analysis::Result tags;

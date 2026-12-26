@@ -93,13 +93,14 @@ void OpenSamplApp::scanSampleMatches(juce::File folder, juce::File root,
 }
 
 void OpenSamplApp::beginSampleMatch() {
-    if (browserSearchOpen) {
-        if (!browserSearchResults || browserSearchResults->empty()) return;
+    if (browserSearchController.active()) {
+        const auto results = browserSearchController.results();
+        if (!results || results->empty()) return;
     } else {
         if (browserDirectory == juce::File() && !browserEnter()) return;
         if (!browserDirectory.isDirectory() || !opensampl_browser::withinSource(browserDirectory, browserRoot)) return;
     }
-    sampleMatchSearchResults = browserSearchOpen ? browserSearchResults : nullptr;
+    sampleMatchSearchResults = browserSearchController.active() ? browserSearchController.results() : nullptr;
     using GridScale = midi_grid::Scale;
     {
         std::lock_guard<std::mutex> guard(editMutex);
@@ -204,7 +205,8 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
         std::exchange(sampleMatchPadConsumed[size_t(event.pad)], false)) return true;
     if (page.load() != 5) return false;
     if (!sampleMatchOpen) {
-        if (browserSearchEditing || (browserSearchOpen && !browserSearchResults) ||
+        if (browserSearchController.editing() ||
+            (browserSearchController.active() && !browserSearchController.results()) ||
             !shiftHeld.load() || !event.input.pressed || !is_button(event.input, SurfaceButton::TopRight)) return false;
         beginSampleMatch();
         return true;
@@ -250,7 +252,7 @@ bool OpenSamplApp::sampleMatchSurface(const SurfaceEvent& event) {
         if (is_button(event.input, SurfaceButton::TopLeft)) closeSampleMatch();
         else if (is_button(event.input, SurfaceButton::Sample)) {
             closeSampleMatch();
-            closeBrowserSearch();
+            browserSearchController.close();
             browserForAudioTrack.store(false);
             playlistMode.store(false);
             page.store(0);
@@ -296,7 +298,7 @@ void OpenSamplApp::drawSampleMatch(juce::Graphics& g) {
         "Pad " + juce::String::charToString(juce::juce_wchar('A' + pad / 16)) + juce::String(pad % 16 + 1);
     label(matchKey(sampleMatchTarget.root, sampleMatchTarget.tonality) + "  /  " +
           juce::String(sampleMatchTarget.bpm) + " BPM  /  " + destination, 12, 35, 296, 17, 13.f, accent);
-    label(sampleMatchSearchResults ? "Search: " + browserSearchQuery : sampleMatchFolder.getFileName(),
+    label(sampleMatchSearchResults ? "Search: " + browserSearchController.query() : sampleMatchFolder.getFileName(),
           12, 52, 166, 14, 10.f, muted);
     label(browserAutoPreview.load() ? "S+B2 Auto On" : "S+B2 Auto Off", 188, 52, 120, 14, 10.f, muted);
 

@@ -11,7 +11,7 @@ bool OpenSamplApp::storageActivityInProgress() const {
         projectSaveBusy() || loadRequested.load() || projectNewRequested.load() ||
         projectDeleteRequested.load() || flattenController.busy() || clipEditJob.valid() ||
         clipEditorWaveform.valid() || clipEditorPreview.valid() || expansionScan.valid() || expansionMediaJob.valid() ||
-        browserSearchWorker.valid();
+        browserSearchController.busy();
 }
 
 bool OpenSamplApp::deviceDialogSurface(const SurfaceEvent& event) {

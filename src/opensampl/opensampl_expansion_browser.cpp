@@ -94,7 +94,7 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
         return false;
     }
     if (!expansionBrowserOpen) {
-        if (sampleMatchOpen || browserSearchOpen || !shiftHeld.load() || !event.input.pressed || browserForAudioTrack.load() ||
+        if (sampleMatchOpen || browserSearchController.active() || !shiftHeld.load() || !event.input.pressed || browserForAudioTrack.load() ||
             !is_button(event.input, SurfaceButton::TopMiddle)) return false;
         expansionBrowserOpen = true;
         expansionPack = -1;
@@ -216,7 +216,7 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
         selectExpansionMedia(false);
         expansionStatus = "Rebuilding expansion index...";
         expansionScanRequested = expansionScanForceRefresh = true;
-        browserSearchForceRefresh = true;
+        browserSearchController.requestRefresh();
     } else if (is_button(event.input, SurfaceButton::TopRight) ||
                is_button(event.input, SurfaceButton::WheelPush)) {
         if (expansionRows.empty()) return true;
