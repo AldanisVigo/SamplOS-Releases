@@ -281,6 +281,7 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
       generateController(*this),
       flattenController(*this),
       browserSearchController(*this),
+      sampleMatchController(*this),
       storageRoot(prepareStorageRoot(root == juce::File() ? standaloneSdRoot() : std::move(root))),
       projectDirectory(sdRoot().getChildFile("SamplOS/Projects")) {
     for (auto& playhead : padPlayhead) playhead.store(-1.f, std::memory_order_relaxed);
@@ -965,7 +966,7 @@ bool OpenSamplApp::browserEnter() {
 void OpenSamplApp::openBrowser(bool forAudioTrack) {
     const int previousPage = page.load();
     closeExpansionBrowser();
-    closeSampleMatch();
+    sampleMatchController.close();
     browserSearchController.close();
     if (previousPage != 5) browserReturnPage = previousPage;
     browserForAudioTrack.store(forAudioTrack);
@@ -1514,8 +1515,7 @@ bool OpenSamplApp::chopSample(unsigned pad, const std::vector<float>* boundaries
 
 OpenSamplApp::~OpenSamplApp() {
     browserSearchController.shutdown();
-    if (sampleMatchScan) sampleMatchScan->cancel.store(true);
-    if (sampleMatchWorker.valid()) sampleMatchWorker.wait();
+    sampleMatchController.shutdown();
     stopNetworkRemote();
     if (chopPreviewRender.valid()) chopPreviewRender.wait();
     if (sampleEditTask.valid()) sampleEditTask.wait();
@@ -8911,7 +8911,7 @@ void OpenSamplApp::surfaceImpl(const SurfaceEvent& event) {
     // Project operation results remain visible until explicitly acknowledged,
     // including after a successful load switches from Projects to Arranger.
     if (projectLoading.load(std::memory_order_acquire) && event.input.pressed) return;
-    if (expansionBrowserSurface(event) || sampleMatchSurface(event) || browserSearchController.surface(event) || padLayersSurface(event)) return;
+    if (expansionBrowserSurface(event) || sampleMatchController.surface(event) || browserSearchController.surface(event) || padLayersSurface(event)) return;
     if (projectOperationVisible.load() && event.input.pressed &&
         is_button(event.input, SurfaceButton::TopLeft)) {
         projectOperationVisible.store(false);
@@ -13559,8 +13559,8 @@ void OpenSamplApp::drawPage(juce::Graphics& g, bool fromStudio) {
         drawPadLayers(g);
         return;
     }
-    if (page.load() == 5 && sampleMatchOpen && deviceDialog == DeviceDialog::None) {
-        drawSampleMatch(g);
+    if (page.load() == 5 && sampleMatchController.active() && deviceDialog == DeviceDialog::None) {
+        sampleMatchController.draw(g);
         return;
     }
     if (page.load() == 5 && browserSearchController.active() && deviceDialog == DeviceDialog::None) {
@@ -21759,7 +21759,7 @@ void OpenSamplApp::service(Hardware& hardware) {
     }
     serviceExpansionBrowser();
     browserSearchController.service();
-    serviceSampleMatch();
+    sampleMatchController.service();
     servicePreview();
     serviceChopPreview();
     const auto files = std::atomic_load(&browserFiles);

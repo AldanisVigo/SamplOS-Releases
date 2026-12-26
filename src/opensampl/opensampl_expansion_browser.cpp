@@ -94,7 +94,7 @@ bool OpenSamplApp::expansionBrowserSurface(const SurfaceEvent& event) {
         return false;
     }
     if (!expansionBrowserOpen) {
-        if (sampleMatchOpen || browserSearchController.active() || !shiftHeld.load() || !event.input.pressed || browserForAudioTrack.load() ||
+        if (sampleMatchController.active() || browserSearchController.active() || !shiftHeld.load() || !event.input.pressed || browserForAudioTrack.load() ||
             !is_button(event.input, SurfaceButton::TopMiddle)) return false;
         expansionBrowserOpen = true;
         expansionPack = -1;

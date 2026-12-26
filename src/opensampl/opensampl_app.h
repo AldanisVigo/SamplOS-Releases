@@ -26,6 +26,7 @@
 #include "opensampl/opensampl_generate.h"
 #include "opensampl/opensampl_flatten.h"
 #include "opensampl/opensampl_browser_search.h"
+#include "opensampl/opensampl_sample_match.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -662,11 +663,13 @@ private:
     friend class GenerateController;
     friend class FlattenController;
     friend class BrowserSearchController;
+    friend class SampleMatchController;
     SmartKitController smartKitController;
     MixerPresetsController mixerPresetsController;
     GenerateController generateController;
     FlattenController flattenController;
     BrowserSearchController browserSearchController;
+    SampleMatchController sampleMatchController;
     std::future<StemResult> stemTask;
     std::atomic<bool> stemCancel {false};
     std::atomic<int> stemProgress {0};
@@ -1866,43 +1869,6 @@ private:
     static BrowserSearchResults searchBrowserSamples(std::array<juce::File, 3> roots, juce::String query,
                                                      const std::shared_ptr<std::atomic<bool>>& cancel, bool includeKeygroups = true,
                                                      bool refresh = false);
-    struct SampleMatchEntry {
-        juce::File file, root;
-        opensampl_sample_analysis::Result tags;
-    };
-    struct SampleMatchScan {
-        std::atomic<bool> cancel {false}, finished {false};
-        std::atomic<int> examined {0};
-        std::mutex mutex;
-        std::vector<SampleMatchEntry> available;
-        bool limited = false;
-    };
-    struct SampleMatchCacheEntry {
-        juce::int64 bytes = 0, modified = 0;
-        opensampl_sample_analysis::Result tags;
-    };
-    using SampleMatchCache = std::map<juce::String, SampleMatchCacheEntry>;
-    std::shared_ptr<SampleMatchCache> sampleMatchCache = std::make_shared<SampleMatchCache>();
-    std::shared_ptr<SampleMatchScan> sampleMatchScan;
-    std::future<void> sampleMatchWorker;
-    juce::File sampleMatchFolder, sampleMatchRoot;
-    std::shared_ptr<const BrowserSearchResults> sampleMatchSearchResults;
-    opensampl_sample_match::Target sampleMatchTarget;
-    std::vector<SampleMatchEntry> sampleMatches;
-    std::vector<size_t> sampleMatchRows;
-    std::array<bool, 16> sampleMatchPadConsumed {};
-    Clock::time_point sampleMatchRefresh {};
-    int sampleMatchRow = 0;
-    bool sampleMatchOpen = false, sampleMatchStart = false;
-    static void scanSampleMatches(juce::File folder, juce::File root,
-                                  std::shared_ptr<const BrowserSearchResults>, std::shared_ptr<SampleMatchScan>, std::shared_ptr<SampleMatchCache>);
-    void beginSampleMatch();
-    void closeSampleMatch();
-    void serviceSampleMatch();
-    void filterSampleMatch();
-    void auditionSampleMatch(bool automatic);
-    bool sampleMatchSurface(const SurfaceEvent&);
-    void drawSampleMatch(juce::Graphics&);
     void openBrowser(bool forAudioTrack = false);
     bool browserBack();
     struct ExpansionKit {
