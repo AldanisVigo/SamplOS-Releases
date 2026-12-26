@@ -19,8 +19,11 @@
 #include "opensampl/lyrics_editor.h"
 #include "opensampl/sample_analysis.h"
 #include "opensampl/sample_edit_waveform.h"
+#include "opensampl/sample.h"
 #include "opensampl/sample_lfo.h"
 #include "opensampl/sample_flatten.h"
+#include "opensampl/opensampl_smart_kit.h"
+#include "opensampl/opensampl_mixer_presets.h"
 #include "opensampl/keygroup_voice.h"
 #include "opensampl/sample_match.h"
 #include "opensampl/midi_grid.h"
@@ -503,21 +506,7 @@ private:
     bool rollingLights(SurfaceLights&);
     void drawRollingCapture(juce::Graphics&);
     void serviceRollingCapture();
-    struct Sample {
-        // Source-file descriptor kept separately from decoded audio. Future
-        // background streaming can use this without reparsing the WAV header.
-        struct Source {
-            uint64_t dataOffset = 0;
-            uint64_t dataBytes = 0;
-            uint16_t encoding = 0, channels = 0, bits = 0, blockAlign = 0;
-            uint32_t sampleRate = 0;
-        } source;
-        std::vector<float> stereo; // Interleaved stereo, normalized floating point
-        double rate = 44100.0;
-        juce::String name;
-        juce::String path;
-        size_t frames() const { return stereo.size() / 2; }
-    };
+    using Sample = opensampl::Sample;
     const opensampl_sample_edit::Waveform& sampleEditWaveform(
         const std::shared_ptr<const Sample>&, opensampl_sample_edit::WaveformView);
     std::weak_ptr<const Sample> sampleEditWaveSource, sampleEditWaveIndexSource, sampleEditWaveJobSource;
@@ -677,32 +666,10 @@ private:
     void drawStems(juce::Graphics&, const juce::String& source);
     void startStemSeparation(bool smartKit = false);
     void serviceStemSeparation();
-    struct SmartHit {
-        std::shared_ptr<const Sample> sample;
-        int category = 0;
-        std::array<float, 25> peaks {};
-    };
-    enum class SmartKitStage { Closed, Setup, Separating, Analyzing, Review, Saving };
-    enum class SmartKitMode { Drums, Bass, Melodic, Vocals, Full, Chromatic, Count };
-    int smartKitStemMask() const;
-    SmartKitMode smartKitMode = SmartKitMode::Drums;
-    SmartKitStage smartKitStage = SmartKitStage::Closed;
-    std::atomic<int> smartKitPadLights {-1};
-    juce::String smartKitStatus;
-    int smartKitSensitivity = 2, smartKitPad = 0, smartKitSequence = 0, smartKitTarget = -1;
-    std::array<bool, 16> smartKitConsumed {};
-    decltype(StemResult::samples) smartKitStems;
-    std::vector<SmartHit> smartKitHits;
-    std::future<std::vector<SmartHit>> smartKitAnalysis;
-    std::future<juce::File> smartKitSave;
-    std::shared_ptr<std::atomic<bool>> smartKitCancel = std::make_shared<std::atomic<bool>>(false);
-    bool smartKitSurface(const SurfaceEvent&);
-    void openSmartKit();
-    void drawSmartKit(juce::Graphics&);
-    void serviceSmartKit();
-    void startSmartKitAnalysis();
-    void startSmartKitSave();
-    void closeSmartKit();
+    friend class SmartKitController;
+    friend class MixerPresetsController;
+    SmartKitController smartKitController;
+    MixerPresetsController mixerPresetsController;
     enum class GenerateStage { Closed, Prompt, Confirm, Running, Done, Error };
     struct GenerateResult {
         juce::File file;
@@ -2203,19 +2170,6 @@ private:
     using SavedArrangerInsert = SavedArrangerRouting::Insert;
     SavedArrangerInsert captureArrangerInsert(size_t channel, size_t slot) const;
     void restoreArrangerInsert(size_t channel, size_t slot, const SavedArrangerInsert&);
-    using MixerPreset = std::array<SavedArrangerInsert, opensampl_input_fx::inputSlots>;
-    struct MixerPresetEntry { juce::String name; juce::File file; int factory = -1; };
-    std::vector<MixerPresetEntry> mixerPresets;
-    opensampl_lyrics::Editor mixerPresetName {48};
-    juce::String mixerPresetMessage;
-    int mixerPresetRow = 0, mixerPresetChannel = 0;
-    bool mixerPresetOpen = false, mixerPresetConfirm = false;
-    std::atomic<bool> mixerPresetNaming {false};
-    void scanMixerPresets();
-    bool saveMixerPreset();
-    bool recallMixerPreset();
-    bool mixerPresetSurface(const SurfaceEvent&);
-    void drawMixerPresets(juce::Graphics&);
     static SavedArrangerInsert makeChannelFactoryInsert(int type, int preset);
     SavedArrangerInsert arrangerInsertClipboard;
     juce::String arrangerInsertMessage;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/display_type.h"
 #include "opensampl/opensampl_app.h"
+#include "opensampl/opensampl_smart_kit.h"
 #include "opensampl/popup_style.h"
 #include "opensampl/sequencer_row_labels.h"
 
@@ -274,20 +275,40 @@ juce::String pitchName(int midi) {
 }
 }
 
-int OpenSamplApp::smartKitStemMask() const {
+SmartKitController::SmartKitController(OpenSamplApp& owner) : app(owner) {}
+
+SmartKitController::~SmartKitController() { shutdown(); }
+
+bool SmartKitController::busy() const {
+    return smartKitAnalysis.valid() || smartKitSave.valid();
+}
+
+void SmartKitController::stemCanceled() { close(); }
+
+void SmartKitController::stemFailed(const juce::String& message) {
+    smartKitStage = SmartKitStage::Setup;
+    smartKitStatus = message;
+}
+
+void SmartKitController::stemCompleted(std::array<std::shared_ptr<const opensampl::Sample>, 4> samples) {
+    smartKitStems = std::move(samples);
+    startAnalysis();
+}
+
+int SmartKitController::stemMask() const {
     constexpr int masks[] = {2, 4, 8, 1, 15, 4};
     return masks[size_t(smartKitMode)];
 }
 
-void OpenSamplApp::openSmartKit() {
-    smartKitPad = std::clamp(selectedPad.load(), 0, 127);
-    smartKitSequence = activePattern.load();
+void SmartKitController::open() {
+    smartKitPad = std::clamp(app.selectedPad.load(), 0, 127);
+    smartKitSequence = app.activePattern.load();
     smartKitStatus.clear();
     smartKitStage = SmartKitStage::Setup;
     smartKitPadLights.store(0);
 }
 
-void OpenSamplApp::startSmartKitAnalysis() {
+void SmartKitController::startAnalysis() {
     smartKitHits.clear();
     smartKitPadLights.store(0);
     smartKitCancel->store(false);
@@ -329,7 +350,7 @@ void OpenSamplApp::startSmartKitAnalysis() {
                     const auto& hit = candidates[stem][rank];
                     const auto& source = *stems[stem];
                     const int rate = int(source.rate);
-                    auto sample = std::make_shared<Sample>();
+                    auto sample = std::make_shared<opensampl::Sample>();
                     sample->rate = source.rate;
                     const auto name = juce::String(hitNames[hit.category]);
                     sample->name = hit.midi >= 0 ? name + " " + pitchName(hit.midi) :
@@ -377,11 +398,11 @@ void OpenSamplApp::startSmartKitAnalysis() {
     }
 }
 
-void OpenSamplApp::startSmartKitSave() {
-    if (smartKitHits.empty() || editTakeActive() || playing.load() || storageActivityInProgress()) return;
-    smartKitTarget = freeArrangerSequence();
+void SmartKitController::startSave() {
+    if (smartKitHits.empty() || app.editTakeActive() || app.playing.load() || app.storageActivityInProgress()) return;
+    smartKitTarget = app.freeArrangerSequence();
     if (smartKitTarget < 0) { smartKitStatus = "No free sequence"; return; }
-    const auto root = sampleStorageRoot();
+    const auto root = app.sampleStorageRoot();
     if (!root.isDirectory()) { smartKitStatus = "SD card unavailable"; return; }
     const auto folder = root.getChildFile("SamplOS/SmartKits");
     const auto name = (juce::String(modeNames[size_t(smartKitMode)]) + " Kit ") + juce::Uuid().toString();
@@ -406,7 +427,7 @@ void OpenSamplApp::startSmartKitSave() {
                 const auto& hit = hits[index];
                 const auto filename = hit.sample->name + ".wav";
                 const auto file = staging.getChildFile(filename);
-                if (!writeFloatWav(file, hit.sample->stereo.data(), hit.sample->frames(), uint32_t(hit.sample->rate)))
+                if (!OpenSamplApp::writeFloatWav(file, hit.sample->stereo.data(), hit.sample->frames(), uint32_t(hit.sample->rate)))
                     return juce::File();
                 manifest += juce::String(int(index + 1)) + "\t" + juce::String(hit.category) + "\t" + filename + "\n";
             }
@@ -420,15 +441,28 @@ void OpenSamplApp::startSmartKitSave() {
     }
 }
 
-void OpenSamplApp::closeSmartKit() {
+void SmartKitController::close() {
     smartKitStage = SmartKitStage::Closed;
     smartKitPadLights.store(-1);
     smartKitStems = {};
     smartKitHits.clear();
-    std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
+    std::atomic_store(&app.previewPublished, std::shared_ptr<const OpenSamplApp::PreviewVoice>{});
 }
 
-void OpenSamplApp::serviceSmartKit() {
+void SmartKitController::shutdown() {
+    smartKitCancel->store(true);
+    if (smartKitAnalysis.valid()) smartKitAnalysis.wait();
+    if (smartKitSave.valid()) {
+        try {
+            const auto folder = smartKitSave.get();
+            if (folder.isDirectory()) folder.deleteRecursively();
+        } catch (const std::exception&) {}
+    }
+    smartKitAnalysis = {};
+    smartKitSave = {};
+}
+
+void SmartKitController::service() {
     const auto ready = [](auto& job) {
         return job.valid() && job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     };
@@ -439,7 +473,7 @@ void OpenSamplApp::serviceSmartKit() {
             smartKitStatus = "Hit analysis failed";
             return;
         }
-        if (smartKitCancel->load()) { closeSmartKit(); return; }
+        if (smartKitCancel->load()) { close(); return; }
         smartKitStage = SmartKitStage::Review;
         smartKitPadLights.store(int(smartKitHits.size()));
         smartKitStatus = smartKitHits.empty() ? "No confidently identified hits" : juce::String();
@@ -449,7 +483,7 @@ void OpenSamplApp::serviceSmartKit() {
     try { folder = smartKitSave.get(); } catch (const std::exception&) {}
     if (smartKitCancel->load()) {
         if (folder.isDirectory()) folder.deleteRecursively();
-        closeSmartKit();
+        close();
         return;
     }
     if (!folder.isDirectory()) {
@@ -457,16 +491,16 @@ void OpenSamplApp::serviceSmartKit() {
         smartKitStatus = "Kit save failed; check SD space";
         return;
     }
-    if (activePattern.load() != smartKitSequence || freeArrangerSequence() != smartKitTarget ||
-        editTakeActive() || playing.load()) {
+    if (app.activePattern.load() != smartKitSequence || app.freeArrangerSequence() != smartKitTarget ||
+        app.editTakeActive() || app.playing.load()) {
         smartKitStage = SmartKitStage::Review;
         smartKitStatus = "Kit saved; sequence changed";
         return;
     }
-    auto kit = std::make_unique<SoundKit>();
+    auto kit = std::make_unique<OpenSamplApp::SoundKit>();
     for (size_t i = 0; i < smartKitHits.size(); ++i) {
         const auto& hit = smartKitHits[i];
-        auto sample = std::make_shared<Sample>(*hit.sample);
+        auto sample = std::make_shared<opensampl::Sample>(*hit.sample);
         const auto file = folder.getChildFile(sample->name + ".wav");
         sample->name = file.getFileName();
         sample->path = file.getFullPathName();
@@ -474,18 +508,18 @@ void OpenSamplApp::serviceSmartKit() {
         (*kit)[i].sample = std::move(sample);
         (*kit)[i].drumIcon = int(hitIcons[hit.category]);
     }
-    EditHistoryScope history(*this);
-    sequenceKits[size_t(smartKitTarget)] = std::move(kit);
-    sequenceInsertKits[size_t(smartKitTarget)] = std::make_unique<InsertKit>();
-    chooseSequence(smartKitTarget);
-    publishSequenceSoundKit(smartKitTarget);
-    publishTypedDrumKit();
-    closeSmartKit();
-    sampleEditToolsOpen.store(false);
-    page.store(0);
+    OpenSamplApp::EditHistoryScope history(app);
+    app.sequenceKits[size_t(smartKitTarget)] = std::move(kit);
+    app.sequenceInsertKits[size_t(smartKitTarget)] = std::make_unique<OpenSamplApp::InsertKit>();
+    app.chooseSequence(smartKitTarget);
+    app.publishSequenceSoundKit(smartKitTarget);
+    app.publishTypedDrumKit();
+    close();
+    app.sampleEditToolsOpen.store(false);
+    app.page.store(0);
 }
 
-bool OpenSamplApp::smartKitSurface(const SurfaceEvent& event) {
+bool SmartKitController::surface(const SurfaceEvent& event) {
     const int pad = event.pad;
     const auto kind = event.midi.status & 0xf0;
     const bool padEvent = pad >= 0 && pad < 16;
@@ -495,15 +529,15 @@ bool OpenSamplApp::smartKitSurface(const SurfaceEvent& event) {
     if (is_control(event.input, SurfaceControl::MainVolume) ||
         is_button(event.input, SurfaceButton::Stop) ||
         (!event.input.pressed && is_button(event.input, SurfaceButton::NoteRepeat))) return false;
-    if (is_button(event.input, SurfaceButton::Shift)) shiftHeld.store(event.input.pressed);
+    if (is_button(event.input, SurfaceButton::Shift)) app.shiftHeld.store(event.input.pressed);
     if (padEvent && release) return false;
     if (padEvent && kind == 0x90 && event.midi.value) {
         smartKitConsumed[size_t(pad)] = true;
         if (smartKitStage == SmartKitStage::Review && size_t(pad) < smartKitHits.size()) {
             const auto& sample = smartKitHits[size_t(pad)].sample;
-            std::atomic_store(&previewRequested, std::shared_ptr<const PreviewRequest>{});
-            std::atomic_store(&previewPublished, std::make_shared<const PreviewVoice>(
-                PreviewVoice{sample, 0, sample->frames(), 1.0, false, page.load()}));
+            std::atomic_store(&app.previewRequested, std::shared_ptr<const OpenSamplApp::PreviewRequest>{});
+            std::atomic_store(&app.previewPublished, std::make_shared<const OpenSamplApp::PreviewVoice>(
+                OpenSamplApp::PreviewVoice{sample, 0, sample->frames(), 1.0, false, app.page.load()}));
         }
         return true;
     }
@@ -512,31 +546,31 @@ bool OpenSamplApp::smartKitSurface(const SurfaceEvent& event) {
         smartKitSensitivity = std::clamp(smartKitSensitivity + event.input.delta, 0, 4);
     if (!event.input.pressed) return true;
     if (is_button(event.input, SurfaceButton::TopLeft)) {
-        if (smartKitStage == SmartKitStage::Separating) stemCancel.store(true);
+        if (smartKitStage == SmartKitStage::Separating) app.stemCancel.store(true);
         else if (smartKitStage == SmartKitStage::Analyzing || smartKitStage == SmartKitStage::Saving) {
             smartKitCancel->store(true);
             smartKitStatus = "Canceling";
-        } else closeSmartKit();
+        } else close();
     } else if (is_button(event.input, SurfaceButton::TopMiddle) && smartKitStage == SmartKitStage::Setup) {
         smartKitMode = SmartKitMode((int(smartKitMode) + 1) % int(SmartKitMode::Count));
         smartKitStatus.clear();
     } else if (is_button(event.input, SurfaceButton::TopMiddle) && smartKitStage == SmartKitStage::Review) {
-        std::atomic_store(&previewPublished, std::shared_ptr<const PreviewVoice>{});
-        startSmartKitAnalysis();
+        std::atomic_store(&app.previewPublished, std::shared_ptr<const OpenSamplApp::PreviewVoice>{});
+        startAnalysis();
     } else if (is_button(event.input, SurfaceButton::TopRight)) {
         if (smartKitStage == SmartKitStage::Setup) {
-            if (storageActivityInProgress() || playing.load() || editTakeActive()) smartKitStatus = "Stop playback first";
-            else if (selectedPad.load() == smartKitPad && activePattern.load() == smartKitSequence) {
-                startStemSeparation(true);
-                if (stemTask.valid()) smartKitStage = SmartKitStage::Separating;
-                else smartKitStatus = stemStatus;
+            if (app.storageActivityInProgress() || app.playing.load() || app.editTakeActive()) smartKitStatus = "Stop playback first";
+            else if (app.selectedPad.load() == smartKitPad && app.activePattern.load() == smartKitSequence) {
+                app.startStemSeparation(true);
+                if (app.stemTask.valid()) smartKitStage = SmartKitStage::Separating;
+                else smartKitStatus = app.stemStatus;
             }
-        } else if (smartKitStage == SmartKitStage::Review) startSmartKitSave();
+        } else if (smartKitStage == SmartKitStage::Review) startSave();
     }
     return true;
 }
 
-void OpenSamplApp::drawSmartKit(juce::Graphics& g) {
+void SmartKitController::draw(juce::Graphics& g) {
     using namespace opensampl_popup;
     screen(g);
     card(g, {5.f, 6.f, 310.f, 228.f});
@@ -547,7 +581,7 @@ void OpenSamplApp::drawSmartKit(juce::Graphics& g) {
     };
     text("SmartKit  /  " + juce::String(modeNames[size_t(smartKitMode)]), 14, 10, 292, 26, 19.f, ink);
     const bool review = smartKitStage == SmartKitStage::Review;
-    const auto source = std::atomic_load(&slots[size_t(smartKitPad)].sample);
+    const auto source = std::atomic_load(&app.slots[size_t(smartKitPad)].sample);
     text(review ? juce::String(int(smartKitHits.size())) + " hits  /  Bank A  /  Tap pad to preview" :
          source ? source->name : juce::String("No source sample"), 14, 38, 292, 17, 11.f, muted);
     if (review) {
@@ -568,10 +602,10 @@ void OpenSamplApp::drawSmartKit(juce::Graphics& g) {
             }
         }
     } else if (smartKitStage == SmartKitStage::Separating) {
-        const auto live = std::atomic_load(&stemLiveMessage);
-        text(stemCancel.load() ? juce::String("Canceling") : live ? *live : stemStatus,
+        const auto live = std::atomic_load(&app.stemLiveMessage);
+        text(app.stemCancel.load() ? juce::String("Canceling") : live ? *live : app.stemStatus,
              14, 91, 292, 31, 14.f, ink);
-        text(juce::String(stemProgress.load()) + "%", 14, 129, 292, 27, 13.f, accent);
+        text(juce::String(app.stemProgress.load()) + "%", 14, 129, 292, 27, 13.f, accent);
     } else if (smartKitStage == SmartKitStage::Setup) {
         constexpr const char* descriptions[] = {
             "Find distinct drum hits in the selected trim.",

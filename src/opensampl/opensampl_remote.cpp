@@ -148,8 +148,8 @@ void OpenSamplApp::remotePointerPress(int x, int y, uint64_t timestamp, bool loc
         return row < count ? row : -1;
     };
 
-    if (smartKitStage != SmartKitStage::Closed && deviceDialog == DeviceDialog::None) {
-        if (smartKitStage == SmartKitStage::Review)
+    if (smartKitController.active() && deviceDialog == DeviceDialog::None) {
+        if (smartKitController.review())
             pad = padGrid(12, 64, 75, 32, 70, 28);
         if (pad < 0 && in(12, 208, 296, 22)) button = softKey(third());
     } else if (timeCorrectPattern >= 0 && deviceDialog == DeviceDialog::None) {

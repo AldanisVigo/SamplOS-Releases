@@ -88,7 +88,7 @@ void OpenSamplApp::startStemSeparation(bool smartKit) {
     }
     stemSequence = activePattern.load();
     stemJobPads = stemDestinations;
-    const int mask = smartKit ? smartKitStemMask() : stemMask;
+    const int mask = smartKit ? smartKitController.stemMask() : stemMask;
     const auto card = sampleStorageRoot();
     const auto runtime = card.getChildFile("SamplOS/StemRuntime");
     if (!runtime.getChildFile("stem-worker").existsAsFile() ||
@@ -240,15 +240,10 @@ void OpenSamplApp::serviceStemSeparation() {
     StemResult result;
     try { result = stemTask.get(); }
     catch (const std::exception&) { result.message = "Separator did not finish"; }
-    if (smartKitStage == SmartKitStage::Separating) {
-        if (stemCancel.load()) closeSmartKit();
-        else if (result.message.isNotEmpty()) {
-            smartKitStage = SmartKitStage::Setup;
-            smartKitStatus = result.message;
-        } else {
-            smartKitStems = std::move(result.samples);
-            startSmartKitAnalysis();
-        }
+    if (smartKitController.separating()) {
+        if (stemCancel.load()) smartKitController.stemCanceled();
+        else if (result.message.isNotEmpty()) smartKitController.stemFailed(result.message);
+        else smartKitController.stemCompleted(std::move(result.samples));
         return;
     }
     if (result.message.isNotEmpty()) { stemStatus = result.message; return; }

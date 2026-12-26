@@ -1022,7 +1022,7 @@ bool OpenSamplApp::sampleEditToolsSurface(const SurfaceEvent& event) {
                 flattenSequence = activePattern.load();
                 flattenMessage.clear();
             } else if (tab == 14) {
-                openSmartKit();
+                smartKitController.open();
             } else if (tab == 15) {
                 openPadWaveEditor();
             } else if (tab >= 0) {
