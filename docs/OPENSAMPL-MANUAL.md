@@ -1048,7 +1048,7 @@ Inside the editor, use the wheel or K2 to select a point. K1 moves it in time an
 In the Automation Editor, push the encoder to add a point between the selected point and the next one. SHIFT + B3 deletes the selected point. K3 changes zoom. Use SEQ REC and move the fader to replace automation within the region during playback. From stopped, replacement starts at the region’s left edge. For mute or solo, the bottom half of the fader is Off and the top half is On. STOP ends the pass. B1 returns to Arranger.
 
 ### Mute, mix, bounce and export
-MUTE toggles the focused track. Muted tracks and clips appear dimmed. SHIFT + MUTE opens the mixer for volume, pan, solo, inserts, routing and sends. In the mixer, SHIFT + B2 on a track opens the Bounce dialog with options to mute or remove the original track.
+Push the encoder on a pattern or audio clip to select it, then press **MUTE** to mute or unmute that clip. Muted clips appear dimmed with an M badge. With no clip selected, **MUTE** toggles the focused track. Use **SHIFT + Minus** to undo a mute edit. Saving the project keeps each clip’s mute state. SHIFT + MUTE opens the mixer for volume, pan, solo, inserts, routing and sends. In the mixer, SHIFT + B2 on a track opens the Bounce dialog with options to mute or remove the original track.
 
 From Arranger, stop and press SHIFT + B3, then B1 Stereo Mix to render a stereo WAV and MP3 to Exported on the SD card. STOP cancels a render. Save the project to keep the editable arrangement.
 

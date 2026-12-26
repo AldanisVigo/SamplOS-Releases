@@ -25,7 +25,7 @@ auto clipFields(const opensampl_playlist::Clip& clip) {
     return std::tie(clip.id, clip.kind, clip.track, clip.source, clip.position, clip.length,
                     clip.sourceOffset, clip.sourceLength, clip.loop, clip.loopLength, clip.fadeIn,
                     clip.fadeOut, clip.fadeInCurve, clip.fadeOutCurve, clip.gain, clip.loopPhase,
-                    clip.playbackRate, clip.sourceFraction);
+                    clip.playbackRate, clip.sourceFraction, clip.muted);
 }
 
 template<class T, class Fields>

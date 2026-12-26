@@ -212,7 +212,7 @@ void OpenSamplApp::serviceMixExport() {
             const auto type = playlistTrackTypes[size_t(std::clamp(clip.track, 0, arrangerTrackCount - 1))].load();
             if ((clip.kind == opensampl_playlist::Kind::Pattern && !allowsPattern(type)) ||
                 (clip.kind == opensampl_playlist::Kind::Audio && !allowsAudio(type))) continue;
-            if (clip.kind == opensampl_playlist::Kind::Audio &&
+            if (!clip.muted && clip.kind == opensampl_playlist::Kind::Audio &&
                 !juce::File(clip.source).existsAsFile()) {
                 complete(failure("ARRANGER AUDIO IS MISSING"));
                 return;
@@ -372,7 +372,7 @@ void OpenSamplApp::serviceMixExport() {
         const auto windows = std::atomic_load(&audioWindows);
         const bool ready = std::all_of(playlist.clips().begin(), playlist.clips().end(),
             [this, &windows, bouncing, &includesTrack](const auto& clip) {
-                if ((bouncing && !includesTrack(clip.track)) || clip.kind != opensampl_playlist::Kind::Audio || clip.position > 512 ||
+                if (clip.muted || (bouncing && !includesTrack(clip.track)) || clip.kind != opensampl_playlist::Kind::Audio || clip.position > 512 ||
                     !allowsAudio(arrangerTrackType(clip.track)))
                     return true;
                 return windows && std::any_of(windows->begin(), windows->end(),

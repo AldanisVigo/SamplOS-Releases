@@ -35,6 +35,7 @@ struct Clip {
     int64_t loopPhase = 0; // loop position at the clip's left edge
     double playbackRate = 1.0;
     double sourceFraction = 0.0; // fractional part of the offset or loop phase
+    bool muted = false;
 };
 // Pattern sources use a one-based sequence number. Older clips may prefix it.
 inline int sequenceIndex(std::string_view source) noexcept {
@@ -63,6 +64,7 @@ struct PlaybackIndex {
     };
     std::vector<Clip> clips;
     int64_t endTick = 0;
+    bool hasMutedPatterns = false;
 
     explicit PlaybackIndex(std::vector<Clip> source = {}) : clips(std::move(source)) {
         for (size_t i = 0; i < clips.size(); ++i) {
@@ -71,6 +73,7 @@ struct PlaybackIndex {
                 endTick = std::max(endTick, clip.position + std::min(clip.length,
                     std::numeric_limits<int64_t>::max() - clip.position));
             if (clip.kind != Kind::Pattern) continue;
+            hasMutedPatterns |= clip.muted;
             const int sequence = sequenceIndex(clip.source);
             if (sequence >= 0)
                 patterns.push_back({i, sequence, clip.position,
@@ -159,7 +162,7 @@ inline double curve(double x, FadeCurve type) {
     }
 }
 inline double envelope(const Clip& c, int64_t localTick) {
-    if (localTick < 0 || localTick >= c.length) return 0;
+    if (c.muted || localTick < 0 || localTick >= c.length) return 0;
     double g = c.gain;
     if (c.fadeIn && localTick < c.fadeIn) g *= curve(double(localTick)/double(c.fadeIn), c.fadeInCurve);
     const auto remaining = c.length - localTick;
@@ -350,32 +353,40 @@ public:
             return c.playbackRate != 1.0 || c.sourceFraction != 0.0;
         });
         const bool phased = std::any_of(items.begin(), items.end(), [](const Clip& c) { return c.loopPhase != 0; });
-        out << "OPENSAMPL_PLAYLIST " << (stretched ? 3 : phased ? 2 : 1) << ' ' << nextId << ' ' << items.size() << '\n';
+        const bool muted = std::any_of(items.begin(), items.end(), [](const Clip& c) { return c.muted; });
+        const int version = muted ? 4 : stretched ? 3 : phased ? 2 : 1;
+        out << "OPENSAMPL_PLAYLIST " << version << ' ' << nextId << ' ' << items.size() << '\n';
         for(const auto& c:items) {
             out << c.id << ' ' << int(c.kind) << ' ' << c.track << ' ' << std::quoted(c.source) << ' '
                 << c.position << ' ' << c.length << ' ' << c.sourceOffset << ' ' << c.sourceLength << ' '
                 << int(c.loop) << ' ' << c.loopLength << ' ' << c.fadeIn << ' ' << c.fadeOut << ' '
                 << int(c.fadeInCurve) << ' ' << int(c.fadeOutCurve) << ' ' << c.gain;
-            if (phased || stretched) out << ' ' << c.loopPhase;
-            if (stretched) {
+            if (version >= 2) out << ' ' << c.loopPhase;
+            if (version >= 3) {
                 const auto precision = out.precision();
                 out << ' ' << std::setprecision(std::numeric_limits<double>::max_digits10)
                     << c.playbackRate << ' ' << c.sourceFraction;
                 out.precision(precision);
             }
+            if (version >= 4) out << ' ' << int(c.muted);
             out << '\n';
         }
         return bool(out);
     }
     bool load(std::istream& in) {
         std::string magic; int version=0; uint64_t newNext=0; size_t count=0;
-        if(!(in>>magic>>version>>newNext>>count) || magic!="OPENSAMPL_PLAYLIST" || (version<1 || version>3) || count>100000 || newNext==0)return false;
+        if(!(in>>magic>>version>>newNext>>count) || magic!="OPENSAMPL_PLAYLIST" || (version<1 || version>4) || count>100000 || newNext==0)return false;
         std::vector<Clip> fresh; fresh.reserve(count);
         for(size_t i=0;i<count;++i) {
             Clip c; int kind=0, loop=0, inCurve=0, outCurve=0;
             if(!(in>>c.id>>kind>>c.track>>std::quoted(c.source)>>c.position>>c.length>>c.sourceOffset>>c.sourceLength>>loop>>c.loopLength>>c.fadeIn>>c.fadeOut>>inCurve>>outCurve>>c.gain))return false;
             if (version >= 2 && !(in >> c.loopPhase)) return false;
-            if (version == 3 && !(in >> c.playbackRate >> c.sourceFraction)) return false;
+            if (version >= 3 && !(in >> c.playbackRate >> c.sourceFraction)) return false;
+            if (version >= 4) {
+                int muted = 0;
+                if (!(in >> muted) || (muted != 0 && muted != 1)) return false;
+                c.muted = muted != 0;
+            }
             c.kind=Kind(kind); c.loop=loop!=0; c.fadeInCurve=FadeCurve(inCurve); c.fadeOutCurve=FadeCurve(outCurve);
             if((loop!=0 && loop!=1)||!valid(c)||c.id>=newNext || std::any_of(fresh.begin(),fresh.end(),[&](const Clip& x){return x.id==c.id;}))return false;
             fresh.push_back(std::move(c));

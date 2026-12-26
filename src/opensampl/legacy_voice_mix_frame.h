@@ -89,6 +89,10 @@ void OpenSamplApp::mixVoiceFrame(const VoiceMixFrame<RefreshExtendedBus, DuckTar
             continue;
         }
         const auto* patternClip = voice.arrangerClipId ? state.voiceClip(voiceIndex) : nullptr;
+        if (patternClip && patternClip->muted) {
+            retireVoice(voiceIndex, true);
+            continue;
+        }
         if (voice.arrangerClipId &&
             (!state.arrangerForBlock || !state.trackNeedsSignal(voice.arrangerTrack) || !patternClip ||
              (state.sequenceMonitorForBlock && voice.soundSequence == state.transportPattern))) {

@@ -241,6 +241,7 @@ bool OpenSamplApp::renderSequencerFrame(const SequencerFrame<OutputTime, TrackPl
             // clip can start at any bar and references an existing pattern.
             if (state.arrangerForBlock) {
                 state.playback->visitPatterns(absolute, [&](const auto& clip, int pattern) {
+                    if (clip.muted) return;
                     // A placed copy of the auditioned sequence must not double its notes.
                     if (state.sequenceMonitorForBlock && pattern == state.transportPattern) return;
                     // The legacy sampler is the sole owner of pattern playback.
@@ -276,7 +277,7 @@ bool OpenSamplApp::renderSequencerFrame(const SequencerFrame<OutputTime, TrackPl
                                 const int pitch = midi_grid::drum_key_for_pad(int(pad));
                                 if (state.trackPlaysLocally(clip.track))
                                     startVoice(pad, velocity, true, 60, 16, 0, clip.track, pattern, clip.id, false, pitch);
-                                state.sendSequencedNote(clip.track, pitch, velocity, 256);
+                                state.sendSequencedNote(clip.track, pitch, velocity, 256, clip.id);
                             }
                         }
                     }

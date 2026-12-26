@@ -48,7 +48,7 @@ int main(){
  Clip f=*p.find(id); f.fadeIn=100; f.fadeOut=200; f.fadeInCurve=FadeCurve::EqualPower;
  assert(p.update(id,f)); assert(envelope(*p.find(id),0)==0);
  std::stringstream s; assert(p.save(s)); Playlist restored; assert(restored.load(s));
- assert(restored.clips().size()==3 && restored.find(id)->fadeIn==100);
+ assert(restored.clips().size()==3 && restored.find(id)->fadeIn==100 && !restored.find(id)->muted);
  Clip l; l.source="loop"; l.length=8192; l.sourceLength=4096; l.loopLength=4096; l.loop=true;
  auto loopId=restored.add(l); assert(loopId); assert(sourceTick(*restored.find(loopId),4096)==0);
  assert(!restored.resizeRight(id,1000000));
@@ -106,4 +106,17 @@ int main(){
  Playlist reopened;
  assert(reopened.load(audioFile));
  assert(audioSourceTick(reopened.clips().back(), 12.5) == audioSourceTick(half, 12.5));
+ const auto halfId = half.id;
+ auto muted = half;
+ muted.muted = true;
+ muted.gain = .75f;
+ assert(audio.update(halfId, muted));
+ std::stringstream muteFile;
+ assert(audio.save(muteFile) && muteFile.str().find("OPENSAMPL_PLAYLIST 4 ") == 0);
+ assert(reopened.load(muteFile));
+ const auto& loaded = *reopened.find(halfId);
+ assert(loaded.muted && loaded.gain == .75f && loaded.playbackRate == .5 && loaded.sourceFraction == .5);
+ assert(envelope(loaded, 5) == 0. && !reopened.find(audioId)->muted);
+ assert(audioSourceTick(loaded, 12.5) == audioSourceTick(muted, 12.5));
+
 }

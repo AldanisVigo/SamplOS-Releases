@@ -47,12 +47,16 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
             + "  PUSH"
         : juce::String("LOOP ") + (arrangerLoopEnabled.load() ? "ON" : "OFF") +
             "  " + juce::String(loopStart + 1) + "-" + juce::String(loopEnd) + " BARS";
+    const auto* selectedClip = fromStudio ? nullptr : playlist.find(playlistSelected.load());
+    const bool clipFocused = selectedClip && selectedClip->track == focusedTrack &&
+        !flexerLaneSelected && !knobFxLaneSelected;
     const auto timelineLabel = !fromStudio && arrangerMultiCopyOpen ?
         (arrangerMultiCopyStatus.isNotEmpty() ? arrangerMultiCopyStatus :
          "MULTI COPY  |  " + juce::String(int(arrangerMultiCopyClips.size())) + " SELECTED") :
         playlistTrackTypeEditing.load() ? juce::String("B1 UP  /  B3 DOWN") :
         arrangerCutTool ? (cutStatus.isEmpty() ? juce::String("PUSH CUT B3 EXPLODE B2 FOLD") : cutStatus) :
-        loopLabel + (arrangerStretchTool ? " | S+P15 TRIM" : " | S+P15 RATE");
+        loopLabel + (clipFocused ? (selectedClip->muted ? " | UNMUTE CLIP" : " | MUTE CLIP")
+                                 : (arrangerStretchTool ? " | S+P15 TRIM" : " | S+P15 RATE"));
     g.setColour(mainRed);
     g.drawRoundedRectangle(11.f, 76.f, 9.f, 6.f, 2.5f, 1.f);
     g.drawLine(17.f, 74.f, 20.f, 76.f, 1.f);
@@ -271,7 +275,8 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
                 0xffb765a5, 0xffad754a, 0xff5e9e60, 0xffa6a6b3};
             const auto trackColour = juce::Colour(trackPalette[size_t(std::clamp(
                 fromStudio ? track % 12 : playlistTrackColors[size_t(track)].load(), 0, 11))]);
-            const auto clipColour = trackMuted ? juce::Colour(isSelected ? 0xff686c72 : 0xff494c51) : isDragging ? juce::Colour(0xffffb347)
+            const bool clipDimmed = trackMuted || c.muted;
+            const auto clipColour = clipDimmed ? juce::Colour(isSelected ? 0xff686c72 : 0xff494c51) : isDragging ? juce::Colour(0xffffb347)
                                              : (isSelected ? trackColour.brighter(0.35f) : trackColour);
             const float clipX = float(x0 + 1);
             const float clipY = float(y + 2);
@@ -316,7 +321,7 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
                         const auto waveColour=amplitude>0.72f ? juce::Colour(0xffffd78a) :
                                               amplitude>0.36f ? juce::Colour(0xff8cdbf5) :
                                                                 juce::Colour(0xff61b4dc);
-                        g.setColour((trackMuted ? juce::Colour(0xffa2a5aa) : waveColour).withAlpha(isSelected?1.0f:0.92f));
+                        g.setColour((clipDimmed ? juce::Colour(0xffa2a5aa) : waveColour).withAlpha(isSelected?1.0f:0.92f));
                         g.drawVerticalLine(int(x),center-amplitude*scale,center+amplitude*scale);
                     }
                 }
@@ -325,7 +330,7 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
             if (isSelected) {
                 // Bright outline and edge grips make selection visible even
                 // on displays with limited colour fidelity.
-                g.setColour(juce::Colour(trackMuted ? 0xffaeb0b4 : 0xff79f1ff).withAlpha(.65f));
+                g.setColour(juce::Colour(clipDimmed ? 0xffaeb0b4 : 0xff79f1ff).withAlpha(.65f));
                 if (clipW > 0.f) g.drawRoundedRectangle(clipX, clipY, clipW, clipH, 2.f, 1.f);
                 g.fillRect(x0 + 2, y + 4, 2, std::max(3, parentHeight - 8));
                 g.fillRect(x1 - 4, y + 4, 2, std::max(3, parentHeight - 8));
@@ -375,7 +380,7 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
                         !std::atomic_load(&sequenceInstruments[size_t(patternIndex)]);
                     const float minimumWidth = padNotes
                         ? std::max(2.f, float(midi_grid::Editor::grid(32) * 16) * pixelsPerTick) : 1.f;
-                    g.setColour(trackMuted ? juce::Colour(0xffadb0b4) :
+                    g.setColour(clipDimmed ? juce::Colour(0xffadb0b4) :
                         isDragging ? juce::Colours::black.withAlpha(0.8f) : juce::Colours::white.withAlpha(0.85f));
                     for (const auto& note : midiNotes->notes) {
                         if (note.pattern != patternIndex) continue;
@@ -407,6 +412,12 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
                      audioWaveDrawn ? 9 : std::max(7, parentHeight - 4), audioWaveDrawn ? 7 : 9,
                      isDragging ? juce::Colours::black : mainWhite);
             }
+            if (c.muted && clipW >= 15.f && clipH >= 9.f) {
+                const int x = x1 - 12;
+                g.setColour(juce::Colour(0xff17191c));
+                g.fillRoundedRectangle(float(x), clipY + 1.f, 10.f, 9.f, 2.f);
+                paint.text("M", x, int(clipY + 1.f), 10, 9, 7, mainWhite, juce::Justification::centred);
+            }
             // Selection reticle is the FINAL clip overlay: waveform, fades,
             // MIDI notes and labels must never paint over the corner brackets.
             if (isSelected && clipW >= 5.0f && clipH >= 7.0f) {
@@ -416,7 +427,7 @@ void OpenSamplApp::drawArrangerPage(const PageFrame& frame) {
                 const float l = clipX + inset, r = clipX + clipW - inset;
                 const float t = clipY + inset, b = clipY + clipH - inset;
                 const float arm = std::max(1.5f, std::min(7.0f, std::min((r-l)*0.35f, (b-t)*0.45f)));
-                const auto cyan = juce::Colour(trackMuted ? 0xffafb2b7 : 0xff65efff).withAlpha(0.82f + 0.18f*pulse);
+                const auto cyan = juce::Colour(clipDimmed ? 0xffafb2b7 : 0xff65efff).withAlpha(0.82f + 0.18f*pulse);
                 const auto drawCorners = [&](float width) {
                     g.drawLine(l,t,l+arm,t,width); g.drawLine(l,t,l,t+arm,width);
                     g.drawLine(r-arm,t,r,t,width); g.drawLine(r,t,r,t+arm,width);

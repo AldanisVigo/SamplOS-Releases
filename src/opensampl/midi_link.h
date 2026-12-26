@@ -143,6 +143,7 @@ class NoteOutput {
 public:
     void reset() { // Audio thread only.
         off.fill(0);
+        sequenceClips.fill(0);
         liveOff.fill(0);
         owners.fill({});
         liveOwners.fill(0);
@@ -164,16 +165,25 @@ public:
     }
 
     void releaseSequence(int64_t when) {
-        for (unsigned note = 0; note < off.size(); ++note) {
-            if (!off[note]) continue;
-            off[note] = 0;
-            if (!releaseIfIdle(note, when)) return;
-        }
-        nextOff = 0;
+        releaseSequenceIf(when, [](uint64_t) { return true; });
     }
 
-    void strike(int pitch, int velocity, uint64_t end, int64_t when) {
-        timedStrike(off, nextOff, pitch, velocity, end, when);
+    template<class Matches>
+    void releaseSequenceIf(int64_t when, const Matches& matches) {
+        if (!nextOff) return;
+        nextOff = 0;
+        for (unsigned note = 0; note < off.size(); ++note) {
+            if (!off[note]) continue;
+            if (matches(sequenceClips[note])) {
+                off[note] = 0;
+                if (!releaseIfIdle(note, when)) return;
+            } else if (!nextOff || off[note] < nextOff) nextOff = off[note];
+        }
+    }
+
+    void strike(int pitch, int velocity, uint64_t end, int64_t when, uint64_t clipId = 0) {
+        if (timedStrike(off, nextOff, pitch, velocity, end, when))
+            sequenceClips[size_t(std::clamp(pitch, 0, 127))] = clipId;
     }
 
     void liveStrike(int pitch, int velocity, uint64_t end, int64_t when, int owner = -1) {
@@ -289,6 +299,7 @@ private:
         return true;
     }
     Deadlines off {}, liveOff {};
+    std::array<uint64_t, 128> sequenceClips {};
     std::array<std::array<uint64_t, 2>, padOwners + levelOwners> owners {};
     std::array<uint8_t, 128> liveOwners {};
     std::array<int, 128> timedOwners = [] {

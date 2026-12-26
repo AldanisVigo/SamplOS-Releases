@@ -94,4 +94,62 @@ int main() {
     check(app->recording.load() && !app->playlistMode.load() && app->levelsRecordClipId.load() == 0 &&
         app->playlist.clips().size() == clipCount, "combined audition still records into the selected sequence only");
     press(SurfaceButton::Stop);
+    app->render(input, output);
+
+    app->page.store(7);
+    app->playlistMode.store(true);
+    const auto mutedPattern = app->playlist.clips()[1].id;
+    auto overlapping = *app->playlist.find(mutedPattern);
+    overlapping.source = "1";
+    const auto otherPattern = app->playlist.add(overlapping);
+    check(otherPattern, "add another pattern clip on the same track");
+    app->publishPlaylist();
+    app->playlistTrack.store(1);
+    app->selectArrangerClip(mutedPattern);
+    app->arrangerTrackMidi[1].store(opensampl_midi_link::TrackRoute::Both);
+    press(SurfaceButton::Play);
+    advance();
+    check(voices(1, 1) == 1 && voices(0, 1) == 1, "both clips on the same track start sounding");
+    auto& midiOut = app->arrangerMidiNotes[1];
+    opensampl_midi_link::NoteMessage message;
+    while (midiOut.peek(message)) midiOut.pop();
+
+    press(SurfaceButton::Mute);
+    advance();
+    check(app->playlist.find(mutedPattern)->muted && !app->playlist.find(otherPattern)->muted &&
+          !app->arrangerMuted[1].load(), "Mute toggles only the selected clip");
+    check(voices(1, 1) == 0 && voices(0, 1) == 1, "retire only the muted clip's sounding voices");
+    check(midiOut.peek(message) && message.note == midi_grid::drum_key_for_pad(1) && message.velocity == 0,
+          "release the muted clip's MIDI note");
+    midiOut.pop();
+    check(!midiOut.peek(message), "leave the other clip's MIDI note held");
+
+    app->playlistTrack.store(2);
+    app->selectArrangerClip(audioId);
+    press(SurfaceButton::Mute);
+    app->arrangerPeakL[2].store(0.f);
+    advance();
+    check(app->playlist.find(audioId)->muted && app->arrangerPeakL[2].load() == 0.f,
+          "selected audio clip stops contributing to the mix");
+    press(SurfaceButton::Mute);
+    advance();
+    check(!app->playlist.find(audioId)->muted && app->arrangerPeakL[2].load() > 0.f,
+          "unmute resumes audio at the current timeline position");
+
+    press(SurfaceButton::Stop);
+    app->render(input, output);
+    press(SurfaceButton::Play);
+    advance();
+    check(voices(1, 1) == 0 && voices(0, 1) == 1, "a muted pattern does not retrigger on restart");
+    press(SurfaceButton::Stop);
+    app->render(input, output);
+
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::Minus);
+    button(SurfaceButton::Shift, false);
+    check(app->playlist.find(audioId)->muted, "undo restores the preceding clip mute");
+    app->selectArrangerClip(0);
+    press(SurfaceButton::Mute);
+    check(app->arrangerMuted[2].load() && app->playlist.find(audioId)->muted,
+          "Mute with no selected clip still toggles the track");
 }

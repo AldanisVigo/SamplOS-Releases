@@ -599,15 +599,24 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         midiNoteOutput.releaseSequence(liveWhen);
     midiOutRenderPlaying = sequenceOut;
     midiOutRenderTrack = sequenceOutTrack;
+    if (arrangerForBlock && playback->hasMutedPatterns) {
+        const auto muted = [&](uint64_t id) {
+            const auto* clip = id ? playback->find(id) : nullptr;
+            return clip && clip->muted;
+        };
+        if (sequenceOut) midiNoteOutput.releaseSequenceIf(liveWhen, muted);
+        for (uint32_t pending = activeMidiTracks; pending; pending &= pending - 1)
+            arrangerMidiNotes[size_t(__builtin_ctz(pending))].releaseSequenceIf(liveWhen, muted);
+    }
     int64_t midiOutWhen = 0;
     uint64_t midiOutTick = 0;
     int midiOutDurationLimit = midi_grid::max_record_microticks;
-    const auto sendSequencedNote = [&](int track, int pitch, int velocity, int duration) {
+    const auto sendSequencedNote = [&](int track, int pitch, int velocity, int duration, uint64_t clipId = 0) {
         const auto end = midiOutTick + uint64_t(std::clamp(duration, 1, midiOutDurationLimit));
         if (track >= 0 && (activeMidiTracks & (uint32_t(1) << track)))
-            arrangerMidiNotes[size_t(track)].strike(pitch, velocity, end, midiOutWhen);
+            arrangerMidiNotes[size_t(track)].strike(pitch, velocity, end, midiOutWhen, clipId);
         else if (sequenceOut && track == sequenceOutTrack)
-            midiNoteOutput.strike(pitch, velocity, end, midiOutWhen);
+            midiNoteOutput.strike(pitch, velocity, end, midiOutWhen, clipId);
     };
     const int swing = swingPercent.load(std::memory_order_relaxed);
     const bool straight = swing == midi_grid::straight_swing;
@@ -652,7 +661,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                note.durationMicro, track, pattern, clipId, false, note.pitch, -1, note.pan, note.chop,
                                songSegmentStart);
                 sendSequencedNote(track, note.pitch, note.velocity,
-                                  note.durationMicro > 0 ? note.durationMicro : note.length * 16);
+                                  note.durationMicro > 0 ? note.durationMicro : note.length * 16, clipId);
             }
         }
         return !onsets.empty();
@@ -876,7 +885,7 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             routingState.sourceEnabled[size_t(track)] || (trackKeys & (uint32_t(1) << track));
     };
     const auto canMixAudioClip = [&](const opensampl_playlist::Clip& clip) {
-        return clip.kind == opensampl_playlist::Kind::Audio && renderTrackForBounce(clip.track) &&
+        return !clip.muted && clip.kind == opensampl_playlist::Kind::Audio && renderTrackForBounce(clip.track) &&
             clip.track >= 0 && clip.track < arrangerTrackCount && allowsAudio(arrangerTrackType(clip.track));
     };
     const auto audioWindowFor = [&](const opensampl_playlist::Clip& clip) -> const AudioWindow* {

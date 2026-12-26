@@ -37,6 +37,7 @@ void schedule(const Arrangement& a, Tick begin, Tick end, Emit&& emit, bool incl
     if(end<=begin || begin<0)return;
     const bool anySolo = (!includeMuted || !NotesOnly) && anySoloed(a);
     for(const auto& clip:a.clips.clips()) {
+        if (clip.muted) continue;
         if constexpr (NotesOnly) {
             if (clip.kind == opensampl_playlist::Kind::Audio) continue;
         }

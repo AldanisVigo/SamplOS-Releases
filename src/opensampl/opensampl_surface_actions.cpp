@@ -75,6 +75,11 @@ void OpenSamplApp::surfaceButtonAction(const SurfaceEvent& event) {
                 arrangerInputInsertsOpen.store(false);
                 arrangerMixerChannel.store(track);
                 page.store(3);
+            } else if (const auto* clip = playlist.find(playlistSelected.load());
+                       clip && clip->track == track && !flexerLaneSelected && !knobFxLaneSelected) {
+                auto updated = *clip;
+                updated.muted = !updated.muted;
+                if (playlist.update(updated.id, updated)) publishPlaylist();
             } else if (track < arrangerTrackCount)
                 setMixerAutomation(track, Mute, !arrangerMuted[size_t(track)].load(), true);
             else if (track == 32)

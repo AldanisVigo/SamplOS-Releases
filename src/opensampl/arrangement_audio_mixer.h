@@ -104,7 +104,7 @@ public:
             synth.nextBuses(a,buses,&automatedGain);
             drums.nextBuses(a,buses,&automatedGain,bpm);
             for(const auto& clip:a.clips.clips()) {
-                if (clip.kind != opensampl_playlist::Kind::Audio || clip.track < 0 || clip.track >= 64) continue;
+                if (clip.muted || clip.kind != opensampl_playlist::Kind::Audio || clip.track < 0 || clip.track >= 64) continue;
                 const Tick local=tick-clip.position;
                 if(local<0 || local>=clip.length)continue;
                 const auto& track = audioTracks[size_t(clip.track)];
