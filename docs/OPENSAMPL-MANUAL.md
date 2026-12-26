@@ -46,7 +46,7 @@ Q controls whether recording is quantized. TC shows whether a time-correction di
 
 - **MP3 samples.** Search and preview WAV and MP3 files, load MP3s onto pads, and import them into Arranger. MP3s up to fifteen minutes are supported.
 - **Knob FX recording.** Takes capture the initial assigned effects and amounts from bar 1 beat 1.
-- **Explode drum clips.** In Arranger, select a drum clip, press SHIFT + Pad 13, then B3 to create an independent clip per pad in a collapsible folder. Press B2 to collapse or expand it.
+- **Explode a drum track.** In Arranger, select the track, press SHIFT + Pad 13, then B3. The drum clips split by pad across tracks in a collapsible folder. Press B2 to collapse or expand it.
 - **Sequence audition.** Press SHIFT + PLAY in Piano Roll or Drum Grid to switch between the current sequence alone and the sequence with the Arranger at project tempo.
 - **Pad Mixer.** Mix all eight pad banks (A–H), with eight insert slots per pad and the built-in Arranger Mixer effects available on every pad.
 - **Expansion search.** SamplOS stores expansion and sample search catalogs on the SD card so subsequent searches can reuse indexed pack, program and sample information.
@@ -892,9 +892,9 @@ Move the fader to change how many tracks are visible at once. Hold SHIFT and mov
 
 K2 toggles Follow. Follow On scrolls with playback. Turn Follow off to keep the current area visible while you edit. SHIFT + K2 cycles the selected track color.
 
-### Explode a drum clip
+### Explode a drum track
 
-Stop playback and select a drum clip in Arranger. Press **SHIFT + Pad 13** to open the Cut tool, then **B3** to explode the clip. Each used pad gets its own sequence and clip on a separate track inside a folder. The other uses of the original sequence are preserved. Select any member of the folder and press **B2** in the Cut tool to collapse or expand it. The folder controls timeline visibility. Each child track retains its own mixer channel, and track inserts operate on the individual sounds after exploding. Existing track automation stays on the original track. Explosion requires enough empty tracks and sequence slots.
+Stop playback and highlight a drum track in Arranger. Press **SHIFT + Pad 13** to open the Cut tool, then **B3** to split the track’s drum clips. Each pad gets one track inside a folder, and each clip keeps its timing. For example, all kick parts played on the same pad appear on one track so you can delete individual clips and keep the others. Select any member of the folder and press **B2** in the Cut tool to collapse or expand it. Each track has its own mixer channel and receives a copy of the source track’s inserts. Existing track automation stays on the original track. Explosion requires enough empty tracks and sequence slots.
 
 ### Choose a track type
 New project tracks default to **Mix**. A Mix track can hold WAV clips, drum sequences and instrument sequences. To restrict a track, hold SHIFT and push the encoder, then choose Drum, Instrument or Audio. A type change is accepted only if it works with the clips already on the row.

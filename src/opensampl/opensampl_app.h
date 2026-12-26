@@ -1834,7 +1834,7 @@ private:
     void finishArrangerPlacement(opensampl_playlist::Clip clip, bool replace);
     void cutArrangerAtCursor();
     juce::String cutPatternClip(const opensampl_playlist::Clip&, int64_t);
-    void explodeArrangerClip();
+    void explodeArrangerTrack();
     bool sameSequenceSounds(int left, int right) const;
     static bool sameSoundKit(const SoundKit&, const SoundKit&);
     static bool sameInsertKit(const InsertKit&, const InsertKit&);

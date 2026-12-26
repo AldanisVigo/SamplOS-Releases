@@ -605,7 +605,7 @@ void OpenSamplApp::surfaceButtonAction(const SurfaceEvent& event) {
             }
         } else {
             if (shiftHeld.load()) playlistMode.store(true); // Arranger playback is automatic; no manual mode toggle.
-            else if (arrangerCutTool) explodeArrangerClip();
+            else if (arrangerCutTool) explodeArrangerTrack();
             else if (selected) requestArrangerCopy({selected}, at, false);
         }
     }

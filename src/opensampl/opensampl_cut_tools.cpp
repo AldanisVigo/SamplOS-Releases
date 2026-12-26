@@ -223,40 +223,55 @@ juce::String OpenSamplApp::cutPatternClip(const Clip& original, Tick at) {
     return "CLIP CUT";
 }
 
-void OpenSamplApp::explodeArrangerClip() {
+void OpenSamplApp::explodeArrangerTrack() {
     if (playing.load() || editTakeActive()) { cutStatus = "STOP TO EXPLODE"; return; }
-    const auto cursor = int64_t(playlistCursorBar.load()) * projectBarTicks() + playlistFineOffset.load();
-    const auto track = playlistTrack.load();
-    const Clip* selected = playlist.find(playlistSelected.load());
-    if (!selected || selected->track != track) {
-        selected = nullptr;
-        for (const auto& clip : playlist.clips())
-            if (clip.track == track && clip.position <= cursor && cursor < clip.position + clip.length)
-                selected = &clip;
-    }
-    if (!selected || selected->kind != opensampl_playlist::Kind::Pattern || track < 0 || track >= arrangerTrackCount) {
-        cutStatus = "SELECT A DRUM CLIP";
+    const int track = playlistTrack.load();
+    if (track < 0 || track >= arrangerTrackCount || arrangerTrackType(track) == 1) {
+        cutStatus = "SELECT A DRUM TRACK";
         return;
     }
-    const Clip original = *selected;
-    const int source = opensampl_playlist::sequenceIndex(original.source);
-    if (source < 0 || arrangerTrackType(track) == 1 || std::atomic_load(&sequenceInstruments[size_t(source)])) {
-        cutStatus = "SELECT A DRUM CLIP";
-        return;
-    }
-    captureSoundKit(activePattern.load());
+
+    struct PadPart {
+        int pad;
+        int target = -1;
+        std::vector<Note> notes;
+    };
+    struct SourceParts {
+        bool scanned = false;
+        std::vector<PadPart> pads;
+    };
+    std::array<SourceParts, 128> sources;
+    std::array<bool, 128> usedPads {};
+    size_t partCount = 0, addedNotes = 0;
     std::unique_lock<std::mutex> lock(editMutex);
-    const auto notes = notesForSequenceEdit(source);
-    if (notes.size() > maxPatternNotes || midiEditor.notes.size() + notes.size() > maxProjectNotes) {
-        cutStatus = "PROJECT NOTE LIMIT";
-        return;
+    for (const auto& clip : playlist.clips()) {
+        if (clip.track != track || clip.kind != opensampl_playlist::Kind::Pattern) continue;
+        const int source = opensampl_playlist::sequenceIndex(clip.source);
+        if (source < 0 || std::atomic_load(&sequenceInstruments[size_t(source)])) continue;
+        auto& parts = sources[size_t(source)];
+        if (parts.scanned) continue;
+        parts.scanned = true;
+
+        const auto notes = notesForSequenceEdit(source);
+        if (notes.size() > maxPatternNotes || midiEditor.notes.size() + addedNotes + notes.size() > maxProjectNotes) {
+            cutStatus = "PROJECT NOTE LIMIT";
+            return;
+        }
+        addedNotes += notes.size();
+        std::array<std::vector<Note>, 128> padNotes;
+        for (const auto& note : notes)
+            if (note.lane >= 0 && note.lane < int(padNotes.size())) padNotes[size_t(note.lane)].push_back(note);
+        for (size_t pad = 0; pad < padNotes.size(); ++pad) {
+            if (padNotes[pad].empty()) continue;
+            usedPads[pad] = true;
+            parts.pads.push_back({int(pad), -1, std::move(padNotes[pad])});
+            ++partCount;
+        }
     }
-    std::array<std::vector<Note>, 128> padNotes;
-    for (const auto& note : notes)
-        if (note.lane >= 0 && note.lane < int(padNotes.size())) padNotes[size_t(note.lane)].push_back(note);
-    const auto usedPads = std::count_if(padNotes.begin(), padNotes.end(), [](const auto& lane) { return !lane.empty(); });
-    if (usedPads < 2) { cutStatus = "CLIP HAS ONE SOUND"; return; }
-    if (usedPads > arrangerTrackCount) { cutStatus = "NOT ENOUGH ARRANGER TRACKS"; return; }
+    const auto soundCount = size_t(std::count(usedPads.begin(), usedPads.end(), true));
+    if (soundCount == 0) { cutStatus = "NO DRUM NOTES ON TRACK"; return; }
+    if (soundCount == 1) { cutStatus = "TRACK HAS ONE SOUND"; return; }
+    if (soundCount > arrangerTrackCount) { cutStatus = "NOT ENOUGH ARRANGER TRACKS"; return; }
 
     std::array<bool, 128> usedSequences {};
     for (size_t i = 0; i < usedSequences.size(); ++i) usedSequences[i] = sequenceCreated[i].load();
@@ -275,7 +290,7 @@ void OpenSamplApp::explodeArrangerClip() {
     for (const auto& point : insertAutomationPoints)
         if (point.channel < arrangerTrackCount) occupiedTracks[point.channel] = true;
     std::vector<int> destinations {track};
-    for (int offset = 1; offset < arrangerTrackCount && destinations.size() < size_t(usedPads); ++offset) {
+    for (int offset = 1; offset < arrangerTrackCount && destinations.size() < soundCount; ++offset) {
         const int candidate = (track + offset) % arrangerTrackCount;
         const auto row = size_t(candidate);
         const auto isActive = [](const auto& value) { return value.load() != 0; };
@@ -286,11 +301,24 @@ void OpenSamplApp::explodeArrangerClip() {
             std::none_of(arrangerChannelFxType[row].begin(), arrangerChannelFxType[row].end(), isActive) &&
             std::none_of(arrangerSends[row].begin(), arrangerSends[row].end(), isActive)) destinations.push_back(candidate);
     }
-    if (destinations.size() != size_t(usedPads)) { cutStatus = "NOT ENOUGH FREE TRACKS"; return; }
-    std::vector<int> sequences;
-    for (int i = 0; i < 128 && sequences.size() < size_t(usedPads); ++i)
-        if (!usedSequences[size_t(i)]) sequences.push_back(i);
-    if (sequences.size() != size_t(usedPads)) { cutStatus = "NOT ENOUGH FREE SEQUENCES"; return; }
+    if (destinations.size() != soundCount) { cutStatus = "NOT ENOUGH FREE TRACKS"; return; }
+    std::array<int, 128> padTracks {};
+    size_t row = 0;
+    for (size_t pad = 0; pad < usedPads.size(); ++pad)
+        if (usedPads[pad]) padTracks[pad] = destinations[row++];
+
+    if (size_t(std::count(usedSequences.begin(), usedSequences.end(), false)) < partCount) {
+        cutStatus = "NOT ENOUGH FREE SEQUENCES";
+        return;
+    }
+    auto freeSequence = usedSequences.begin();
+    for (auto& source : sources) {
+        for (auto& part : source.pads) {
+            freeSequence = std::find(freeSequence, usedSequences.end(), false);
+            part.target = int(freeSequence - usedSequences.begin());
+            ++freeSequence;
+        }
+    }
 
     int group = arrangerFolderGroups[size_t(track)].load();
     if (!group) {
@@ -302,44 +330,57 @@ void OpenSamplApp::explodeArrangerClip() {
         group = int(free - usedGroups.begin()) + 1;
     }
     auto next = playlist;
-    for (size_t i = 0; i < sequences.size(); ++i) {
-        Clip child = original;
-        child.track = destinations[i];
-        child.source = std::to_string(sequences[i] + 1);
-        if (i == 0 ? !next.update(original.id, child) : !next.add(child)) {
-            cutStatus = "COULD NOT EXPLODE CLIP";
-            return;
+    const auto selected = playlistSelected.load();
+    bool selectionSplit = false;
+    for (const auto& original : playlist.clips()) {
+        if (original.track != track || original.kind != opensampl_playlist::Kind::Pattern) continue;
+        const int source = opensampl_playlist::sequenceIndex(original.source);
+        if (source < 0) continue;
+        bool first = true;
+        for (const auto& part : sources[size_t(source)].pads) {
+            Clip child = original;
+            child.track = padTracks[size_t(part.pad)];
+            child.source = std::to_string(part.target + 1);
+            if (first ? !next.update(original.id, child) : !next.add(child)) {
+                cutStatus = "COULD NOT EXPLODE TRACK";
+                return;
+            }
+            if (first && original.id == selected) selectionSplit = true;
+            first = false;
         }
     }
+
+    captureSoundKit(activePattern.load());
     midiEditor.checkpoint();
-    size_t part = 0;
-    for (const auto& lane : padNotes) {
-        if (lane.empty()) continue;
-        const int target = sequences[part];
-        const auto sequence = size_t(target);
-        const auto destination = size_t(destinations[part]);
-        if (sequenceKits[size_t(source)]) sequenceKits[sequence] = std::make_unique<SoundKit>(*sequenceKits[size_t(source)]);
-        else sequenceKits[sequence].reset();
-        if (sequenceInsertKits[size_t(source)]) sequenceInsertKits[sequence] = std::make_unique<InsertKit>(*sequenceInsertKits[size_t(source)]);
-        else sequenceInsertKits[sequence].reset();
-        std::atomic_store(&sequenceInstruments[sequence], std::atomic_load(&sequenceInstruments[size_t(source)]));
-        sequenceBars[sequence].store(sequenceBars[size_t(source)].load());
-        sequenceTempo[sequence].store(sequenceTempo[size_t(source)].load());
-        sequenceMeter[sequence].store(sequenceMeter[size_t(source)].load());
-        sequenceSpeedPercent[sequence].store(sequenceSpeedPercent[size_t(source)].load());
-        for (auto& pad : patterns[sequence]) for (auto& step : pad) step.store(0);
-        historySteps[sequence].reset();
-        for (auto note : lane) {
-            note.pattern = target;
-            note.id = midiEditor.nextId++;
-            note.selected = false;
-            note.monitorUntil = 0;
-            midiEditor.notes.push_back(note);
+    for (size_t source = 0; source < sources.size(); ++source) {
+        for (const auto& part : sources[source].pads) {
+            const auto target = size_t(part.target);
+            if (sequenceKits[source]) sequenceKits[target] = std::make_unique<SoundKit>(*sequenceKits[source]);
+            else sequenceKits[target].reset();
+            if (sequenceInsertKits[source]) sequenceInsertKits[target] = std::make_unique<InsertKit>(*sequenceInsertKits[source]);
+            else sequenceInsertKits[target].reset();
+            std::atomic_store(&sequenceInstruments[target], std::atomic_load(&sequenceInstruments[source]));
+            sequenceBars[target].store(sequenceBars[source].load());
+            sequenceTempo[target].store(sequenceTempo[source].load());
+            sequenceMeter[target].store(sequenceMeter[source].load());
+            sequenceSpeedPercent[target].store(sequenceSpeedPercent[source].load());
+            for (auto& pad : patterns[target]) for (auto& step : pad) step.store(0);
+            historySteps[target].reset();
+            for (auto note : part.notes) {
+                note.pattern = part.target;
+                note.id = midiEditor.nextId++;
+                note.selected = false;
+                note.monitorUntil = 0;
+                midiEditor.notes.push_back(note);
+            }
+            sequenceCreated[target].store(true);
+            publishSequenceSoundKit(part.target);
         }
-        sequenceCreated[sequence].store(true);
-        publishSequenceSoundKit(target);
+    }
+    for (const int childTrack : destinations) {
+        const auto destination = size_t(childTrack);
         arrangerFolderGroups[destination].store(group);
-        if (part > 0) {
+        if (childTrack != track) {
             playlistTrackTypes[destination].store(0);
             playlistTrackColors[destination].store(playlistTrackColors[size_t(track)].load());
             arrangerGain[destination].store(arrangerGain[size_t(track)].load());
@@ -368,15 +409,17 @@ void OpenSamplApp::explodeArrangerClip() {
             copyParameters(arrangerPitchParams);
             copyParameters(arrangerAdvancedParams);
         }
-        ++part;
     }
     arrangerFolderCollapsed[size_t(group - 1)].store(false);
     playlist = std::move(next);
     publishMidi();
     publishPlaylist();
     lock.unlock();
-    selectArrangerClip(original.id);
-    cutStatus = "EXPLODED " + juce::String(int(usedPads)) + " SOUNDS";
+    if (selectionSplit) {
+        playlistTrack.store(playlist.find(selected)->track);
+        selectArrangerClip(selected);
+    }
+    cutStatus = "EXPLODED " + juce::String(int(soundCount)) + " SOUNDS";
 }
 
 void OpenSamplApp::cutArrangerAtCursor() {
