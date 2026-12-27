@@ -142,6 +142,9 @@ struct ExternalFx::Plugin {
         float captureFade = 0.f;
         int quietCaptureFrames = 0;
         bool captureAudible = false;
+        enum class CaptureRequest { Idle, Armed, Pending };
+        CaptureRequest captureRequest = CaptureRequest::Idle;
+        std::array<int, 2> retriggerParameters {{-1, -1}};
         std::vector<float> left, right;
         std::array<float, 6> appliedParameters {};
         bool parametersApplied = false;
@@ -198,6 +201,28 @@ struct ExternalFx::Plugin {
             parametersApplied = parameters.edited;
         }
 
+        void retriggerOnEngage(const float* leftInput, const float* rightInput, int frames, float amount) noexcept {
+            if (retriggerParameters.front() < 0) return;
+            if (amount <= 2.f / 127.f) {
+                captureRequest = CaptureRequest::Armed;
+                return;
+            }
+            if (amount < 8.f / 127.f) return;
+            if (captureRequest == CaptureRequest::Armed) captureRequest = CaptureRequest::Pending;
+            if (captureRequest != CaptureRequest::Pending) return;
+            for (int frame = 0; frame < frames; ++frame) {
+                const float peak = std::max(std::abs(leftInput[frame]), std::abs(rightInput[frame]));
+                if (!std::isfinite(peak) || peak <= .0005f) continue;
+                // Stutterz treats a change in either direction as one trigger.
+                for (const int parameter : retriggerParameters) {
+                    const float previous = effect->getParameter(effect, parameter);
+                    effect->setParameter(effect, parameter, previous < .5f ? 1.f : 0.f);
+                }
+                captureRequest = CaptureRequest::Idle;
+                return;
+            }
+        }
+
         void render(float* dryL, float* dryR, int frames, float amount, float tempo, bool playing,
                     MixMode mode = MixMode::Insert) noexcept {
             const bool fullyDry = amount == 0.f && wet == 0.f;
@@ -224,6 +249,7 @@ struct ExternalFx::Plugin {
             {
                 HostCall call(context);
                 context.rendering = true;
+                retriggerOnEngage(dryL, dryR, frames, amount);
                 effect->processReplacing(effect, audio, audio, frames);
                 context.rendering = false;
             }
@@ -495,6 +521,19 @@ size_t ExternalFx::scanPlugins(const juce::File& storageRoot, bool includeInstru
                 if (id == stutterzId && index == stutterzMixParameter)
                     plugin->stutterzMixSlot = int(i);
             }
+        }
+        if (id == stutterzId && effect->getParameter && effect->setParameter) {
+            std::array<int, 2> retriggers {{-1, -1}};
+            HostCall call(probe.context);
+            for (int index = 0; index < std::min(effect->numParams, 128); ++index) {
+                char label[256] {};
+                effect->dispatcher(effect, effGetParamName, index, 0, label, 0.f);
+                label[sizeof(label) - 1] = 0;
+                if (std::strcmp(label, "Retrig G") == 0) retriggers[0] = index;
+                if (std::strcmp(label, "Retrig F") == 0) retriggers[1] = index;
+            }
+            if (retriggers[0] >= 0 && retriggers[1] >= 0)
+                for (auto& instance : plugin->instances) instance.retriggerParameters = retriggers;
         }
         std::fprintf(stderr, "SamplOS FX: loaded %s\n", name.toRawUTF8());
         catalog.push_back(std::move(plugin));

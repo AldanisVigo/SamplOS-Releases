@@ -92,9 +92,57 @@ void verifyStutterz(const juce::File& card) {
     require(capturePeak > .05f, "The dry fallback masked Stutterz once the capture was available");
     require(afterCaptureError < .01, "Stutterz at full wet muted input after the capture expired");
 
+    // Use a held loud capture, then turn the live knob down and back up
+    // over a different input that's too quiet to trip automatic onset.
+    settings[1] = {};
+    settings[2] = {id, fx::master, 127};
+    auto heldCapture = edits;
+    heldCapture.values[3] = 1.f;
+    parameters[2].store(id, heldCapture);
+    float previousPeak = 0.f, newPeak = 0.f;
+    for (int block = 0; block < 800; ++block) {
+        const bool firstSource = block >= 24 && block < 105;
+        const bool nextSource = block >= 370 && block < 545;
+        settings[2].amount = block >= 345 && block < 430 ? 0 : 127;
+        std::array<float, frames> left, right;
+        for (int frame = 0; frame < frames; ++frame) {
+            const int sample = block * frames + frame;
+            left[frame] = right[frame] = firstSource ? .45f * std::sin(.057f * sample) :
+                nextSource ? .003f * std::sin(.114f * sample) : 0.f;
+        }
+        host.process(settings, parameters, left.data(), right.data(), frames, 120.f, false);
+        for (const auto value : left) {
+            if (block >= 270 && block < 330) previousPeak = std::max(previousPeak, std::abs(value));
+            if (block >= 650 && block < 790) newPeak = std::max(newPeak, std::abs(value));
+        }
+    }
+    require(previousPeak > .05f, "Stutterz did not hold the original loud capture");
+    require(newPeak < .02f, "Raising the knob brought back the previous capture");
+    require(newPeak > .0005f, "Raising the knob did not capture the new input");
+
+    for (int turn = 0; turn < 5; ++turn) {
+        // Alternate two audible inputs below the plugin's auto-onset threshold.
+        // The previous capture differs enough in level to detect a stale loop.
+        const float level = turn % 2 == 0 ? .008f : .002f;
+        float repeatedPeak = 0.f;
+        for (int block = 0; block < 300; ++block) {
+            settings[2].amount = block < 65 ? 0 : 127;
+            const bool signal = block >= 36 && block < 133;
+            std::array<float, frames> left {}, right {};
+            if (signal)
+                for (int frame = 0; frame < frames; ++frame)
+                    left[frame] = right[frame] = level * std::sin(.114f * (block * frames + frame));
+            host.process(settings, parameters, left.data(), right.data(), frames, 120.f, false);
+            if (block >= 230)
+                for (const auto value : left) repeatedPeak = std::max(repeatedPeak, std::abs(value));
+        }
+        require(repeatedPeak > .65f * level && repeatedPeak < 2.2f * level,
+                "Repeated live knob turns did not capture each new input");
+    }
+
     parameters[0].store(id, {});
     require(!parameters[0].read(id).edited, "Restoring defaults retained edited parameters");
-    std::puts("Stutterz passed both parameter banks and five dry-to-wet captures, and full-mix capture gaps");
+    std::puts("Stutterz passed parameter banks, dry-to-wet captures, full-mix gaps, and repeated retriggers");
 }
 
 int main(int argc, char** argv) {

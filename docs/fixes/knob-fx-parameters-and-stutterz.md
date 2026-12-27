@@ -21,3 +21,11 @@ Stutterz at 100% internal Mix emits silence while it waits for an onset or after
 For Stutterz in Knob FX, the host now fades back towards the dry signal when the plugin's Mix is fully wet and it has no audible output. It crossfades to the plugin when output resumes and allows a 50 ms gap before falling back from an active capture. This leaves short breaks in the effect and applies only to the fully wet Stutterz Knob FX assignment.
 
 The Stutterz smoke test first reproduced the mute with the installed 0.2.0 binary. With the host change, a quiet continuous input passed dry before the first onset and again after a short capture expired. The test verified that the capture played between those gaps, and retained the five dry-to-wet tests. The updated test passed in the ARM container and directly on the MPC.
+
+## Re-engaging the live knob
+
+A turn back up after reducing Live Mix could reveal the old capture. The live knob changed the host blend, while Stutterz kept its held sample and waited for a new onset. This was reproduced with a strong held capture followed by a new signal below the automatic onset threshold.
+
+Stutterz now arms a fresh capture when Live Mix falls near zero. Once Live Mix rises and an input signal is present, SamplOS toggles the plugin's documented Retrig G and Retrig F parameters once. The plugin still controls capture length, onset detection, and the playback of captures. The mechanism only uses Knob FX instances that expose both retrigger parameters.
+
+The previous host failed the stale-capture test. The new host took the new capture and passed five subsequent turns with different source levels, the five dry-to-wet capture tests, and the full-Mix fallback check. The combined smoke test passed in the ARM container and on the MPC. The full project suite also completed with 397 passes and 7 skips.
