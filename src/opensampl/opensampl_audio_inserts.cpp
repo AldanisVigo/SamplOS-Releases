@@ -43,8 +43,10 @@ void OpenSamplApp::snapshotChannelInserts(bool transportPlaying, const opensampl
             const int type = arrangerChannelFxType[ch][fx].load(std::memory_order_relaxed);
             slot.type = static_cast<InsertType>(opensampl_fx::normalizeArrangerEffect(type));
             opensampl_input_fx::ExternalFrameInsert plugin;
-            if (ch < external::ExternalFx::trackCount && type && slot.type == InsertType::Off)
-                plugin = externalKnobFx.rackInsert(externalTracks, ch, fx, type);
+            if (ch < external::ExternalFx::trackCount && opensampl_fx::externalInsertType(type)) {
+                const auto parameters = external::ExternalFx::readInsertParameters(arrangerEq6Params[ch][fx]);
+                plugin = externalKnobFx.rackInsert(externalTracks, ch, fx, type, &parameters);
+            }
             chain.setExternalInsert(fx, plugin);
             if (slot.type != InsertType::Off || plugin.process)
                 snapshotInsert(slot, ch, fx, arrangerChannelFxAmount[ch][fx],

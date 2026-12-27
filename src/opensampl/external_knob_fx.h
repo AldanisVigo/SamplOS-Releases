@@ -6,6 +6,7 @@
 #include "opensampl/shared_fx_selection.h"
 #include <juce_core/juce_core.h>
 #include "surface/controls.h"
+#include <atomic>
 #include <iosfwd>
 #include <memory>
 #include <mutex>
@@ -32,9 +33,21 @@ public:
     int64_t step(int64_t effect, int delta) const;
     juce::String name(int64_t effect) const;
 
+    struct InsertParameters {
+        std::array<float, 6> values {};
+        bool edited = false;
+    };
+    using InsertParameterStorage = std::array<std::atomic<float>, 20>;
+    static InsertParameters readInsertParameters(const InsertParameterStorage&) noexcept;
+    static InsertParameters readInsertParameters(const std::array<float, 20>&) noexcept;
+    static void resetInsertParameters(InsertParameterStorage&) noexcept;
+    bool handleMappedKnob(int type, InsertParameterStorage&, const SurfaceInput&, bool shift) const;
+    bool handleMappedKnob(int type, std::array<float, 20>&, const SurfaceInput&, bool shift) const;
+
     struct Insert {
         int type = 0;
         float mix = 0.f;
+        InsertParameters parameters;
     };
     using Inserts = std::array<Insert, opensampl_input_fx::inputSlots>;
     static constexpr size_t trackCount = 32;
@@ -57,7 +70,8 @@ public:
     std::shared_ptr<const RackState> rackState() const;
     static bool hasPerformanceRacks(const RackState*) noexcept;
     opensampl_input_fx::ExternalFrameInsert rackInsert(
-        const RackState* state, size_t track, size_t slot, int type) const noexcept;
+        const RackState* state, size_t track, size_t slot, int type,
+        const InsertParameters* parameters = nullptr) const noexcept;
 
     int stepInsert(int type, int delta, int builtIns = opensampl_fx::arrangerEffectCount) const;
     int insertAtPosition(int position) const;
@@ -65,6 +79,8 @@ public:
     bool drawInsertPanel(juce::Graphics&, int type, float mix, float tempo, bool bypassed,
                          size_t rack = rackCount, size_t slot = 0,
                          const SamplOSArrangementFrameV2* arrangement = nullptr) const;
+    bool drawMappedKnobs(juce::Graphics&, int type, float mix, bool bypassed, bool shift,
+                         const InsertParameters&) const;
     bool handleEditorControl(int type, size_t rack, size_t slot, const SurfaceInput&, bool shift) const;
     bool handlePerformance(int type, size_t rack, size_t slot, const SurfaceEvent&, bool shift);
     bool consumeCapturedPadRelease(const SurfaceEvent&);
@@ -111,8 +127,9 @@ public:
 
 private:
     struct Plugin;
+    bool editMappedKnob(int type, InsertParameters&, const SurfaceInput&, bool shift) const;
     const Plugin* find(int64_t effect) const noexcept;
-    static AEffect* editorEffect(const Plugin&, const RackState*, int type, size_t rack, size_t slot);
+    static AEffect* editorEffect(const RackState*, int type, size_t rack, size_t slot);
     const Plugin* findInstrument(uint32_t uid) const noexcept;
     std::vector<std::unique_ptr<Plugin>> plugins, instruments;
     std::shared_ptr<const RackState> publishedRacks;

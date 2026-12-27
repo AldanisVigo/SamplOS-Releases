@@ -447,8 +447,10 @@ void OpenSamplApp::changeParameter(int delta) {
             } else if (shiftHeld.load()) {
                 auto& type = insertType[size_t(pad)][size_t(slot)];
                 const int previousType = type.load();
-                type.store(externalKnobFx.stepInsert(previousType, delta, opensampl_fx::padEffectCount));
-                const int selectedType = type.load();
+                const int selectedType = externalKnobFx.stepInsert(previousType, delta, opensampl_fx::padEffectCount);
+                if (opensampl_knob_fx::externalInsertType(selectedType) && selectedType != previousType)
+                    opensampl_knob_fx::ExternalFx::resetInsertParameters(eq6Params[size_t(pad)][size_t(slot)]);
+                type.store(selectedType);
                 insertPresetIndex[size_t(pad)][size_t(slot)].store(-1);
                 if (opensampl_fx::extendedPadEffect(selectedType)) {
                     const int effect = opensampl_fx::padArrangerEffect(selectedType);

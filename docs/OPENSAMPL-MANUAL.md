@@ -1376,6 +1376,14 @@ Press B3 and name the preset with the pad keypad, then press B3 again to save it
 
 Stop playback before recalling. Highlight a preset, push the encoder or press B2, then confirm with B2 to replace the selected channel’s eight slots. Channel faders, routing and automation stay with the project.
 
+### MPC Sample community effects
+
+Extract the entire effect bundle into `VST2 Plugins` at the root of the microSD card, with its `plugin.json` directly inside the bundle folder. Use the MPC Sample ARM64 build and keep the bundle’s resources together. SamplOS scans this folder when it starts. Try SampleMods’ **Knob FX** category for effects that ship MPC Sample builds.
+
+In Pad, Arranger Track or Master inserts, hold **SHIFT** and turn the encoder to find the effect after the built-ins. Push the encoder to edit it. The standard editor uses **K1–K3** for the effect’s first bank and **SHIFT + K1–K3** for the second. Use the **fader** for the insert’s wet/dry mix and **B3** for bypass. The Looper’s input and playback inserts offer the same editor. Projects and supported mixer presets keep the mapped insert settings.
+
+On the **KnobFX** page, turn the encoder to assign the effect to the selected performance knob. The knob blends the effect into Master using its factory settings. Record that blend into a KnobFX take the same way you record a built-in effect.
+
 ### Move, copy, or paste an insert
 Stop the transport and highlight a slot in the insert list. SHIFT + Minus moves it earlier and SHIFT + Plus moves it later. In Arranger Inserts, B2 enters Move mode. Turn the encoder to move the slot. Press B2, B1 or push the encoder to exit Move mode.
 

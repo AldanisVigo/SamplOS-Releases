@@ -54,6 +54,14 @@ build/rotary-backplate-art.h: docs/images/rotary-backplate.jpg
 	@mkdir -p $(@D)
 	python3 -c 'from pathlib import Path; import sys; data = Path(sys.argv[1]).read_bytes(); rows = (",".join(str(byte) for byte in data[i:i+24]) for i in range(0,len(data),24)); Path(sys.argv[2]).write_text("static constexpr unsigned char rotaryBackplateArt[] = {\n" + ",\n".join(rows) + "\n};\n")' $< $@
 
+# Runs the external effect host against the SDK Stereo Delay fixture.
+build/obj/tests/mpc_effect_smoke.o: tests/mpc_effect_smoke.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
+
+build/mpc-effect-smoke: build/obj/tests/mpc_effect_smoke.o build/obj/opensampl/external_knob_fx.o $(filter build/obj/juce_%,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
 # Exercises the original App against an SD directory supplied by the host.
 build/obj/desktop/native-session-smoke.o: desktop/native/native-session-smoke.cpp
 	@mkdir -p $(@D)

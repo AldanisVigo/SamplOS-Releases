@@ -86,7 +86,8 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             const int type = arrangerChannelFxType[32][slot].load(std::memory_order_relaxed);
             if (external::externalInsertType(type) &&
                 !arrangerChannelFxBypass[32][slot].load(std::memory_order_relaxed))
-                inserts[slot] = {type, arrangerChannelFxMix[32][slot].load(std::memory_order_relaxed)};
+                inserts[slot] = {type, arrangerChannelFxMix[32][slot].load(std::memory_order_relaxed),
+                                 external::ExternalFx::readInsertParameters(arrangerEq6Params[32][slot])};
         }
         return inserts;
     }();
@@ -322,8 +323,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
             state.amount = insertAmount[pad][fx].load(std::memory_order_relaxed);
             state.wet = insertMix[pad][fx].load(std::memory_order_relaxed);
             if (external::externalInsertType(state.type) && state.wet > 0.f) {
+                const auto parameters = external::ExternalFx::readInsertParameters(eq6Params[pad][fx]);
                 state.plugin = externalKnobFx.rackInsert(externalTracks.get(),
-                    external::ExternalFx::firstPad + pad, fx, state.type);
+                    external::ExternalFx::firstPad + pad, fx, state.type, &parameters);
                 if (state.plugin.process) externalPadMask[pad] |= uint8_t(1u << fx);
             }
             if (state.type >= 11 && state.type <= 17) {

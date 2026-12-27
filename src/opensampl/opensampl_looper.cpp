@@ -308,17 +308,19 @@ bool OpenSamplApp::looperSurface(const SurfaceEvent& event) {
         auto current = std::atomic_load(&rack);
         auto next = *current;
         auto& fx = next[size_t(looperSlot)];
+        bool mappedKnob = false;
         if (looperFxDetail && !event.syncing && opensampl_knob_fx::externalInsertType(fx.type)) {
             using ExternalFx = opensampl_knob_fx::ExternalFx;
             const size_t row = looperEditingInput ? ExternalFx::looperInput : ExternalFx::looperPlayback;
             if (externalKnobFx.handleEditorControl(fx.type, row, size_t(looperSlot),
                                                    event.input, shiftHeld.load())) return true;
+            mappedKnob = externalKnobFx.handleMappedKnob(fx.type, fx.eq, event.input, shiftHeld.load());
         }
         if (pressed && button(SurfaceButton::TopRight) && fx.type) fx.bypass = !fx.bypass;
         if (pressed && (button(SurfaceButton::WheelPush) || button(SurfaceButton::TopMiddle)) && fx.type)
             looperFxDetail = !looperFxDetail;
         if (looperFxDetail && opensampl_knob_fx::externalInsertType(fx.type)) {
-            if (control(SurfaceControl::K2) || control(SurfaceControl::Fader))
+            if (control(SurfaceControl::Fader) || (!mappedKnob && control(SurfaceControl::K2)))
                 fx.mix = float(event.input.value) / 127.f;
         } else if (looperFxDetail) {
             const int count = opensampl_fx::arrangerParameterCount(fx.type);
@@ -421,8 +423,13 @@ void OpenSamplApp::prepareLooperFx(float tempo, const opensampl_knob_fx::Externa
         for (size_t i = 0; i < rack->size(); ++i) {
             const auto& insert = (*rack)[i];
             loadInstrumentFxSlot(chain.slots[i], insert);
-            chain.setExternalInsert(i, externalKnobFx.rackInsert(plugins, row, i, insert.type));
-            if (opensampl_knob_fx::externalInsertType(insert.type)) chain.slots[i].type = opensampl_input_fx::Type::Off;
+            opensampl_input_fx::ExternalFrameInsert external;
+            if (opensampl_knob_fx::externalInsertType(insert.type)) {
+                const auto parameters = ExternalFx::readInsertParameters(insert.eq);
+                external = externalKnobFx.rackInsert(plugins, row, i, insert.type, &parameters);
+                chain.slots[i].type = opensampl_input_fx::Type::Off;
+            }
+            chain.setExternalInsert(i, external);
         }
         chain.setSidechainFrame(&arrangerSidechainFrame);
         chain.updateEqCoefficients(float(audio_rate));
@@ -634,7 +641,11 @@ void OpenSamplApp::drawLooper(juce::Graphics& g) {
         if (looperFxDetail && opensampl_knob_fx::externalInsertType(fx.type)) {
             label("B1 BACK", 12, 37, 296, 20, 10.f, accent);
             const auto name = externalKnobFx.insertName(fx.type);
-            if (!externalKnobFx.drawInsertPanel(g, fx.type, fx.mix, bpm.load(), fx.bypass, looperEditingInput ? opensampl_knob_fx::ExternalFx::looperInput : opensampl_knob_fx::ExternalFx::looperPlayback, size_t(looperSlot))) {
+            using ExternalFx = opensampl_knob_fx::ExternalFx;
+            const size_t row = looperEditingInput ? ExternalFx::looperInput : ExternalFx::looperPlayback;
+            if (!externalKnobFx.drawInsertPanel(g, fx.type, fx.mix, bpm.load(), fx.bypass, row, size_t(looperSlot)) &&
+                !externalKnobFx.drawMappedKnobs(g, fx.type, fx.mix, fx.bypass, shiftHeld.load(),
+                                                ExternalFx::readInsertParameters(fx.eq))) {
                 label(name, 22, 82, 270, 27, 16.f, ink);
                 label("K2 MIX  " + juce::String(juce::roundToInt(fx.mix * 100.f)) + "%", 22, 122, 270, 20, 13.f, accent);
                 label(fx.bypass ? "B3 ENABLE" : "B3 BYPASS", 22, 160, 270, 20, 10.f, muted);

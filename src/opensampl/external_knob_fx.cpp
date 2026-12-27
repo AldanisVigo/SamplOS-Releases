@@ -32,6 +32,17 @@ std::vector<uint8_t> copyChunk(AEffect* effect) {
     return {bytes, bytes + size};
 }
 
+// External inserts use the existing serialized per-slot EQ storage, which is
+// otherwise idle for their type. The marker distinguishes older project rows
+// that contain leftover EQ values from rows with explicit plugin settings.
+constexpr float mappedInsertMarker = .78125f;
+
+struct MappedKnob {
+    int index = -1;
+    juce::String label;
+    float initial = 0.f;
+};
+
 struct HostContext {
     int rate, blockSize;
     VstTimeInfo time {};
@@ -124,6 +135,8 @@ struct ExternalFx::Plugin {
         bool prepared = false;
         float wet = 0.f;
         std::vector<float> left, right;
+        std::array<float, 6> appliedParameters {};
+        bool parametersApplied = false;
 
         ~Instance() {
             if (!effect) return;
@@ -159,6 +172,22 @@ struct ExternalFx::Plugin {
             dispatch(effStartProcess);
             prepared = true;
             return true;
+        }
+
+        void applyParameters(const std::array<MappedKnob, 6>& mapping,
+                             const InsertParameters& parameters) noexcept {
+            if (!parameters.edited && !parametersApplied) return;
+            HostCall call(context);
+            for (size_t i = 0; i < mapping.size(); ++i) {
+                const auto& knob = mapping[i];
+                if (knob.index < 0) continue;
+                const float value = parameters.edited ? parameters.values[i] : knob.initial;
+                if ((!parametersApplied && value != knob.initial) ||
+                    (parametersApplied && value != appliedParameters[i]))
+                    effect->setParameter(effect, knob.index, value);
+                appliedParameters[i] = value;
+            }
+            parametersApplied = parameters.edited;
         }
 
         void render(float* dryL, float* dryR, int frames, float amount, float tempo, bool playing) noexcept {
@@ -208,6 +237,8 @@ struct ExternalFx::Plugin {
         juce::String name;
         std::array<float, instrumentParameters> values {};
     };
+    std::array<MappedKnob, 6> mapping {};
+    bool mappedControls = false;
     std::vector<juce::String> parameters;
     std::vector<InstrumentPreset> presets;
     juce::String name, shortName;
@@ -217,7 +248,7 @@ struct ExternalFx::Plugin {
     Entry entry = nullptr;
     const SamplOSEditorV1* editor = nullptr;
     const SamplOSPerformanceV1* performance = nullptr;
-    mutable std::array<Instance, knobCount + opensampl_input_fx::inputSlots> instances;
+    mutable std::array<Instance, knobCount> instances;
     mutable std::array<std::unique_ptr<InstrumentVoice>, 12> voices;
     mutable std::mutex editorMutex;
     mutable std::unique_ptr<InstrumentVoice> instrumentEditor;
@@ -273,9 +304,10 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
             manifest.getSize() > 65536) continue;
         const auto json = juce::JSON::parse(manifest);
         if (!json.isObject()) continue;
-        const auto kind = json.getProperty("kind", {}).toString();
-        const bool synth = kind == "instrument";
-        if (!synth && kind != "effect") continue;
+        const auto kind = json.getProperty("kind", "instrument").toString();
+        const auto isInstrument = json.getProperty("isInstrument", {});
+        const bool synth = isInstrument.isBool() ? bool(isInstrument) : kind.equalsIgnoreCase("instrument");
+        if (!isInstrument.isBool() && !synth && !kind.equalsIgnoreCase("effect")) continue;
         auto& catalog = synth ? instruments : plugins;
         if (catalog.size() >= (synth ? 16 : maxPlugins)) continue;
         const auto uidText = json.getProperty("uid", {}).toString().toStdString();
@@ -287,7 +319,9 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
         const int64_t id = externalBase + uid;
         if (synth ? findInstrument(uid) != nullptr : find(id) != nullptr) continue;
         const auto name = json.getProperty("name", {}).toString().trim();
-        const auto path = json.getProperty("file64", {}).toString();
+        const auto* properties = json.getDynamicObject();
+        const auto path = json.getProperty(properties->hasProperty("file64") || properties->hasProperty("file32")
+                                            ? "file64" : "file", {}).toString();
         if (name.isEmpty() || path.isEmpty() || juce::File::isAbsolutePath(path)) continue;
         const auto binary = folder.getChildFile(path);
         if (!binary.isAChildOf(folder) || !binary.existsAsFile()) continue;
@@ -371,6 +405,30 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
             continue;
         }
         plugin->panel = PluginInsertPanel::load(folder);
+        auto& probe = plugin->instances.front();
+        auto* effect = probe.effect;
+        if (!plugin->editor && !plugin->performance && !plugin->panel.background.isValid() &&
+            effect->getParameter && effect->setParameter) {
+            const auto primary = json.getProperty("knobs", {});
+            const auto shifted = json.getProperty("shiftKnobs", {});
+            const bool implicit = !properties->hasProperty("knobs") && !properties->hasProperty("shiftKnobs");
+            HostCall call(probe.context);
+            for (size_t i = 0; i < plugin->mapping.size(); ++i) {
+                const auto* bank = (i < 3 ? primary : shifted).getArray();
+                const int slot = int(i % 3);
+                const auto item = bank && slot < bank->size() ? (*bank)[slot] : juce::var{};
+                const auto parameter = item.getProperty("parameter", {});
+                const int index = implicit ? int(i) : parameter.isInt() ? int(parameter) : -1;
+                if (index < 0 || index >= effect->numParams) continue;
+                auto& knob = plugin->mapping[i];
+                knob.index = index;
+                knob.label = item.getProperty("label", {}).toString().trim().substring(0, 24);
+                if (knob.label.isEmpty()) knob.label = "Param " + juce::String(index + 1);
+                const float initial = effect->getParameter(effect, index);
+                knob.initial = std::isfinite(initial) ? std::clamp(initial, 0.f, 1.f) : 0.f;
+                plugin->mappedControls = true;
+            }
+        }
         std::fprintf(stderr, "SamplOS FX: loaded %s\n", name.toRawUTF8());
         plugins.push_back(std::move(plugin));
     }
@@ -540,9 +598,15 @@ bool ExternalFx::hasPerformanceRacks(const RackState* state) noexcept {
 }
 
 opensampl_input_fx::ExternalFrameInsert ExternalFx::rackInsert(
-    const RackState* state, size_t track, size_t slot, int type) const noexcept {
-    if (!state || !type || type != state->types[track][slot] || !state->instances[track][slot]) return {};
-    return {state->instances[track][slot].get(),
+    const RackState* state, size_t track, size_t slot, int type,
+    const InsertParameters* parameters) const noexcept {
+    if (!state || !type || track >= rackCount || slot >= opensampl_input_fx::inputSlots ||
+        type != state->types[track][slot] || !state->instances[track][slot]) return {};
+    auto* instance = state->instances[track][slot].get();
+    if (parameters)
+        if (const auto* plugin = find(externalBase + type); plugin && plugin->mappedControls)
+            instance->applyParameters(plugin->mapping, *parameters);
+    return {instance,
         [](void* context, float& left, float& right, float mix, float tempo, bool playing) noexcept {
             static_cast<Plugin::Instance*>(context)->render(&left, &right, 1, mix, tempo, playing);
         }};
@@ -569,12 +633,110 @@ juce::String ExternalFx::insertName(int type) const {
     return "Missing FX";
 }
 
+ExternalFx::InsertParameters ExternalFx::readInsertParameters(const InsertParameterStorage& storage) noexcept {
+    InsertParameters parameters;
+    parameters.edited = storage.back().load(std::memory_order_acquire) == mappedInsertMarker;
+    if (parameters.edited)
+        for (size_t i = 0; i < parameters.values.size(); ++i)
+            parameters.values[i] = storage[i].load(std::memory_order_relaxed);
+    return parameters;
+}
+
+ExternalFx::InsertParameters ExternalFx::readInsertParameters(const std::array<float, 20>& storage) noexcept {
+    InsertParameters parameters;
+    parameters.edited = storage.back() == mappedInsertMarker;
+    if (parameters.edited)
+        std::copy_n(storage.begin(), parameters.values.size(), parameters.values.begin());
+    return parameters;
+}
+
+void ExternalFx::resetInsertParameters(InsertParameterStorage& storage) noexcept {
+    storage.back().store(0.f, std::memory_order_release);
+}
+
+bool ExternalFx::handleMappedKnob(int type, InsertParameterStorage& storage,
+                                  const SurfaceInput& input, bool shift) const {
+    auto parameters = readInsertParameters(storage);
+    if (!editMappedKnob(type, parameters, input, shift)) return false;
+    if (parameters.edited) {
+        for (size_t i = 0; i < parameters.values.size(); ++i)
+            storage[i].store(parameters.values[i], std::memory_order_relaxed);
+        storage.back().store(mappedInsertMarker, std::memory_order_release);
+    }
+    return true;
+}
+
+bool ExternalFx::handleMappedKnob(int type, std::array<float, 20>& storage,
+                                  const SurfaceInput& input, bool shift) const {
+    auto parameters = readInsertParameters(storage);
+    if (!editMappedKnob(type, parameters, input, shift)) return false;
+    if (parameters.edited) {
+        std::copy(parameters.values.begin(), parameters.values.end(), storage.begin());
+        storage.back() = mappedInsertMarker;
+    }
+    return true;
+}
+
+bool ExternalFx::editMappedKnob(int type, InsertParameters& parameters,
+                                const SurfaceInput& input, bool shift) const {
+    const auto* plugin = find(externalBase + type);
+    if (!plugin || !plugin->mappedControls) return false;
+    constexpr std::array controls {SurfaceControl::K1, SurfaceControl::K2, SurfaceControl::K3};
+    for (size_t i = 0; i < controls.size(); ++i) {
+        if (!is_control(input, controls[i])) continue;
+        const int index = plugin->mapping[i + (shift ? 3 : 0)].index;
+        if (index < 0) return true;
+        const float value = std::clamp(int(input.value), 0, 127) / 127.f;
+        for (size_t j = 0; j < plugin->mapping.size(); ++j) {
+            const auto& knob = plugin->mapping[j];
+            if (knob.index == index) parameters.values[j] = value;
+            else if (!parameters.edited) parameters.values[j] = knob.initial;
+        }
+        parameters.edited = true;
+        return true;
+    }
+    return false;
+}
+
+bool ExternalFx::drawMappedKnobs(juce::Graphics& g, int type, float mix, bool bypassed, bool shift,
+                                  const InsertParameters& parameters) const {
+    const auto* plugin = find(externalBase + type);
+    if (!plugin || !plugin->mappedControls) return false;
+    juce::Graphics::ScopedSaveState state(g);
+    g.setColour(juce::Colour(0xff171d23));
+    g.fillRoundedRectangle(10.f, 73.f, 300.f, 130.f, 6.f);
+    const auto text = [&](const juce::String& value, int x, int y, int width, float size, juce::Colour colour,
+                          juce::Justification alignment = juce::Justification::centredLeft) {
+        g.setColour(colour);
+        g.setFont(juce::Font(juce::FontOptions(size, juce::Font::bold)));
+        g.drawFittedText(value, x, y, width, 18, alignment, 1);
+    };
+    const auto ink = juce::Colour(0xfff6ecd8), dim = juce::Colour(0xff9cacaf);
+    const auto accent = juce::Colour(0xfff4bf66);
+    text(plugin->name, 18, 88, 284, 16, ink);
+    for (size_t i = 0; i < 3; ++i) {
+        const size_t slot = i + (shift ? 3 : 0);
+        const auto& knob = plugin->mapping[slot];
+        const int x = 18 + 96 * int(i);
+        text("K" + juce::String(int(i + 1)) + "  " + (knob.index >= 0 ? knob.label : "-"),
+             x, 116, 89, 11, dim);
+        if (knob.index < 0) continue;
+        const float value = parameters.edited ? parameters.values[slot] : knob.initial;
+        text(juce::String(juce::roundToInt(value * 100.f)) + "%", x, 138, 89, 14, accent);
+    }
+    text("FADER MIX " + juce::String(juce::roundToInt(mix * 100.f)) + "%", 18, 170, 112, 10, ink);
+    if (std::any_of(plugin->mapping.begin() + 3, plugin->mapping.end(), [](const auto& knob) { return knob.index >= 0; }))
+        text("SHIFT BANK", 130, 170, 65, 10, shift ? accent : dim);
+    text(bypassed ? "B3 ENABLE" : "B3 BYPASS", 201, 170, 101, 10, ink, juce::Justification::centredRight);
+    return true;
+}
+
 bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, float tempo, bool bypassed,
                                  size_t rack, size_t slot, const SamplOSArrangementFrameV2* arrangement) const {
     const auto* plugin = find(externalBase + type);
     if (plugin && plugin->editor) {
         const auto state = rackState();
-        auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
+        auto* effect = editorEffect(state.get(), type, rack, slot);
         if (effect) {
             juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(0, 73, 320, 135);
@@ -592,14 +754,11 @@ bool ExternalFx::drawInsertPanel(juce::Graphics& g, int type, float mix, float t
     return plugin && plugin->panel.draw(g, mix, tempo, bypassed);
 }
 
-AEffect* ExternalFx::editorEffect(const Plugin& plugin, const RackState* state,
+AEffect* ExternalFx::editorEffect(const RackState* state,
                                   int type, size_t rack, size_t slot) {
     if (slot >= opensampl_input_fx::inputSlots) return nullptr;
-    if (rack == rackCount) {
-        if (!plugin.performance) return plugin.instances[knobCount + slot].effect;
-        rack = masterRack;
-    }
-    if (!state || state->types[rack][slot] != type) return nullptr;
+    if (rack == rackCount) rack = masterRack;
+    if (!state || rack >= rackCount || state->types[rack][slot] != type) return nullptr;
     const auto& instance = state->instances[rack][slot];
     return instance ? instance->effect : nullptr;
 }
@@ -618,7 +777,7 @@ bool ExternalFx::handleEditorControl(int type, size_t rack, size_t slot,
     if (!plugin || !plugin->editor || plugin->editor->size < sizeof(SamplOSEditorV1) ||
         !plugin->editor->control) return false;
     const auto state = rackState();
-    auto* effect = editorEffect(*plugin, state.get(), type, rack, slot);
+    auto* effect = editorEffect(state.get(), type, rack, slot);
     if (!effect) return false;
     const SamplOSControlEventV1 event {
         sizeof(SamplOSControlEventV1), control, shift, input.pressed, input.value / 127.f, input.delta
@@ -659,7 +818,7 @@ bool ExternalFx::handlePerformance(int type, size_t rack, size_t slot,
     const auto* plugin = find(externalBase + type);
     const auto state = rackState();
     auto* effect = plugin && plugin->performance
-        ? editorEffect(*plugin, state.get(), type, rack, slot) : nullptr;
+        ? editorEffect(state.get(), type, rack, slot) : nullptr;
     if (effect != performanceEffect) {
         clearPerformanceFocus();
         if (effect) {
@@ -892,19 +1051,16 @@ bool ExternalFx::active(const Inserts& inserts) const noexcept {
 
 void ExternalFx::process(const Inserts& inserts, float* left, float* right,
                          int frames, float tempo, bool playing) noexcept {
-    std::shared_ptr<const RackState> state;
+    const auto state = rackState();
+    if (!state) return;
     for (size_t i = 0; i < inserts.size(); ++i) {
-        if (!externalInsertType(inserts[i].type)) continue;
-        const auto* plugin = find(externalBase + inserts[i].type);
-        if (!plugin) continue;
-        if (!plugin->performance) {
-            plugin->instances[knobCount+i].render(left, right, frames, inserts[i].mix, tempo, playing);
-            continue;
+        const auto& insert = inserts[i];
+        const auto* plugin = find(externalBase + insert.type);
+        if (!plugin || state->types[masterRack][i] != insert.type) continue;
+        if (const auto& instance = state->instances[masterRack][i]) {
+            if (plugin->mappedControls) instance->applyParameters(plugin->mapping, insert.parameters);
+            instance->render(left, right, frames, insert.mix, tempo, playing);
         }
-        if (!state) state = rackState();
-        if (state && state->types[masterRack][i] == inserts[i].type)
-            if (const auto& instance = state->instances[masterRack][i])
-                instance->render(left, right, frames, inserts[i].mix, tempo, playing);
     }
 }
 

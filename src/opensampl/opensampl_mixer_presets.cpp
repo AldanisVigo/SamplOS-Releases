@@ -129,7 +129,7 @@ bool MixerPresetsController::recallMixerPreset() {
         };
         for (auto& slot : chain) {
             if (!(in >> slot.type >> slot.amount >> slot.mix >> slot.bypass) ||
-                slot.type < 0 || slot.type >= arrangerEffectCount ||
+                slot.type < 0 || (slot.type >= arrangerEffectCount && !externalInsertType(slot.type)) ||
                 !normalized(slot.amount) || !normalized(slot.mix) ||
                 (slot.bypass != 0 && slot.bypass != 1) ||
                 !read(slot.compressor) || !read(slot.eq) || !read(slot.time) ||
@@ -138,6 +138,9 @@ bool MixerPresetsController::recallMixerPreset() {
         if (in >> version) return false;
     }
     const size_t channel = impl->mixerPresetChannel == 32 ? 33 : opensampl_routing::fxIndex(impl->mixerPresetChannel);
+    if (channel > 32 && std::any_of(chain.begin(), chain.end(), [](const auto& insert) {
+        return externalInsertType(insert.type);
+    })) return false;
     for (size_t slot = 0; slot < chain.size(); ++slot)
         app.restoreArrangerInsert(channel, slot, chain[slot]);
     app.arrangerPresetTarget = -1;

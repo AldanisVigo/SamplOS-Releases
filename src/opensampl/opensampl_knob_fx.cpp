@@ -322,11 +322,9 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
     if (button(SurfaceButton::WheelPush)) { knobFxSelected = (knobFxSelected + 1) % kfx::knobCount; return true; }
     auto config = kfx::Setting::unpack(knobFxSettings[size_t(knobFxSelected)].load());
     if (!knobFxRecording) {
-        if (delta) {
-            const int current = config.effect < kfx::Count ? int(config.effect) : kfx::Off;
-            config.effect = (current + delta % kfx::Count + kfx::Count) % kfx::Count;
-        }
+        if (delta) config.effect = externalKnobFx.step(config.effect, delta);
         const bool external = config.effect >= kfx::externalBase;
+        if (external) config.target = kfx::master;
         if (!external && button(SurfaceButton::TopRight))
             config.target = config.target == kfx::master ? selectedPad.load() : kfx::master;
         if (event.pad >= 0 && event.pad < 16 && (event.midi.status & 0xf0) == 0x90 && event.midi.value) {
@@ -490,8 +488,10 @@ void OpenSamplApp::drawKnobFx(juce::Graphics& g) {
     const auto hint = knobFxFull ? juce::String("Take limit reached") :
         focusedEffect == kfx::Off && !knobFxRecording ?
             "K" + juce::String(knobFxSelected + 1) + " is Off   /   Turn encoder to assign an effect" :
-            juce::String("Move or Push to Select   Wheel Effect   SHIFT+Pad Route");
+            focusedEffect >= kfx::externalBase ? juce::String("Wheel Effect   Knob Mix   Master") :
+                juce::String("Move or Push to Select   Wheel Effect   SHIFT+Pad Route");
     label(hint, 17, 159, 286, 12, 9, dim, left);
-    label("B1 Back   B2 Edit   B3 Route", 17, 174, 154, 14, 9, ink, left);
+    label(focusedEffect >= kfx::externalBase ? "B1 Back   B2 Edit" : "B1 Back   B2 Edit   B3 Route",
+          17, 174, 154, 14, 9, ink, left);
     label("SEQ REC Take   STOP End", 170, 174, 133, 14, 9, red, juce::Justification::centredRight);
 }

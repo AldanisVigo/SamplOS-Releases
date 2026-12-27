@@ -79,7 +79,9 @@ bool OpenSamplApp::surfaceMixerNavigation(const SurfaceEvent& event) {
                     const auto rack = selected == 33 ? ExternalFx::rackCount : channel;
                     const bool shift = shiftHeld.load();
                     if (externalKnobFx.handlePerformance(type, rack, slot, event, shift) ||
-                        externalKnobFx.handleEditorControl(type, rack, slot, event.input, shift)) return true;
+                        externalKnobFx.handleEditorControl(type, rack, slot, event.input, shift) ||
+                        externalKnobFx.handleMappedKnob(type, arrangerEq6Params[channel][slot],
+                                                        event.input, shift)) return true;
                 }
             }
         } else if (!arrangerMixerOpen.load() && !instrumentInsertsVisible() &&
@@ -92,6 +94,10 @@ bool OpenSamplApp::surfaceMixerNavigation(const SurfaceEvent& event) {
                 const bool shift = shiftHeld.load();
                 if (externalKnobFx.handlePerformance(type, rack, slot, event, shift) ||
                     externalKnobFx.handleEditorControl(type, rack, slot, event.input, shift)) return true;
+                if (externalKnobFx.handleMappedKnob(type, eq6Params[pad][slot], event.input, shift)) {
+                    capturePadInserts(unsigned(pad));
+                    return true;
+                }
             }
         }
     }
@@ -228,7 +234,15 @@ bool OpenSamplApp::surfaceMixerNavigation(const SurfaceEvent& event) {
                         const int previous = type.load();
                         const int next = (ch < arrangerTrackCount || ch == 33) ? externalKnobFx.stepInsert(previous, event.input.delta) :
                             opensampl_fx::cycleArrangerEffect(previous, event.input.delta);
-                        if (opensampl_knob_fx::externalInsertType(next) && previous != next) mix.store(1.f);
+                        auto& controls = arrangerEq6Params[channel][slot];
+                        if (previous != next) {
+                            if (opensampl_knob_fx::ExternalFx::readInsertParameters(controls).edited)
+                                applyEq6Preset(controls, 0);
+                            if (opensampl_knob_fx::externalInsertType(next)) {
+                                mix.store(1.f);
+                                opensampl_knob_fx::ExternalFx::resetInsertParameters(controls);
+                            }
+                        }
                         auto& amount = ch == 32 ? arrangerInputFxAmount[slot] : arrangerChannelFxAmount[channel][slot];
                         initializeAdvancedInsert(previous, next, amount, mix,
                             arrangerAdvancedParams[ch == 32 ? 33 : channel][slot].data());
@@ -411,8 +425,8 @@ bool OpenSamplApp::surfaceMixerControls(const SurfaceEvent& event) {
                 const size_t ch = mixerInsertEditorIndex(channel);
                 const size_t fx = size_t(std::clamp((input ? arrangerInputFxSlot : arrangerChannelFxSlot).load(), 0, inputSlotCount - 1));
                 const int type = input ? arrangerInputFxType[fx].load() : arrangerChannelFxType[ch][fx].load();
-                const int index = std::clamp(arrangerFxParameter.load(), 0,
-                    opensampl_fx::arrangerParameterCount(type) - 1);
+                const int index = opensampl_fx::externalInsertType(type) ? 1 :
+                    std::clamp(arrangerFxParameter.load(), 0, opensampl_fx::arrangerParameterCount(type) - 1);
                 std::atomic<float>* target = nullptr;
                 if (type == 9 && index < 20)
                     target = &arrangerEq6Params[input ? 33 : ch][fx][size_t(index)];
@@ -623,10 +637,13 @@ bool OpenSamplApp::surfaceMixerControls(const SurfaceEvent& event) {
                 if (shiftHeld.load()) arrangerChannelFxAmount[ch][fx].store(float(event.input.value)/127.f);
                 else {
                     const int type = opensampl_fx::normalizeArrangerEffect(int(event.input.value) * opensampl_fx::arrangerEffectCount / 128);
-                    initializeAdvancedInsert(arrangerChannelFxType[ch][fx].load(), type, arrangerChannelFxAmount[ch][fx],
+                    const int previous = arrangerChannelFxType[ch][fx].load();
+                    if (previous != type && opensampl_knob_fx::ExternalFx::readInsertParameters(arrangerEq6Params[ch][fx]).edited)
+                        applyEq6Preset(arrangerEq6Params[ch][fx], 0);
+                    initializeAdvancedInsert(previous, type, arrangerChannelFxAmount[ch][fx],
                         arrangerChannelFxMix[ch][fx], arrangerAdvancedParams[ch][fx].data());
                     if (routing::isBus(channel) && channel >= routing::firstMixerBus + routing::subs &&
-                        arrangerChannelFxType[ch][fx].load() != type) arrangerChannelFxMix[ch][fx].store(1.f);
+                        previous != type) arrangerChannelFxMix[ch][fx].store(1.f);
                     selectArrangerInsert(arrangerChannelFxType[ch][fx], arrangerChannelFxBypass[ch][fx], arrangerChannelFxMix[ch][fx], type);
                 }
             }

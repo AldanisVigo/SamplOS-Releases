@@ -144,7 +144,10 @@ bool OpenSamplApp::drawMixerPage(const PageFrame& frame, const Slot& pageSlot) {
             const int raw = input ? arrangerInputFxType[fx].load() : arrangerChannelFxType[channel][fx].load();
             if ((selected < arrangerTrackCount || selected == 33) && opensampl_knob_fx::externalInsertType(raw)) {
                 const auto arrangement = performanceEditorFrame();
-                if (externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), arrangerChannelFxBypass[channel][fx].load(), selected == 33 ? opensampl_knob_fx::ExternalFx::rackCount : channel, fx, &arrangement)) {
+                const bool bypass = arrangerChannelFxBypass[channel][fx].load();
+                if (externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), bypass, selected == 33 ? opensampl_knob_fx::ExternalFx::rackCount : channel, fx, &arrangement) ||
+                    externalKnobFx.drawMappedKnobs(g, raw, mix, bypass, shiftHeld.load(),
+                        opensampl_knob_fx::ExternalFx::readInsertParameters(arrangerEq6Params[channel][fx]))) {
                     drawTransportStrip(g, frame.pg, 0, 2);
                     return true;
                 }
@@ -598,7 +601,9 @@ bool OpenSamplApp::drawMixerPage(const PageFrame& frame, const Slot& pageSlot) {
                 const float mix = insertMix[size_t(pad)][size_t(slotIndex)].load();
                 const bool bypass = !insertEnabled[size_t(pad)][size_t(slotIndex)].load();
                 const auto arrangement = performanceEditorFrame();
-                if (!externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), bypass, opensampl_knob_fx::ExternalFx::firstPad + size_t(pad), size_t(slotIndex), &arrangement)) {
+                if (!externalKnobFx.drawInsertPanel(g, raw, mix, bpm.load(), bypass, opensampl_knob_fx::ExternalFx::firstPad + size_t(pad), size_t(slotIndex), &arrangement) &&
+                    !externalKnobFx.drawMappedKnobs(g, raw, mix, bypass, shiftHeld.load(),
+                        opensampl_knob_fx::ExternalFx::readInsertParameters(eq6Params[size_t(pad)][size_t(slotIndex)]))) {
                     paint.text(name, 21, 98, 270, 24, 16, fg);
                     paint.text("K2 MIX  " + juce::String(juce::roundToInt(mix * 100.f)) + "%", 21, 134, 270, 18, 13, accent);
                     paint.text(bypass ? "B3 ENABLE" : "B3 BYPASS", 21, 177, 270, 18, 11, dim);
