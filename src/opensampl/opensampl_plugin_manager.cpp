@@ -12,8 +12,13 @@ bool entryId(const juce::String& id) {
 }
 
 void OpenSamplApp::loadPluginArtwork() {
-    if (pluginManagerArtworkUrls.isEmpty()) return;
-    const auto url = pluginManagerArtworkUrls[pluginManagerArtworkIndex];
+    if (pluginManagerArtworkUrls.isEmpty()) {
+        pluginManagerArtwork = {};
+        if (pluginManagerArtworkTask.valid()) pluginManagerArtworkCancel.store(true);
+        return;
+    }
+    const auto index = std::clamp(pluginManagerArtworkIndex, 0, pluginManagerArtworkUrls.size() - 1);
+    const auto url = pluginManagerArtworkUrls[index];
     if (pluginManagerArtworkTask.valid() && pluginManagerArtworkUrl == url) return;
     pluginManagerArtwork = {};
     const auto found = std::find_if(pluginManagerArtCache.begin(), pluginManagerArtCache.end(),
@@ -178,7 +183,8 @@ void OpenSamplApp::servicePluginManager() {
             pluginManagerArtCache.push_back({url, image});
         }
         const auto view = pluginManagerView;
-        const auto wanted = pluginManagerArtworkUrls[pluginManagerArtworkIndex];
+        const auto wanted = pluginManagerArtworkIndex >= 0 && pluginManagerArtworkIndex < pluginManagerArtworkUrls.size()
+            ? pluginManagerArtworkUrls[pluginManagerArtworkIndex] : juce::String();
         if (pluginManagerReleasePending) requestPluginReleases();
         else if (view != PluginManagerView::Catalog && view != PluginManagerView::Releases) {
             if (url == wanted && !cancelled) pluginManagerArtwork = image;
