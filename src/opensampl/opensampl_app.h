@@ -49,6 +49,7 @@
 #include "opensampl/opensampl_rolling.h"
 #include "opensampl/arranger_routing.h"
 #include "opensampl/playlist.h"
+#include "opensampl/opensampl_plugin_manager.h"
 #include "opensampl/external_knob_fx.h"
 #include "opensampl/arrangement_callback_bridge.h"
 #include <array>
@@ -1066,7 +1067,7 @@ private:
     static constexpr int settingsUsbOutputRow = 8, settingsAboutRow = 9, settingsStudioRow = 10;
     static constexpr int settingsTextSizeRow = 11, settingsUsbHostRow = 12, settingsVisibleRows = 6;
     static constexpr int settingsMidiClockRow = 13, settingsMidiOutRow = 14, settingsMidiChannelRow = 15, settingsLiveMidiRow = 16;
-    static constexpr int settingsMidiGroupRow = 17;
+    static constexpr int settingsMidiGroupRow = 17, settingsPluginManagerRow = 18;
     static constexpr std::array settingsMidiRows {settingsMidiClockRow, settingsMidiOutRow,
                                                   settingsMidiChannelRow, settingsLiveMidiRow};
     static constexpr int settingsMidiGroupIndex = 8;
@@ -1076,7 +1077,7 @@ private:
     // Direct USB controls stay out of the release menu until the hardware connection is verified.
     static constexpr std::array settingsRows {0, 1, 2, 3, settingsCardRow, settingsRemoteRow, settingsManualRow,
                                                settingsGenerateRow, settingsMidiGroupRow,
-                                               settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
+                                               settingsPluginManagerRow, settingsAboutRow, settingsStudioRow, settingsTextSizeRow};
     std::atomic<bool> largeDisplayText {true}, displayTextSaveRequested {false};
     juce::File displayTextPreference() const;
     void serviceDisplayTextPreference();
@@ -1125,6 +1126,18 @@ private:
     void resetMotherDucky();
     bool settingsSurface(const SurfaceEvent&);
     void drawSettings(juce::Graphics&);
+    bool pluginManagerSurface(const SurfaceEvent&);
+    void drawPluginManager(juce::Graphics&);
+    void servicePluginManager();
+    enum class PluginManagerRequest { None, Catalog, Packages, Install };
+    PluginManagerRequest pluginManagerRequest = PluginManagerRequest::None;
+    std::array<std::vector<opensampl_plugins::Entry>, 3> pluginManagerLists;
+    juce::StringArray pluginManagerPackages;
+    juce::String pluginManagerMessage;
+    int pluginManagerKind = 0, pluginManagerSelection = 0, pluginManagerPackage = 0;
+    bool pluginManagerOpen = false, pluginManagerDetail = false;
+    std::atomic<bool> pluginManagerCancel {false};
+    std::future<opensampl_plugins::Reply> pluginManagerTask;
     std::array<std::atomic<bool>*, 4> settingsValues();
     std::array<bool, 16> settingsPadConsumed {};
     bool lyricsSurface(const SurfaceEvent&);

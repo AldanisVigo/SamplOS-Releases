@@ -62,6 +62,14 @@ build/obj/tests/mpc_effect_smoke.o: tests/mpc_effect_smoke.cpp
 build/mpc-effect-smoke: build/obj/tests/mpc_effect_smoke.o build/obj/opensampl/external_knob_fx.o $(filter build/obj/juce_%,$(OBJECTS))
 	$(CXX) $^ $(LDLIBS) -o $@
 
+# Checks release installation without loading third-party DSP.
+build/obj/tests/mpc_plugin_install_smoke.o: tests/mpc_plugin_install_smoke.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
+
+build/mpc-plugin-install-smoke: build/obj/tests/mpc_plugin_install_smoke.o build/obj/opensampl/opensampl_plugin_transfer.o $(filter build/obj/juce_core%,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
 # Exercises the original App against an SD directory supplied by the host.
 build/obj/desktop/native-session-smoke.o: desktop/native/native-session-smoke.cpp
 	@mkdir -p $(@D)

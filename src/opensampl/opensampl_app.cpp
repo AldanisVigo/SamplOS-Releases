@@ -467,6 +467,7 @@ OpenSamplApp::OpenSamplApp(std::atomic<int>* startupProgress, juce::File root)
 }
 
 OpenSamplApp::~OpenSamplApp() {
+    pluginManagerCancel.store(true);
     browserSearchController.shutdown();
     sampleMatchController.shutdown();
     stopNetworkRemote();

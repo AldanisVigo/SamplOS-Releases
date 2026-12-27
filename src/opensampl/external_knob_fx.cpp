@@ -280,6 +280,7 @@ struct ExternalFx::InstrumentVoice : Plugin::Instance {
 
 struct ExternalFx::RackState {
     RackTypes types {};
+    const EffectCatalog* catalog = nullptr;
     bool hasPerformance = false;
     std::array<std::array<std::shared_ptr<Plugin::Instance>, opensampl_input_fx::inputSlots>, rackCount> instances;
 };
@@ -290,8 +291,19 @@ ExternalFx::~ExternalFx() = default;
 void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
     sampleRate = rate;
     blockSize = frames;
+    scanPlugins(storageRoot, true);
+}
+
+size_t ExternalFx::refreshEffects(const juce::File& storageRoot) {
+    return scanPlugins(storageRoot, false);
+}
+
+size_t ExternalFx::scanPlugins(const juce::File& storageRoot, bool includeInstruments) {
     const auto root = storageRoot.getChildFile("VST2 Plugins");
-    if (!root.isDirectory() || root.isSymbolicLink()) return;
+    if (!root.isDirectory() || root.isSymbolicLink()) return 0;
+    const auto previousCount = ownedEffects.size();
+    const auto rate = sampleRate;
+    const auto frames = blockSize;
     auto folders = root.findChildFiles(juce::File::findDirectories, false);
     std::sort(folders.begin(), folders.end(), [](const auto& a, const auto& b) {
         return a.getFileName() < b.getFileName();
@@ -308,7 +320,8 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
         const auto isInstrument = json.getProperty("isInstrument", {});
         const bool synth = isInstrument.isBool() ? bool(isInstrument) : kind.equalsIgnoreCase("instrument");
         if (!isInstrument.isBool() && !synth && !kind.equalsIgnoreCase("effect")) continue;
-        auto& catalog = synth ? instruments : plugins;
+        if (synth && !includeInstruments) continue;
+        auto& catalog = synth ? instruments : ownedEffects;
         if (catalog.size() >= (synth ? 16 : maxPlugins)) continue;
         const auto uidText = json.getProperty("uid", {}).toString().toStdString();
         if (uidText.size() != 4 || !std::all_of(uidText.begin(), uidText.end(), [](unsigned char ch) {
@@ -317,7 +330,9 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
         uint32_t uid = 0;
         for (unsigned char ch : uidText) uid = (uid << 8) | ch;
         const int64_t id = externalBase + uid;
-        if (synth ? findInstrument(uid) != nullptr : find(id) != nullptr) continue;
+        if (std::any_of(catalog.begin(), catalog.end(), [id](const auto& plugin) {
+            return plugin->id == id;
+        })) continue;
         const auto name = json.getProperty("name", {}).toString().trim();
         const auto* properties = json.getDynamicObject();
         const auto path = json.getProperty(properties->hasProperty("file64") || properties->hasProperty("file32")
@@ -430,23 +445,37 @@ void ExternalFx::scan(const juce::File& storageRoot, int rate, int frames) {
             }
         }
         std::fprintf(stderr, "SamplOS FX: loaded %s\n", name.toRawUTF8());
-        plugins.push_back(std::move(plugin));
+        catalog.push_back(std::move(plugin));
     }
     const auto byName = [](const auto& a, const auto& b) {
         return a->name.compareIgnoreCase(b->name) < 0;
     };
-    std::stable_sort(plugins.begin(), plugins.end(), byName);
-    std::stable_sort(instruments.begin(), instruments.end(), byName);
+    if (includeInstruments) std::stable_sort(instruments.begin(), instruments.end(), byName);
+    if (ownedEffects.size() != previousCount) {
+        auto next = std::make_unique<EffectCatalog>();
+        next->reserve(ownedEffects.size());
+        for (const auto& plugin : ownedEffects) next->push_back(plugin.get());
+        std::stable_sort(next->begin(), next->end(), byName);
+        const auto* view = next.get();
+        effectViews.push_back(std::move(next));
+        publishedEffects.store(view, std::memory_order_release);
+    }
+    return ownedEffects.size() - previousCount;
+}
+
+const ExternalFx::EffectCatalog& ExternalFx::effects() const noexcept {
+    return *publishedEffects.load(std::memory_order_acquire);
 }
 
 const ExternalFx::Plugin* ExternalFx::find(int64_t effect) const noexcept {
     if (effect < externalBase) return nullptr;
-    for (const auto& plugin : plugins)
-        if (plugin->id == effect) return plugin.get();
+    for (const auto* plugin : effects())
+        if (plugin->id == effect) return plugin;
     return nullptr;
 }
 
 int64_t ExternalFx::step(int64_t effect, int delta) const {
+    const auto& plugins = effects();
     const int count = Count + int(plugins.size());
     int index = effect < Count ? int(effect) : Off;
     for (size_t i = 0; i < plugins.size(); ++i)
@@ -483,10 +512,12 @@ void ExternalFx::prepareRacks(const RackTypes& types, unsigned stopGeneration) {
     const auto previous = std::atomic_load(&publishedRacks);
     std::lock_guard<std::mutex> chunkLock(chunkMutex);
     const bool reset = preparedStopGeneration != stopGeneration || replaceChunks;
-    if (previous && previous->types == types && !reset) return;
+    const auto* catalog = &effects();
+    if (previous && previous->types == types && previous->catalog == catalog && !reset) return;
     preparedStopGeneration = stopGeneration;
     auto next = std::make_shared<RackState>();
     next->types = types;
+    next->catalog = catalog;
     for (size_t track = 0; track < types.size(); ++track)
         for (size_t slot = 0; slot < types[track].size(); ++slot) {
             const int type = types[track][slot];
@@ -613,6 +644,7 @@ opensampl_input_fx::ExternalFrameInsert ExternalFx::rackInsert(
 }
 
 int ExternalFx::stepInsert(int type, int delta, int builtIns) const {
+    const auto& plugins = effects();
     const int count = builtIns + int(plugins.size());
     int index = externalInsertType(type) ? 0 : std::clamp(type, 0, builtIns - 1);
     if (externalInsertType(type))
@@ -623,6 +655,7 @@ int ExternalFx::stepInsert(int type, int delta, int builtIns) const {
 }
 
 int ExternalFx::insertAtPosition(int position) const {
+    const auto& plugins = effects();
     constexpr int builtIns = opensampl_fx::arrangerEffectCount;
     const int index = std::clamp(position, 0, 127) * (builtIns + int(plugins.size()) - 1) / 127;
     return index < builtIns ? index : int(plugins[size_t(index - builtIns)]->id - externalBase);

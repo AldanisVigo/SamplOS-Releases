@@ -29,6 +29,7 @@ void OpenSamplApp::service(Hardware& hardware) {
         EditHistoryScope history(*this);
         serviceHeldPadErase();
     }
+    servicePluginManager();
     serviceUsbMouse();
     serviceUsbHost();
     serviceProjectRecovery();

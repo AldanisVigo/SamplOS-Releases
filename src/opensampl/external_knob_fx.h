@@ -28,8 +28,9 @@ public:
     ExternalFx();
     ~ExternalFx();
 
-    // The catalog is fixed at startup. Track instances are prepared on the service thread.
+    // Instruments are loaded at startup. New effects can be published by the service thread.
     void scan(const juce::File& storageRoot, int sampleRate, int blockSize);
+    size_t refreshEffects(const juce::File& storageRoot);
     int64_t step(int64_t effect, int delta) const;
     juce::String name(int64_t effect) const;
 
@@ -127,11 +128,19 @@ public:
 
 private:
     struct Plugin;
+    using EffectCatalog = std::vector<const Plugin*>;
+    size_t scanPlugins(const juce::File& storageRoot, bool includeInstruments);
+    const EffectCatalog& effects() const noexcept;
     bool editMappedKnob(int type, InsertParameters&, const SurfaceInput&, bool shift) const;
     const Plugin* find(int64_t effect) const noexcept;
     static AEffect* editorEffect(const RackState*, int type, size_t rack, size_t slot);
     const Plugin* findInstrument(uint32_t uid) const noexcept;
-    std::vector<std::unique_ptr<Plugin>> plugins, instruments;
+    std::vector<std::unique_ptr<Plugin>> ownedEffects, instruments;
+    // Hold every published view until the host stops. A view is published only
+    // when new effects are added, so the number of views is bounded by the catalog cap.
+    const EffectCatalog emptyEffects;
+    std::atomic<const EffectCatalog*> publishedEffects {&emptyEffects};
+    std::vector<std::unique_ptr<const EffectCatalog>> effectViews;
     std::shared_ptr<const RackState> publishedRacks;
     std::vector<std::shared_ptr<const RackState>> retiredRacks;
     std::mutex chunkMutex;

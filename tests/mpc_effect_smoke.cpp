@@ -29,9 +29,23 @@ float dryLevel(Process process) {
 
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
+    const juce::File card(argv[1]);
+    const auto source = card.getChildFile("VST2 Plugins");
+    const juce::TemporaryFile refreshedCard;
+    const auto root = refreshedCard.getFile();
+    require(root.createDirectory().wasOk(), "Could not create a card fixture");
     Host host;
-    host.scan(juce::File(argv[1]), 48000, frames);
+    host.scan(root, 48000, frames);
     const auto id = fx::externalBase + uid;
+    Host::RackTypes existingTypes {};
+    existingTypes[0][0] = uid;
+    host.prepareRacks(existingTypes, 0);
+    require(!host.rackInsert(host.rackState().get(), 0, 0, uid).process, "Empty card unexpectedly loaded the effect");
+    require(source.copyDirectoryTo(root.getChildFile("VST2 Plugins")), "Could not copy the SDK fixture");
+    require(host.refreshEffects(root) == 1, "Catalog refresh did not discover the new effect");
+    require(host.refreshEffects(root) == 0, "A second refresh reopened the same effect");
+    host.prepareRacks(existingTypes, 0);
+    require(host.rackInsert(host.rackState().get(), 0, 0, uid).process, "Existing insert did not resolve after catalog refresh");
     require(host.step(fx::Count - 1, 1) == id && host.step(id, 1) == fx::Off,
             "Stereo Delay is missing from KnobFX");
     require(host.stepInsert(opensampl_fx::arrangerEffectCount - 1, 1) == uid,
@@ -88,5 +102,6 @@ int main(int argc, char** argv) {
     require(wet > .60f && wet < .70f, "KnobFX full mix did not render the factory delay");
     Host::resetInsertParameters(stored);
     require(!Host::readInsertParameters(stored).edited, "Replacement insert inherited the old settings");
-    std::puts("SDK Stereo Delay passed catalog, six-knob mapping, track/pad/master DSP, rack rebuild and KnobFX mix checks");
+    require(root.deleteRecursively(), "Could not remove the temporary card fixture");
+    std::puts("SDK Stereo Delay passed catalog refresh, catalog, six-knob mapping, track/pad/master DSP, rack rebuild and KnobFX mix checks");
 }

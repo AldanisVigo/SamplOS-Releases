@@ -51,6 +51,7 @@ int OpenSamplApp::settingsFirstRow() const {
 
 bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
     if (usbHostSurface(event)) return true;
+    if (pluginManagerOpen) return pluginManagerSurface(event);
     constexpr int shortcutPad = 7;
     const auto kind = event.midi.status & 0xf0;
     const bool padDown = kind == 0x90 && event.midi.value > 0;
@@ -186,6 +187,11 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
                 midiOutChannel.store(shiftHeld.load() ? (channel + 14) % 16 + 1 : channel % 16 + 1,
                                      std::memory_order_release);
                 settingsDisplayRefresh.store(true);
+            } else if (row == settingsPluginManagerRow) {
+                pluginManagerOpen = true;
+                pluginManagerDetail = false;
+                pluginManagerMessage.clear();
+                settingsDisplayRefresh.store(true);
             } else if (row == settingsManualRow) openManual();
             else if (row == settingsAboutRow) openAbout();
             else if (row == settingsTextSizeRow) {
@@ -210,6 +216,10 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
     return true;
 }
 void OpenSamplApp::drawSettings(juce::Graphics& g) {
+    if (pluginManagerOpen) {
+        drawPluginManager(g);
+        return;
+    }
     if (usbHostDialog) {
         drawUsbHost(g);
         return;
@@ -316,6 +326,10 @@ void OpenSamplApp::drawSettings(juce::Graphics& g) {
         } else if (i == settingsGenerateRow) {
             text("Generate Sample", 22, y + 1, 220, 15, 14, selected ? accent : ink);
             text("Create an offline one-shot for the selected pad", 22, y + 15, 225, 11, 9, muted);
+            text("OPEN", 255, y + 1, 42, 24, 10, accent, juce::Justification::centred);
+        } else if (i == settingsPluginManagerRow) {
+            text("Plugin Manager", 22, y + 1, 220, 15, 14, selected ? accent : ink);
+            text("Browse Sample Mods and install over USB", 22, y + 15, 225, 11, 9, muted);
             text("OPEN", 255, y + 1, 42, 24, 10, accent, juce::Justification::centred);
         } else if (i == settingsManualRow) {
             text("User Manual", 22, y + 1, 220, 15, 14, selected ? accent : ink);
