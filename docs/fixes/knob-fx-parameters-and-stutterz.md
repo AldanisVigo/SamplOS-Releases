@@ -13,3 +13,11 @@ The USB-connected MPC reported Stutterz 0.2.0. An isolated ARM VST2 test used th
 A second report described the stutter becoming hard to hear while the sequence kept playing. SamplOS remained active with no new crash or audio XRUN. The project's Stutterz settings had Size at 100%, Error at zero, and Sustain at Forever. The installed effect still produced wet audio after four dry-to-wet sweeps. With tempo sync on, maximum Size selects a whole bar. That setting can make Stutterz sound like continued playback of the sequence.
 
 For a steady short repeat, open **B2 Params** and turn **K1 Size** fully left with Shift released. Keep **Shift + K1 Sustain** fully right if the capture should stay active. At 90 BPM and with sync on, minimum Size is a sixteenth note, approximately 167 ms. The same project and installed plugin produced a steady sixteenth-note repeat through four dry-to-wet sweeps in an isolated renderer on the MPC, with all other saved plugin settings preserved. An isolated single-hit test also confirmed that changing Sustain to Forever after the hit does not extend that already-recorded voice. Use a fresh onset after changing Sustain.
+
+## Silence at 100% plugin Mix
+
+Stutterz at 100% internal Mix emits silence while it waits for an onset or after the captured voices expire. With Live Mix also at 100%, that silence replaced the whole master signal. The effect could still be processing normally.
+
+For Stutterz in Knob FX, the host now fades back towards the dry signal when the plugin's Mix is fully wet and it has no audible output. It crossfades to the plugin when output resumes and allows a 50 ms gap before falling back from an active capture. This leaves short breaks in the effect and applies only to the fully wet Stutterz Knob FX assignment.
+
+The Stutterz smoke test first reproduced the mute with the installed 0.2.0 binary. With the host change, a quiet continuous input passed dry before the first onset and again after a short capture expired. The test verified that the capture played between those gaps, and retained the five dry-to-wet tests. The updated test passed in the ARM container and directly on the MPC.

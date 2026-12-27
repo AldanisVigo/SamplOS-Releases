@@ -66,9 +66,35 @@ void verifyStutterz(const juce::File& card) {
         }
         require(output > 1.0, "Stutterz missed a transient while the performance mix was dry");
     }
+    // The second instance starts without a capture. A quiet sustained input is
+    // audible on its own but stays below Stutterz's onset threshold.
+    settings[0] = {};
+    settings[1] = {id, fx::master, 127};
+    auto shortCapture = edits;
+    shortCapture.values[3] = 0.f;
+    parameters[1].store(id, shortCapture);
+    double beforeCaptureError = 0.0, afterCaptureError = 0.0;
+    float capturePeak = 0.f;
+    for (int block = 0; block < 520; ++block) {
+        const bool burst = block >= 200 && block < 220;
+        std::array<float, frames> left, right;
+        for (int frame = 0; frame < frames; ++frame)
+            left[frame] = right[frame] = (burst ? .45f : .002f) * std::sin((block * frames + frame) * .081f);
+        const auto input = left;
+        host.process(settings, parameters, left.data(), right.data(), frames, 120.f, false);
+        for (int frame = 0; frame < frames; ++frame) {
+            if (block >= 100 && block < 195) beforeCaptureError += std::abs(left[frame] - input[frame]);
+            if (block >= 226 && block < 245) capturePeak = std::max(capturePeak, std::abs(left[frame]));
+            if (block >= 460) afterCaptureError += std::abs(left[frame] - input[frame]);
+        }
+    }
+    require(beforeCaptureError < .01, "Stutterz at full wet muted input while waiting for an onset");
+    require(capturePeak > .05f, "The dry fallback masked Stutterz once the capture was available");
+    require(afterCaptureError < .01, "Stutterz at full wet muted input after the capture expired");
+
     parameters[0].store(id, {});
     require(!parameters[0].read(id).edited, "Restoring defaults retained edited parameters");
-    std::puts("Stutterz passed both parameter banks and five consecutive dry-to-wet captures");
+    std::puts("Stutterz passed both parameter banks and five dry-to-wet captures, and full-mix capture gaps");
 }
 
 int main(int argc, char** argv) {

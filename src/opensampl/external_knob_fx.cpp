@@ -37,6 +37,8 @@ std::vector<uint8_t> copyChunk(AEffect* effect) {
 // otherwise idle for their type. The marker distinguishes older project rows
 // that contain leftover EQ values from rows with explicit plugin settings.
 constexpr float mappedInsertMarker = .78125f;
+constexpr int64_t stutterzId = externalBase + 0x5374747a; // 'Sttz'
+constexpr int stutterzMixParameter = 5;
 
 struct MappedKnob {
     int index = -1;
@@ -131,10 +133,15 @@ struct StagedBundle {
 struct ExternalFx::Plugin {
     using Entry = AEffect* (*)(audioMasterCallback);
     struct Instance {
+        enum class MixMode { Insert, Knob, StutterzFullWet };
+
         AEffect* effect = nullptr;
         HostContext context {};
         bool prepared = false;
         float wet = 0.f;
+        float captureFade = 0.f;
+        int quietCaptureFrames = 0;
+        bool captureAudible = false;
         std::vector<float> left, right;
         std::array<float, 6> appliedParameters {};
         bool parametersApplied = false;
@@ -192,9 +199,9 @@ struct ExternalFx::Plugin {
         }
 
         void render(float* dryL, float* dryR, int frames, float amount, float tempo, bool playing,
-                    bool keepListening = false) noexcept {
+                    MixMode mode = MixMode::Insert) noexcept {
             const bool fullyDry = amount == 0.f && wet == 0.f;
-            if (frames <= 0 || frames > context.blockSize || (fullyDry && !keepListening)) return;
+            if (frames <= 0 || frames > context.blockSize || (fullyDry && mode == MixMode::Insert)) return;
             std::copy_n(dryL, frames, left.data());
             std::copy_n(dryR, frames, right.data());
             float* audio[] {left.data(), right.data()};
@@ -221,16 +228,44 @@ struct ExternalFx::Plugin {
                 context.rendering = false;
             }
             context.time.samplePos += frames;
-            if (fullyDry) return;
+
+            const bool protectCapture = mode == MixMode::StutterzFullWet;
+            if (protectCapture) {
+                const auto audible = [frames](const auto& channel) {
+                    return std::any_of(channel.begin(), channel.begin() + frames, [](float sample) {
+                        return std::isfinite(sample) && std::abs(sample) > 1.e-5f;
+                    });
+                };
+                // Keep short breaks in the stutter. Return to dry if the
+                // plugin keeps returning silence while it waits for a capture.
+                if (audible(left) || (effect->numOutputs == 2 && audible(right))) {
+                    captureAudible = true;
+                    quietCaptureFrames = 0;
+                } else if (captureAudible) {
+                    quietCaptureFrames += frames;
+                    if (quietCaptureFrames >= context.rate / 20) captureAudible = false;
+                }
+            } else {
+                captureAudible = false;
+                quietCaptureFrames = 0;
+                captureFade = 0.f;
+            }
+            const float captureTarget = captureAudible ? 1.f : 0.f;
+            if (fullyDry) {
+                captureFade = captureTarget;
+                return;
+            }
 
             const float slew = 200.f / float(context.rate);
             for (int frame = 0; frame < frames; ++frame) {
                 wet += (amount - wet) * slew;
+                if (protectCapture) captureFade += (captureTarget - captureFade) * slew;
+                const float mix = protectCapture ? wet * captureFade : wet;
                 const float l = left[size_t(frame)];
                 const float r = (effect->numOutputs == 1 ? left : right)[size_t(frame)];
                 if (std::isfinite(l) && std::isfinite(r)) {
-                    dryL[frame] += (std::clamp(l, -8.f, 8.f) - dryL[frame]) * wet;
-                    dryR[frame] += (std::clamp(r, -8.f, 8.f) - dryR[frame]) * wet;
+                    dryL[frame] += (std::clamp(l, -8.f, 8.f) - dryL[frame]) * mix;
+                    dryR[frame] += (std::clamp(r, -8.f, 8.f) - dryR[frame]) * mix;
                 }
             }
             if (amount == 0.f && wet < 0.0001f) wet = 0.f;
@@ -244,6 +279,7 @@ struct ExternalFx::Plugin {
     };
     std::array<MappedKnob, 6> mapping {};
     bool mappedControls = false;
+    int stutterzMixSlot = -1;
 
     bool usesMappedInsertControls() const noexcept {
         return mappedControls && !editor && !performance && !panel.background.isValid();
@@ -456,6 +492,8 @@ size_t ExternalFx::scanPlugins(const juce::File& storageRoot, bool includeInstru
                 const float initial = effect->getParameter(effect, index);
                 knob.initial = std::isfinite(initial) ? std::clamp(initial, 0.f, 1.f) : 0.f;
                 plugin->mappedControls = true;
+                if (id == stutterzId && index == stutterzMixParameter)
+                    plugin->stutterzMixSlot = int(i);
             }
         }
         std::fprintf(stderr, "SamplOS FX: loaded %s\n", name.toRawUTF8());
@@ -519,10 +557,18 @@ void ExternalFx::process(const std::array<Setting, knobCount>& settings,
         const auto* plugin = find(settings[i].effect);
         if (!plugin) continue;
         auto& instance = plugin->instances[i];
-        if (plugin->mappedControls)
-            instance.applyParameters(plugin->mapping, storage[i].read(settings[i].effect));
+        auto mode = Plugin::Instance::MixMode::Knob;
+        if (plugin->mappedControls) {
+            const auto parameters = storage[i].read(settings[i].effect);
+            instance.applyParameters(plugin->mapping, parameters);
+            if (plugin->stutterzMixSlot >= 0) {
+                const auto slot = size_t(plugin->stutterzMixSlot);
+                const float mix = parameters.edited ? parameters.values[slot] : plugin->mapping[slot].initial;
+                if (mix >= 1.f) mode = Plugin::Instance::MixMode::StutterzFullWet;
+            }
+        }
         // Capture and onset detection need to keep receiving input while the mix is dry.
-        instance.render(left, right, frames, settings[i].amount / 127.f, tempo, playing, true);
+        instance.render(left, right, frames, settings[i].amount / 127.f, tempo, playing, mode);
     }
 }
 
