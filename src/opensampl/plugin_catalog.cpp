@@ -104,9 +104,13 @@ juce::Array<juce::var> catalogEntries(const juce::var& feed) {
         row->setProperty("name", name.substring(0, 100));
         row->setProperty("kind", effect ? "effect" : instrument ? "instrument" : "plugin");
         row->setProperty("maker", value(item, "author").substring(0, 85));
-        row->setProperty("description", value(item, "description").substring(0, 240));
+        row->setProperty("description", value(item, "description").substring(0, 450));
         row->setProperty("version", release.getProperty("label", item.getProperty("version", {})).toString().substring(0, 50));
         row->setProperty("hosts", hosts.joinIntoString(", ").substring(0, 100));
+        for (const auto* key : {"thumbs", "screenshots", "tags"})
+            row->setProperty(key, item.getProperty(key, {}));
+        for (const auto* key : {"firmware_label", "license", "price"})
+            row->setProperty(key, value(item, key).substring(0, 45));
         row->setProperty("canInstall", (effect || (instrument && compatibleHost(item))) && value(item, "price") != "paid");
         row->setProperty("downloads", item.getProperty("downloads", {}));
         row->setProperty("repo", item.getProperty("repo", {}));

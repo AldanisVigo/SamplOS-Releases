@@ -93,6 +93,14 @@ build/obj/tests/mpc_plugin_network_smoke.o: tests/mpc_plugin_network_smoke.cpp
 build/mpc-plugin-network-smoke: build/obj/tests/mpc_plugin_network_smoke.o build/obj/opensampl/plugin_catalog.o build/obj/opensampl/plugin_http.o build/obj/opensampl/usb_internet.o $(filter build/obj/juce_core%,$(OBJECTS))
 	$(CXX) $^ $(LDLIBS) -o $@
 
+# Verifies the Sample Mods thumbnail and full-image preview path.
+build/obj/tests/mpc_plugin_artwork_smoke.o: tests/mpc_plugin_artwork_smoke.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
+
+build/mpc-plugin-artwork-smoke: build/obj/tests/mpc_plugin_artwork_smoke.o build/obj/opensampl/plugin_artwork.o build/obj/opensampl/plugin_http.o build/obj/opensampl/usb_internet.o $(filter build/obj/juce_%,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
 # Exercises the original App against an SD directory supplied by the host.
 build/obj/desktop/native-session-smoke.o: desktop/native/native-session-smoke.cpp
 	@mkdir -p $(@D)

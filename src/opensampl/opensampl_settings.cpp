@@ -189,7 +189,7 @@ bool OpenSamplApp::settingsSurface(const SurfaceEvent& event) {
                 settingsDisplayRefresh.store(true);
             } else if (row == settingsPluginManagerRow) {
                 pluginManagerOpen = true;
-                pluginManagerDetail = false;
+                pluginManagerView = PluginManagerView::Catalog;
                 pluginManagerMessage.clear();
                 settingsDisplayRefresh.store(true);
             } else if (row == settingsManualRow) openManual();
