@@ -136,9 +136,12 @@ int main() {
     button(SurfaceButton::Shift, false);
     check(app->arrangerMultiCopyOpen, "enter Multi Select from the surface");
     press(SurfaceButton::Mute);
+    press(SurfaceButton::Erase);
+    press(SurfaceButton::Plus);
     knob(SurfaceControl::K1, 127);
-    check(!app->arrangerMuted[0].load() && app->playlist.find(patternId)->fadeIn == 0,
-          "an empty selection leaves clips and tracks alone");
+    check(!app->arrangerMuted[0].load() && app->playlist.find(patternId) &&
+          app->playlist.find(patternId)->fadeIn == 0 && app->playlist.find(patternId)->position == 12 * bar,
+          "an empty selection leaves the clip under the cursor and its track alone");
     press(SurfaceButton::WheelPush);
     button(SurfaceButton::Shift, true);
     turn(1);
@@ -192,6 +195,54 @@ int main() {
     press(SurfaceButton::Mute);
     check(!app->playlist.find(patternId)->muted && !app->playlist.find(audioId)->muted,
           "redo mute, then unmute the entire group");
+
+    app->midiEditor.quantizeTicks = 32; // 1/8 note, or 512 playlist ticks.
+    const auto patternStart = app->playlist.find(patternId)->position;
+    const auto audioStart = app->playlist.find(audioId)->position;
+    const auto parentStart = app->playlist.find(parent)->position;
+    press(SurfaceButton::Plus);
+    check(app->playlist.find(patternId)->position == patternStart + 512 &&
+          app->playlist.find(audioId)->position == audioStart + 512 &&
+          app->playlist.find(patternId)->track == 0 && app->playlist.find(audioId)->track == 1 &&
+          app->playlist.find(parent)->position == parentStart,
+          "nudge only the group right by the normal editing step");
+    press(SurfaceButton::Minus);
+    check(app->playlist.find(patternId)->position == patternStart &&
+          app->playlist.find(audioId)->position == audioStart, "nudge the whole group left by the same step");
+
+    check(app->playlist.move(patternId, 64, 0) && app->playlist.move(audioId, bar + 64, 1),
+          "place the selection by the left edge");
+    app->publishPlaylist();
+    press(SurfaceButton::Minus);
+    press(SurfaceButton::Minus);
+    check(app->playlist.find(patternId)->position == 0 && app->playlist.find(audioId)->position == bar,
+          "stop the whole group at the left edge while preserving spacing");
+    const auto lastTick = 256 * bar - 1;
+    check(app->playlist.move(patternId, lastTick - bar - 64, 0) &&
+          app->playlist.move(audioId, lastTick - 64, 1), "place the selection by the right edge");
+    app->publishPlaylist();
+    press(SurfaceButton::Plus);
+    press(SurfaceButton::Plus);
+    check(app->playlist.find(patternId)->position == lastTick - bar &&
+          app->playlist.find(audioId)->position == lastTick,
+          "stop the whole group at the same right limit as a single clip");
+
+    const auto automationCount = app->insertAutomationClips.size();
+    press(SurfaceButton::Erase);
+    check(!app->playlist.find(patternId) && !app->playlist.find(audioId) &&
+          app->playlist.find(parent) && app->insertAutomationClips.size() == automationCount &&
+          app->arrangerMultiCopyOpen && app->arrangerMultiCopyClips.empty(),
+          "erase the selected clips in place and leave other clips and automation alone");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::Minus);
+    button(SurfaceButton::Shift, false);
+    check(app->playlist.find(patternId) && app->playlist.find(audioId),
+          "one undo restores both erased clips");
+    button(SurfaceButton::Shift, true);
+    press(SurfaceButton::Plus);
+    button(SurfaceButton::Shift, false);
+    check(!app->playlist.find(patternId) && !app->playlist.find(audioId),
+          "one redo erases both clips again");
     press(SurfaceButton::TopLeft);
     check(!app->arrangerMultiCopyOpen && app->arrangerMultiCopyClips.empty(), "leave Multi Select with B1");
 }

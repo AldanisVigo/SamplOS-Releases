@@ -252,6 +252,38 @@ bool OpenSamplApp::surfacePageButtons(const SurfaceEvent& event) {
             if (midiEditor.quantizeTicks != 0)
                 step = midi_grid::gridStep(midi_grid::recordGrid(midiEditor.quantizeTicks));
         }
+        const int barTicks = projectBarTicks();
+        const int64_t lastTick = 256LL * barTicks - 1;
+        const bool right = is_button(event.input, SurfaceButton::Plus);
+        int64_t delta = right ? step : -step;
+        const auto follow = [&](int64_t tick) {
+            playlistCursorBar.store(int(tick / barTicks));
+            playlistFineOffset.store(int(tick % barTicks));
+        };
+        if (arrangerMultiCopyOpen) {
+            if (arrangerMultiCopyClips.empty()) {
+                arrangerMultiCopyStatus = "PUSH TO SELECT CLIPS";
+                return true;
+            }
+            // Limit the shared movement at the first clip to reach an edge.
+            for (const auto id : arrangerMultiCopyClips) {
+                if (const auto* clip = playlist.find(id))
+                    delta = right ? std::min(delta, std::max<int64_t>(0, lastTick - clip->position))
+                                  : std::max(delta, -clip->position);
+            }
+            if (!delta) return true;
+            for (const auto id : arrangerMultiCopyClips) {
+                if (const auto* clip = playlist.find(id))
+                    playlist.move(id, clip->position + delta, clip->track);
+            }
+            if (const auto* focus = playlist.find(arrangerMultiCopyFocus);
+                focus && focus->track == playlistTrack.load() &&
+                std::find(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), focus->id) != arrangerMultiCopyClips.end())
+                follow(std::min(focus->position, lastTick));
+            arrangerMultiCopyStatus.clear();
+            publishPlaylist();
+            return true;
+        }
         // If nothing was explicitly selected, use the clip under the cursor.
         // Previously +/- silently did nothing unless wheel-push had selected
         // a clip first, even when the clip was visibly under the playhead.
@@ -266,11 +298,9 @@ bool OpenSamplApp::surfacePageButtons(const SurfaceEvent& event) {
             selectArrangerClip(id);
         }
         if (const auto* c = playlist.find(id)) {
-            const int64_t delta = is_button(event.input, SurfaceButton::Plus) ? step : -step;
-            const int64_t target = std::clamp<int64_t>(c->position + delta, 0, 256LL * projectBarTicks() - 1);
+            const int64_t target = std::clamp<int64_t>(c->position + delta, 0, lastTick);
             if (playlist.move(id, target, c->track)) {
-                playlistCursorBar.store(int(target / projectBarTicks()));
-                playlistFineOffset.store(int(target % projectBarTicks()));
+                follow(target);
                 publishPlaylist();
             }
         }

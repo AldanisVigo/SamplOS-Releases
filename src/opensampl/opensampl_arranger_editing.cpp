@@ -155,6 +155,19 @@ bool OpenSamplApp::arrangerMultiCopySurface(const SurfaceEvent& event) {
             else arrangerMultiCopyClips.erase(selected);
         }
         arrangerMultiCopyStatus.clear();
+    } else if (!shiftHeld.load() && !event.syncing &&
+               (is_button(event.input, SurfaceButton::Minus) || is_button(event.input, SurfaceButton::Plus))) {
+        return surfacePageButtons(event);
+    } else if (is_button(event.input, SurfaceButton::Erase) && !shiftHeld.load() && !event.syncing) {
+        int erased = 0;
+        for (const auto id : arrangerMultiCopyClips)
+            if (playlist.erase(id)) ++erased;
+        if (erased) {
+            publishPlaylist();
+            arrangerMultiCopyStatus = "ERASED " + juce::String(erased) + (erased == 1 ? " CLIP" : " CLIPS");
+        } else {
+            arrangerMultiCopyStatus = "PUSH TO SELECT CLIPS";
+        }
     } else if (is_button(event.input, SurfaceButton::Mute) && !shiftHeld.load() && !event.syncing) {
         const bool mute = std::any_of(arrangerMultiCopyClips.begin(), arrangerMultiCopyClips.end(), [&](uint64_t id) {
             const auto* clip = playlist.find(id);
