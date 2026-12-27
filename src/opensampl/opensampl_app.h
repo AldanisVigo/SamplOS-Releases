@@ -1132,7 +1132,7 @@ private:
     enum class PluginManagerRequest { None, Catalog, Packages, Install };
     PluginManagerRequest pluginManagerRequest = PluginManagerRequest::None;
     std::array<std::vector<opensampl_plugins::Entry>, 3> pluginManagerLists;
-    juce::StringArray pluginManagerPackages;
+    juce::Array<juce::var> pluginManagerPackages;
     juce::String pluginManagerMessage;
     int pluginManagerKind = 0, pluginManagerSelection = 0, pluginManagerPackage = 0;
     bool pluginManagerOpen = false, pluginManagerDetail = false;

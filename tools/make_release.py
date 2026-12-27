@@ -117,6 +117,8 @@ def collect(binary, version, commit, app=APP, stem_runtime=None):
     files["licenses/LICENSE-AGPL-3.0.txt"] = (ROOT / "LICENSE").read_bytes()
     files["licenses/THIRD_PARTY.md"] = (ROOT / "THIRD_PARTY.md").read_bytes()
     files["licenses/JUCE-LICENSE.md"] = (ROOT / "build/deps/JUCE/LICENSE.md").read_bytes()
+    for name in ("curl.txt", "OpenSSL.txt"):
+        files[f"licenses/{name}"] = (ROOT / "LICENSES" / name).read_bytes()
     return files
 
 

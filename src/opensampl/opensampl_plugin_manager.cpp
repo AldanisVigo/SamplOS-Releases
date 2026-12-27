@@ -86,8 +86,8 @@ bool OpenSamplApp::pluginManagerSurface(const SurfaceEvent& event) {
             pluginManagerRequest = PluginManagerRequest::Packages;
             pluginManagerCancel.store(false);
             pluginManagerMessage = "Finding release ZIPs…";
-            pluginManagerTask = std::async(std::launch::async, [this, id = entry.id] {
-                return opensampl_plugins::fetchPackages(id, pluginManagerCancel);
+            pluginManagerTask = std::async(std::launch::async, [this, entry] {
+                return opensampl_plugins::fetchPackages(entry, pluginManagerCancel);
             });
         } else if (is_button(input, SurfaceButton::TopRight) && !pluginManagerPackages.isEmpty()) {
             if (playing.load() || storageActivityInProgress()) {
@@ -96,9 +96,10 @@ bool OpenSamplApp::pluginManagerSurface(const SurfaceEvent& event) {
                 pluginManagerRequest = PluginManagerRequest::Install;
                 pluginManagerCancel.store(false);
                 pluginManagerMessage = "Downloading and checking the release…";
+                const auto url = pluginManagerPackages[pluginManagerPackage].getProperty("url", {}).toString();
                 pluginManagerTask = std::async(std::launch::async,
-                    [this, card = sdRoot(), entry, package = pluginManagerPackage] {
-                        return opensampl_plugins::installPackage(card, entry, package, pluginManagerCancel);
+                    [this, card = sdRoot(), entry, url] {
+                        return opensampl_plugins::installPackage(card, entry, url, pluginManagerCancel);
                     });
             }
         }
@@ -140,7 +141,7 @@ void OpenSamplApp::servicePluginManager() {
                             item.getProperty("description", {}).toString().substring(0, 240),
                             item.getProperty("version", {}).toString().substring(0, 50),
                             item.getProperty("hosts", {}).toString().substring(0, 100),
-                            category, bool(item.getProperty("canInstall", false))});
+                            category, bool(item.getProperty("canInstall", false)), item});
         }
         pluginManagerSelection = 0;
         if (std::all_of(pluginManagerLists.begin(), pluginManagerLists.end(), [](const auto& list) { return list.empty(); }))
@@ -151,7 +152,7 @@ void OpenSamplApp::servicePluginManager() {
         if (result.error.isEmpty()) {
             for (const auto& item : *result.data.getArray()) {
                 if (pluginManagerPackages.size() >= 32) break;
-                pluginManagerPackages.add(item.toString().substring(0, 100));
+                pluginManagerPackages.add(item);
             }
             if (pluginManagerPackages.isEmpty()) pluginManagerMessage = "See the creator's Sample Mods listing for a release.";
         }
@@ -186,7 +187,7 @@ void OpenSamplApp::drawPluginManager(juce::Graphics& g) {
         if (list.empty()) {
             card(g, {12, 65, 296, 124});
             text("Browse Sample Mods", 24, 79, 272, 25, 16, ink);
-            text("Connect USB networking and run the Sample Mods relay on your computer.", 24, 111, 272, 42, 12, muted,
+            text("Connect the MPC by USB and enable Internet Sharing to it on your computer.", 24, 111, 272, 42, 12, muted,
                  juce::Justification::centredLeft, 2);
             text("B2 Scan", 24, 157, 272, 19, 11, accent);
         } else {
@@ -215,7 +216,8 @@ void OpenSamplApp::drawPluginManager(juce::Graphics& g) {
         if (!pluginManagerPackages.isEmpty()) {
             text("Release ZIP  " + juce::String(pluginManagerPackage + 1) + " / " + juce::String(pluginManagerPackages.size()),
                  21, 145, 278, 16, 9, muted);
-            text(pluginManagerPackages[pluginManagerPackage], 21, 164, 278, 17, 11, ink);
+            text(pluginManagerPackages[pluginManagerPackage].getProperty("label", {}).toString(),
+                 21, 164, 278, 17, 11, ink);
         } else {
             text(row.canInstall ? "B2 to find release ZIPs" : row.hosts.isNotEmpty() ? "Requires " + row.hosts :
                  "See the creator's Sample Mods listing.", 21, 148, 278, 34, 11, muted, juce::Justification::centredLeft, 2);

@@ -18,6 +18,17 @@ inventory of its third-party dependencies. The build compiles core, events
 and graphics, including their image, text-shaping and SVG dependencies.
 No JUCE source or downloaded dependency binaries are tracked here.
 
+## Plugin Manager HTTPS dependencies
+
+The ARM64 release builder links [curl 8.24.0](https://curl.se/download.html)
+and Debian's [OpenSSL 3](https://www.openssl.org/). Their license texts are
+included in `LICENSES/curl.txt` and `LICENSES/OpenSSL.txt`. The bundled
+certificate trust store comes from Debian's
+[ca-certificates package](https://packages.debian.org/bookworm/ca-certificates),
+which includes root certificates distributed by Mozilla NSS. Catalog data is
+from [Sample Mods](https://samplemods.com/) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## Privacy checker
 
 `tools/check_private_files.py` was adapted from the owner's MPC Sample

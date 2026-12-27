@@ -195,8 +195,8 @@ The build downloads [JUCE 9.0.5](https://github.com/juce-framework/JUCE/releases
 pinned to revision `d60b7a78030661574a615b586d9325ba7a7fa7dd`, into ignored
 `build/deps/JUCE`. All synth code is included in [src/demos/synth/synth.h](src/demos/synth/synth.h).
 
-On ARM64 Debian Linux, install the packages in `tools/Dockerfile`, then run
-`python3 tools/dependencies.py` and `make -j4` for an equivalent native build.
+On ARM64 Debian Linux, install the packages in `tools/Dockerfile` and `libcurl4-openssl-dev`, then run
+`python3 tools/dependencies.py` and `make -j4` for a native development build. The Docker release builder statically links its HTTPS stack and embeds the CA bundle.
 The offline app checks are:
 
 ```sh

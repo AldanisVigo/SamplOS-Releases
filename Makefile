@@ -5,7 +5,22 @@ APP_SOURCES := $(wildcard src/*.cpp src/*/*.cpp src/*/*/*.cpp)
 include base.mk
 
 # The MPC binary carries its MP3 encoder and pitch FFT implementation.
-LDLIBS += -Wl,-Bstatic -lmp3lame -Wl,-Bdynamic
+LDLIBS += -Wl,-Bstatic -lmp3lame -Wl,-Bdynamic -lresolv
+
+# The release builder statically links its HTTPS stack and embeds its CA roots.
+# Native development builds may use the platform's libcurl instead.
+ifdef SAMPLOS_CURL_PREFIX
+build/obj/opensampl/plugin_http.o: CPPFLAGS += -I$(SAMPLOS_CURL_PREFIX)/include -Ibuild -DSAMPLOS_BUNDLED_CA
+build/obj/opensampl/plugin_http.o: build/samplos-curl-ca.h
+build/samplos-curl-ca.h: /etc/ssl/certs/ca-certificates.crt
+	@mkdir -p $(@D)
+	python3 -c 'import json, sys; from pathlib import Path; Path(sys.argv[2]).write_text("static constexpr char samplosCaBundle[] = " + json.dumps(Path(sys.argv[1]).read_text()) + ";\n")' $< $@
+LDLIBS += $(SAMPLOS_CURL_PREFIX)/lib/libcurl.a -Wl,-Bstatic -lssl -lcrypto -Wl,-Bdynamic
+else
+build/obj/opensampl/plugin_http.o: CPPFLAGS += $(shell pkg-config --cflags libcurl)
+LDLIBS += $(shell pkg-config --libs libcurl)
+endif
+
 
 # Compile the manual and screen captures into the application for offline help.
 MANUAL_SOURCE := docs/OPENSAMPL-MANUAL.md
@@ -67,7 +82,15 @@ build/obj/tests/mpc_plugin_install_smoke.o: tests/mpc_plugin_install_smoke.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
 
-build/mpc-plugin-install-smoke: build/obj/tests/mpc_plugin_install_smoke.o build/obj/opensampl/opensampl_plugin_transfer.o $(filter build/obj/juce_core%,$(OBJECTS))
+build/mpc-plugin-install-smoke: build/obj/tests/mpc_plugin_install_smoke.o build/obj/opensampl/opensampl_plugin_transfer.o build/obj/opensampl/plugin_http.o build/obj/opensampl/usb_internet.o $(filter build/obj/juce_core%,$(OBJECTS))
+	$(CXX) $^ $(LDLIBS) -o $@
+
+# Checks the DHCP wire format and direct Sample Mods HTTPS client.
+build/obj/tests/mpc_plugin_network_smoke.o: tests/mpc_plugin_network_smoke.cpp
+	@mkdir -p $(@D)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wextra -Werror -c $< -o $@
+
+build/mpc-plugin-network-smoke: build/obj/tests/mpc_plugin_network_smoke.o build/obj/opensampl/plugin_catalog.o build/obj/opensampl/plugin_http.o build/obj/opensampl/usb_internet.o $(filter build/obj/juce_core%,$(OBJECTS))
 	$(CXX) $^ $(LDLIBS) -o $@
 
 # Exercises the original App against an SD directory supplied by the host.

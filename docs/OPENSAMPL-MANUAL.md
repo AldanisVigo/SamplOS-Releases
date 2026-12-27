@@ -1667,13 +1667,13 @@ If the MPC says to return the card or wait for a task, cancel the dialog, finish
 
 ### Plugin Manager
 
-Connect the MPC Sample to an internet-connected computer with a USB-C data cable and USB networking enabled. In Terminal or PowerShell on the computer, run `python3 tools/plugin_relay.py` from the SamplOS source folder. On Windows, `py -3 tools/plugin_relay.py` also works. Leave the relay running while you use the manager.
+Connect the MPC Sample with a USB-C data cable and enable USB networking. On your computer, share its internet connection to the MPC USB Ethernet interface. On macOS, choose **System Settings → General → Sharing → Internet Sharing**, share from the connection that has internet access, and select the MPC’s USB Ethernet interface under **To devices using**. On Windows, enable **Internet Connection Sharing** on the computer’s internet adapter and select the MPC USB Ethernet adapter. Leave the SD card mounted on the MPC.
 
 On the MPC, hold **SHIFT** and press **Pad 8** to open Settings. Choose **Plugin Manager** and press **B2 Scan**. Use **B3 Type** to switch among Knob & Mixer FX, Instruments, and Other Plug-ins. Turn the encoder to browse and push it for details. Catalog data comes from [Sample Mods](https://samplemods.com/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 Open a compatible listing and press **B2 Releases**. Turn the encoder to choose a ZIP if there are several, then press **B3 Install**. SamplOS writes the complete plug-in bundle into `VST2 Plugins` on the SD card. New effects appear in the **KnobFX** selector and supported mixer inserts as soon as SamplOS loads them. Native SDK instruments appear after restarting SamplOS. Listings for other hosts show which host they require. Existing plug-in folders are kept when an installation would use the same folder or ID.
 
-The SD card stays mounted on the MPC during installation. Leave SD Card Access closed. **B1 Cancel** ends a pending scan or install. To stop the computer relay, press **Ctrl+C** in its terminal.
+Leave **SD Card Access** closed while using the manager. **B1 Cancel** ends a pending scan or install. If Scan cannot connect, check that Internet Sharing targets the MPC USB Ethernet interface.
 
 ### SD Card Access
 ![The card-access screen shows where the SD card is mounted and when it is safe to return it.](manual-images/sd-card.png)

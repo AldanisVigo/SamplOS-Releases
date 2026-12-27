@@ -1,121 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_plugin_manager.h"
+#include "opensampl/plugin_http.h"
 
-#include <arpa/inet.h>
 #include <array>
-#include <charconv>
-#include <chrono>
 #include <cstdio>
-#include <fcntl.h>
 #include <map>
-#include <poll.h>
 #include <set>
-#include <sys/socket.h>
-#include <unistd.h>
 
 namespace opensampl_plugins {
 namespace {
-using namespace std::chrono;
-using Clock = steady_clock;
-constexpr int maximumCatalog = 768 * 1024;
 constexpr int maximumArchive = 128 * 1024 * 1024;
 constexpr int64_t maximumExpand = 512ll * 1024 * 1024;
 constexpr int maximumManifest = 65536;
-constexpr int relayPort = 8088;
-constexpr auto relayAddress = "192.168.155.1";
-
-struct Socket {
-    explicit Socket(int value = -1) : fd(value) {
-        if (fd >= 0) {
-            fcntl(fd, F_SETFD, FD_CLOEXEC);
-#if defined(SO_NOSIGPIPE)
-            const int yes = 1;
-            setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes));
-#endif
-        }
-    }
-    ~Socket() { if (fd >= 0) close(fd); }
-    Socket(const Socket&) = delete;
-    Socket& operator=(const Socket&) = delete;
-    int fd;
-};
-
-bool ready(int fd, Clock::time_point deadline, const std::atomic<bool>& cancel) {
-    while (!cancel.load() && Clock::now() < deadline) {
-        pollfd event {fd, POLLIN, 0};
-        if (poll(&event, 1, 150) > 0) return (event.revents & POLLIN) != 0;
-    }
-    return false;
-}
-
-using Sink = std::function<bool(const char*, int)>;
-juce::String receive(const juce::String& command, int limit, const Sink& sink,
-                     const std::atomic<bool>& cancel) {
-    Socket listener(socket(AF_INET, SOCK_STREAM, 0));
-    if (listener.fd < 0) return "USB network unavailable.";
-    const int reuse = 1;
-    setsockopt(listener.fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-    sockaddr_in address {};
-    address.sin_family = AF_INET;
-    address.sin_port = htons(relayPort);
-    inet_pton(AF_INET, relayAddress, &address.sin_addr);
-    if (bind(listener.fd, reinterpret_cast<sockaddr*>(&address), sizeof(address)) || listen(listener.fd, 1))
-        return "Connect the MPC USB network first.";
-    if (!ready(listener.fd, Clock::now() + seconds(8), cancel))
-        return "Start the Sample Mods relay on your computer.";
-    Socket peer(accept(listener.fd, nullptr, nullptr));
-    if (peer.fd < 0) return "Could not connect to the USB relay.";
-#if defined(MSG_NOSIGNAL)
-    constexpr int sendFlags = MSG_NOSIGNAL;
-#else
-    constexpr int sendFlags = 0;
-#endif
-    const auto request = (command + "\n").toStdString();
-    if (send(peer.fd, request.data(), request.size(), sendFlags) != ssize_t(request.size()))
-        return "USB relay disconnected.";
-
-    const auto deadline = Clock::now() + seconds(150);
-    std::string header;
-    for (char ch = 0; header.size() < 32; header += ch) {
-        if (!ready(peer.fd, deadline, cancel) || recv(peer.fd, &ch, 1, 0) != 1)
-            return "USB relay timed out or disconnected.";
-        if (ch == '\n') break;
-    }
-    const bool error = header.compare(0, 4, "ERR ") == 0;
-    const unsigned prefix = error ? 4 : 3;
-    if (header.size() <= prefix || (!error && header.compare(0, prefix, "OK ") != 0))
-        return "Invalid USB relay response.";
-    int left = 0;
-    const auto end = header.data() + header.size();
-    const auto parsed = std::from_chars(header.data() + prefix, end, left);
-    if (parsed.ec != std::errc() || parsed.ptr != end || left < 0 || left > (error ? 500 : limit))
-        return "USB relay response is too large or invalid.";
-    std::array<char, 32768> bytes {};
-    juce::MemoryBlock failure;
-    while (left > 0) {
-        if (!ready(peer.fd, deadline, cancel)) return "USB transfer interrupted.";
-        const int got = int(recv(peer.fd, bytes.data(), size_t(std::min(left, int(bytes.size()))), 0));
-        if (got <= 0) return "USB transfer interrupted.";
-        if (error) failure.append(bytes.data(), size_t(got));
-        else if (!sink(bytes.data(), got)) return "Can't write to the SD card.";
-        left -= got;
-    }
-    return error ? "Relay: " + failure.toString() : juce::String();
-}
-
-Reply query(const juce::String& command, int limit, const std::atomic<bool>& cancel) {
-    Reply reply;
-    juce::MemoryBlock bytes;
-    reply.error = receive(command, limit, [&](const char* data, int count) {
-        bytes.append(data, size_t(count));
-        return true;
-    }, cancel);
-    if (reply.error.isEmpty()) {
-        const auto parsed = juce::JSON::parse(bytes.toString(), reply.data);
-        if (parsed.failed() || !reply.data.isArray()) reply.error = "Invalid Sample Mods list.";
-    }
-    return reply;
-}
 
 bool pathValid(const juce::String& path) {
     if (path.isEmpty() || path.length() > 700 || path.startsWithChar('/') || path.contains("//") || path.containsAnyOf("\\:*?\"<>|"))
@@ -160,15 +56,9 @@ juce::File installRoot(const juce::File& card) {
 }
 } // namespace
 
-Reply fetchCatalog(const std::atomic<bool>& cancel) {
-    return query("CATALOG", maximumCatalog, cancel);
-}
-
-Reply fetchPackages(const juce::String& id, const std::atomic<bool>& cancel) {
-    return query("PACKAGES " + id, 32768, cancel);
-}
-
-Reply installPackage(const juce::File& card, const Entry& entry, int index, const std::atomic<bool>& cancel) {
+Reply installPackage(const juce::File& card, const Entry& entry, const juce::String& url, const std::atomic<bool>& cancel) {
+    const UsbInternet usb(cancel);
+    if (usb.error().isNotEmpty()) return {usb.error(), {}, 0};
     const auto root = installRoot(card);
     if (root == juce::File()) return {"Can't write to the SD card.", {}, 0};
     juce::TemporaryFile archive(root.getNonexistentChildFile(".samplos-download", ".zip"));
@@ -176,8 +66,8 @@ Reply installPackage(const juce::File& card, const Entry& entry, int index, cons
     {
         auto output = path.createOutputStream();
         if (!output || !output->openedOk()) return {"Can't write to the SD card.", {}, 0};
-        const auto error = receive("INSTALL " + entry.id + " " + juce::String(index), maximumArchive,
-                                   [&](const char* bytes, int count) { return output->write(bytes, size_t(count)); }, cancel);
+        const auto error = downloadHttps(url, releaseHosts(), &usb, maximumArchive,
+                                         [&](const char* bytes, size_t count) { return output->write(bytes, count); }, cancel);
         if (error.isNotEmpty()) return {error, {}, 0};
         output->flush();
         if (output->getStatus().failed()) return {"Can't write to the SD card.", {}, 0};
