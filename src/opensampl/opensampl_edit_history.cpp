@@ -51,6 +51,8 @@ struct OpenSamplApp::EditSnapshot {
     decltype(flexerTakes) flexerRegions;
     std::shared_ptr<const opensampl_knob_fx::Timeline> knobFx;
     std::array<int64_t, opensampl_knob_fx::knobCount> knobFxAssignments {};
+    std::array<opensampl_knob_fx::ExternalFx::InsertParameters, opensampl_knob_fx::knobCount>
+        knobFxParameters {};
     std::shared_ptr<const Sample> flexerSample;
     std::string lyrics;
     std::vector<int> integers;
@@ -183,8 +185,11 @@ OpenSamplApp::EditState OpenSamplApp::captureEditState() {
     state->flexer = flexerEvents;
     state->flexerRegions = flexerTakes;
     state->knobFx = std::atomic_load(&knobFxPlayback);
-    for (size_t i = 0; i < knobFxSettings.size(); ++i)
-        state->knobFxAssignments[i] = knobFxSettings[i].load(std::memory_order_relaxed);
+    for (size_t i = 0; i < knobFxSettings.size(); ++i) {
+        const auto setting = knobFxSettings[i].load(std::memory_order_relaxed);
+        state->knobFxAssignments[i] = setting;
+        state->knobFxParameters[i] = knobFxParameters[i].read(opensampl_knob_fx::Setting::unpack(setting).effect);
+    }
     state->flexerSample = std::atomic_load(&flexerScratchSample);
     state->lyrics = lyricsEditor.text;
     state->sequence = activePattern.load();
@@ -239,7 +244,8 @@ bool OpenSamplApp::sameInsertKit(const InsertKit& a, const InsertKit& b) {
 bool OpenSamplApp::sameEditState(const EditSnapshot& a, const EditSnapshot& b) const {
     if (a.midiKey != b.midiKey || a.midiScale != b.midiScale || a.lastDivision != b.lastDivision ||
         a.duckTrackTargets != b.duckTrackTargets || a.integers != b.integers || a.parameters != b.parameters || a.switches != b.switches ||
-        a.songRows != b.songRows || a.knobFx != b.knobFx || a.knobFxAssignments != b.knobFxAssignments || a.markers != b.markers ||
+        a.songRows != b.songRows || a.knobFx != b.knobFx || a.knobFxAssignments != b.knobFxAssignments ||
+        a.knobFxParameters != b.knobFxParameters || a.markers != b.markers ||
         a.manualChops != b.manualChops ||
         a.flexerSample != b.flexerSample || a.scratchPad != b.scratchPad || a.lyrics != b.lyrics ||
         !equalItems(a.timeline.clips(), b.timeline.clips(), clipFields) ||
@@ -337,8 +343,12 @@ void OpenSamplApp::restoreEditState(const EditSnapshot& state) {
     knobFxTake = state.knobFx->empty() ? -1 : std::clamp(knobFxTake, 0, int(state.knobFx->size()) - 1);
     knobFxPoint = 0;
     std::atomic_store(&knobFxPlayback, state.knobFx);
-    for (size_t i = 0; i < knobFxSettings.size(); ++i)
-        knobFxSettings[i].store(state.knobFxAssignments[i], std::memory_order_relaxed);
+    for (size_t i = 0; i < knobFxSettings.size(); ++i) {
+        const auto setting = state.knobFxAssignments[i];
+        knobFxParameters[i].store(opensampl_knob_fx::Setting::unpack(setting).effect, state.knobFxParameters[i]);
+        knobFxSettings[i].store(setting, std::memory_order_relaxed);
+    }
+    knobFxParamEditing.store(false);
     flexerScratchSourcePad = state.scratchPad;
     std::atomic_store(&flexerScratchSample, state.flexerSample);
     flexerSelectedTake = flexerTakes.empty() ? -1 : 0;

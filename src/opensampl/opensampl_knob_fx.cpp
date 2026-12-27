@@ -72,6 +72,7 @@ void OpenSamplApp::publishKnobFx(kfx::Timeline takes) {
 void OpenSamplApp::resetKnobFx() {
     knobFxOpen.store(false);
     knobFxEditing.store(false);
+    knobFxParamEditing.store(false);
     knobFxTouched.store(0);
     knobFxRecording = knobFxDelete = knobFxFull = false;
     knobFxLaneSelected = knobFxEditorFromLane = false;
@@ -79,6 +80,7 @@ void OpenSamplApp::resetKnobFx() {
     knobFxPending = {};
     knobFxStaged.clear();
     for (auto& setting : knobFxSettings) setting.store(kfx::Setting{}.packed());
+    for (auto& parameters : knobFxParameters) parameters.store(kfx::Off, {});
     publishKnobFx({});
 }
 
@@ -154,6 +156,7 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
             knobFxRecording = false;
             knobFxOpen.store(false);
             knobFxEditing.store(false);
+            knobFxParamEditing.store(false);
             knobFxDelete = false;
         } else if (!editTakeActive() && captureState.load() == 0 && !flexerOpen.load() &&
                    !automationEditorOpen && !lyricsOpen && !sequenceSelector.load()) {
@@ -213,6 +216,25 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
         } else if (button(SurfaceButton::TopMiddle) || button(SurfaceButton::TopRight)) knobFxDelete = false;
         return true;
     }
+    const auto selected = size_t(knobFxSelected);
+    auto config = kfx::Setting::unpack(knobFxSettings[selected].load());
+    const bool hasParameters = externalKnobFx.hasKnobFxParameters(config.effect);
+    if (knobFxParamEditing.load()) {
+        if (button(SurfaceButton::TopLeft) || button(SurfaceButton::TopMiddle)) {
+            knobFxParamEditing.store(false);
+        } else if (button(SurfaceButton::TopRight)) {
+            knobFxParameters[selected].store(config.effect, {});
+        } else if (event.pad >= 0 && event.pad < 16) {
+            if ((event.midi.status & 0xf0) == 0x80 || !event.midi.value)
+                return shiftedPadConsumed[size_t(event.pad)].exchange(false);
+            if (!shiftHeld.load()) return false;
+            shiftedPadConsumed[size_t(event.pad)].store(true);
+        } else if (!event.syncing) {
+            externalKnobFx.editKnobFxParameter(config.effect, knobFxParameters[selected],
+                                               event.input, shiftHeld.load());
+        }
+        return true;
+    }
     if (button(SurfaceButton::TopLeft)) {
         if (knobFxEditing) {
             knobFxEditing = false;
@@ -229,7 +251,14 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
         }
         return true;
     }
-    if (button(SurfaceButton::TopMiddle) && !knobFxRecording) {
+    if (!knobFxRecording && !knobFxEditing.load() && hasParameters &&
+        button(SurfaceButton::TopMiddle)) {
+        knobFxParamEditing.store(true);
+        knobFxTouched.fetch_or(1u << selected);
+        return true;
+    }
+    if (!knobFxRecording && (button(SurfaceButton::TopMiddle) ||
+        (!knobFxEditing.load() && hasParameters && button(SurfaceButton::TopRight)))) {
         knobFxEditing.store(!knobFxEditing.load());
         knobFxTake = std::clamp(knobFxTake, -1, int(snapshot->size()) - 1);
         if (knobFxTake < 0 && !snapshot->empty()) knobFxTake = 0;
@@ -320,9 +349,13 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
         return true;
     }
     if (button(SurfaceButton::WheelPush)) { knobFxSelected = (knobFxSelected + 1) % kfx::knobCount; return true; }
-    auto config = kfx::Setting::unpack(knobFxSettings[size_t(knobFxSelected)].load());
     if (!knobFxRecording) {
-        if (delta) config.effect = externalKnobFx.step(config.effect, delta);
+        if (delta) {
+            const auto effect = externalKnobFx.step(config.effect, delta);
+            if (effect != config.effect) knobFxParameters[selected].store(kfx::Off, {});
+            config.effect = effect;
+            knobFxTouched.fetch_or(1u << selected);
+        }
         const bool external = config.effect >= kfx::externalBase;
         if (external) config.target = kfx::master;
         if (!external && button(SurfaceButton::TopRight))
@@ -331,7 +364,7 @@ bool OpenSamplApp::knobFxSurface(const SurfaceEvent& event) {
             if (!external) config.target = activeBank.load() * 16 + event.pad;
             shiftedPadConsumed[size_t(event.pad)].store(true);
         }
-        knobFxSettings[size_t(knobFxSelected)].store(config.packed());
+        knobFxSettings[selected].store(config.packed());
         if (button(SurfaceButton::PadBank)) activeBank.store((activeBank.load() + 1) % 8);
     }
     constexpr std::array controls {SurfaceControl::K1, SurfaceControl::K2, SurfaceControl::K3};
@@ -397,7 +430,8 @@ void OpenSamplApp::drawKnobFx(juce::Graphics& g) {
     const auto left = juce::Justification::centredLeft;
     const auto center = juce::Justification::centred;
     opensampl_popup::card(g, {7.f, 43.f, 306.f, 153.f});
-    label(knobFxEditing.load() ? "KNOB FX AUTOMATION" : "KNOB FX", 17, 48, 204, 20, 16, ink, left);
+    label(knobFxEditing.load() ? "KNOB FX AUTOMATION" :
+          knobFxParamEditing.load() ? "KNOB FX PARAMETERS" : "KNOB FX", 17, 48, 204, 20, 16, ink, left);
     g.setColour(line);
     g.drawHorizontalLine(69, 16.f, 304.f);
     const auto takes = std::atomic_load(&knobFxPlayback);
@@ -455,6 +489,39 @@ void OpenSamplApp::drawKnobFx(juce::Graphics& g) {
         label("B1 Live   -/+ Take   Wheel Point   SHIFT+Wheel Move", 17, 163, 286, 19, 9, dim, left);
         return;
     }
+    const auto selected = size_t(knobFxSelected);
+    const auto config = kfx::Setting::unpack(knobFxSettings[selected].load());
+    if (knobFxParamEditing.load()) {
+        const auto parameters = knobFxParameters[selected].read(config.effect);
+        const bool shifted = shiftHeld.load();
+        label("K" + juce::String(knobFxSelected + 1) + "  " + externalKnobFx.name(config.effect),
+              17, 74, 196, 19, 13, ink, left);
+        label("LIVE MIX " + juce::String(config.amount * 100 / 127) + "%",
+              213, 74, 89, 19, 9, dim, juce::Justification::centredRight);
+        for (int bank = 0; bank < 2; ++bank) {
+            const bool active = bank == int(shifted);
+            const int y = 96 + bank * 38;
+            for (int knob = 0; knob < 3; ++knob) {
+                const int x = 17 + 96 * knob;
+                const size_t slot = size_t(bank * 3 + knob);
+                juce::String name;
+                float value = 0.f;
+                const bool mapped = externalKnobFx.knobFxParameterInfo(config.effect, slot, name, value);
+                if (mapped && parameters.edited) value = parameters.values[slot];
+                g.setColour(active ? line : shade);
+                g.fillRoundedRectangle(float(x), float(y), 92.f, 35.f, 3.f);
+                label((bank == 0 ? "K" : "SHIFT + K") + juce::String(knob + 1),
+                      x + 5, y + 2, 82, 12, 9, active ? ink : dim, left);
+                label(mapped ? name : "--", x + 5, y + 15, 52, 18, 10, active ? ink : dim, left);
+                if (mapped)
+                    label(juce::String(juce::roundToInt(value * 100.f)) + "%", x + 58, y + 15,
+                          29, 18, 10, active ? ink : dim, juce::Justification::centredRight);
+            }
+        }
+        label("B1 / B2 Done", 17, 174, 155, 14, 9, ink, left);
+        label("B3 Defaults", 177, 174, 125, 14, 9, ink, juce::Justification::centredRight);
+        return;
+    }
     for (int i = 0; i < kfx::knobCount; ++i) {
         const auto s = kfx::Setting::unpack(knobFxSettings[size_t(i)].load());
         const juce::String target = s.effect >= kfx::externalBase || s.target == kfx::master ? "MASTER" :
@@ -484,14 +551,16 @@ void OpenSamplApp::drawKnobFx(juce::Graphics& g) {
         label(externalKnobFx.name(s.effect), x+3, 126, 85, 15, 11, ink, center);
         label(target, x+3, 141, 85, 12, 8, focused ? red : dim, center);
     }
-    const auto focusedEffect = kfx::Setting::unpack(knobFxSettings[size_t(knobFxSelected)].load()).effect;
+    const bool external = config.effect >= kfx::externalBase;
+    const bool hasParameters = externalKnobFx.hasKnobFxParameters(config.effect);
     const auto hint = knobFxFull ? juce::String("Take limit reached") :
-        focusedEffect == kfx::Off && !knobFxRecording ?
+        config.effect == kfx::Off && !knobFxRecording ?
             "K" + juce::String(knobFxSelected + 1) + " is Off   /   Turn encoder to assign an effect" :
-            focusedEffect >= kfx::externalBase ? juce::String("Wheel Effect   Knob Mix   Master") :
-                juce::String("Move or Push to Select   Wheel Effect   SHIFT+Pad Route");
+            external ? juce::String("Wheel Effect   Knob Mix   Master") :
+                       juce::String("Move or Push to Select   Wheel Effect   SHIFT+Pad Route");
     label(hint, 17, 159, 286, 12, 9, dim, left);
-    label(focusedEffect >= kfx::externalBase ? "B1 Back   B2 Edit" : "B1 Back   B2 Edit   B3 Route",
-          17, 174, 154, 14, 9, ink, left);
-    label("SEQ REC Take   STOP End", 170, 174, 133, 14, 9, red, juce::Justification::centredRight);
+    const auto actions = hasParameters ? "B1 Back   B2 Params   B3 Takes" :
+        external ? "B1 Back   B2 Takes" : "B1 Back   B2 Takes   B3 Route";
+    label(actions, 17, 174, 177, 14, 9, ink, left);
+    label("SEQ REC Take   STOP End", 194, 174, 109, 14, 9, red, juce::Justification::centredRight);
 }

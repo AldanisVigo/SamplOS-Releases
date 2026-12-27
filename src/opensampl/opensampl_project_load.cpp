@@ -749,6 +749,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     std::vector<FlexerTake> loadedFlexerTakes;
     std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount> loadedKnobSettings {};
     opensampl_knob_fx::Timeline loadedKnobTakes;
+    std::array<int64_t, opensampl_knob_fx::knobCount> loadedKnobParameterEffects {};
+    std::array<opensampl_knob_fx::ExternalFx::InsertParameters, opensampl_knob_fx::knobCount>
+        loadedKnobParameters {};
     std::vector<opensampl_knob_fx::ExternalFx::SavedChunk> loadedPerformanceChunks;
     std::array<int, arrangerTrackCount> loadedFolderGroups {}, loadedFolderCollapsed {};
     {
@@ -873,6 +876,21 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
                                     marker.clear();
                                     in >> marker;
                                 }
+                                if (marker == "KNOB_FX_PARAMETERS_V1") {
+                                    for (size_t i = 0; i < loadedKnobParameters.size(); ++i) {
+                                        auto& effect = loadedKnobParameterEffects[i];
+                                        if (!(in >> effect)) return false;
+                                        if (effect == opensampl_knob_fx::Off) continue;
+                                        if (effect < opensampl_knob_fx::externalBase ||
+                                            effect >= 2 * opensampl_knob_fx::externalBase) return false;
+                                        auto& params = loadedKnobParameters[i];
+                                        params.edited = true;
+                                        for (auto& value : params.values)
+                                            if (!(in >> value) || !std::isfinite(value) ||
+                                                value < 0.f || value > 1.f) return false;
+                                    }
+                                    if (!(in >> marker)) return false;
+                                }
                                 if (!marker.empty()) {
                                     const int savedKnobs = marker == "KNOB_FX_V1" ? 2 :
                                         marker == "KNOB_FX_V2" ? opensampl_knob_fx::knobCount : 0;
@@ -886,6 +904,9 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
             }
         }
     }
+    for (size_t i = 0; i < loadedKnobParameters.size(); ++i)
+        if (loadedKnobParameters[i].edited &&
+            loadedKnobParameterEffects[i] != loadedKnobSettings[i].effect) return false;
     // Resolve and decode every referenced sample BEFORE touching the live session.
     // Project paths can refer to SD, factory, or internal user storage.
     // Reject missing/undecodable assets rather than silently clearing pads.
@@ -1204,8 +1225,11 @@ bool OpenSamplApp::loadProjectFile(const juce::File& projectFile) {
     flexerPerformanceRecording = false;
     flexerLastPlaybackTick = -1;
     resetKnobFx();
-    for (size_t i = 0; i < loadedKnobSettings.size(); ++i)
+    for (size_t i = 0; i < loadedKnobSettings.size(); ++i) {
+        knobFxParameters[i].store(loadedKnobSettings[i].effect, loadedKnobParameters[i]);
         knobFxSettings[i].store(loadedKnobSettings[i].packed());
+    }
+    knobFxParamEditing.store(false);
     publishKnobFx(std::move(loadedKnobTakes));
     externalKnobFx.restorePerformanceState(std::move(loadedPerformanceChunks));
     insertAutomationPoints = std::move(loadedAutomation);

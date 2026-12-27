@@ -40,18 +40,29 @@ void OpenSamplApp::renderTypedArrangement(AudioBlock& output, RenderStageTimer& 
     typedUsbFrame = 0;
     if (usbTracksActive) usbTracks = {};
     arrangementBridge.renderExclusiveInt32(output.data(), audio_frames);
-    if (externalMixerFx) {
+    const auto& transport = arrangementBridge.transport;
+    const auto blockStart = std::max<int64_t>(0, transport.positionFrames() - audio_frames);
+    const double ppq = double(blockStart) * effectTempo / (60.0 * audio_rate);
+    const auto knobSettings = knobFxBlockSettings(transport.isPlaying(), int64_t(ppq * opensampl_playlist::ticksPerBeat), true);
+    const bool externalKnobs = externalKnobFx.active(knobSettings);
+    if (externalMixerFx || externalKnobs) {
         std::array<float, audio_frames> left, right;
         constexpr float fullScale = 2147483647.f;
         for (size_t frame = 0; frame < audio_frames; ++frame) {
             left[frame] = float(output[2 * frame]) / fullScale;
             right[frame] = float(output[2 * frame + 1]) / fullScale;
         }
-        externalKnobFx.process(externalMasterInserts, left.data(), right.data(), audio_frames,
-                               effectTempo, playing.load(std::memory_order_relaxed));
+        if (externalMixerFx)
+            externalKnobFx.process(externalMasterInserts, left.data(), right.data(), audio_frames,
+                                   effectTempo, transport.isPlaying());
+        if (externalKnobs)
+            externalKnobFx.process(knobSettings, knobFxParameters, left.data(), right.data(),
+                                   audio_frames, effectTempo, transport.isPlaying());
         for (size_t frame = 0; frame < audio_frames; ++frame) {
-            output[2 * frame] = int32_t(std::clamp(left[frame], -.95f, .95f) * fullScale);
-            output[2 * frame + 1] = int32_t(std::clamp(right[frame], -.95f, .95f) * fullScale);
+            if (externalMixerFx || left[frame] != float(output[2 * frame]) / fullScale)
+                output[2 * frame] = int32_t(std::clamp(left[frame], -.95f, .95f) * fullScale);
+            if (externalMixerFx || right[frame] != float(output[2 * frame + 1]) / fullScale)
+                output[2 * frame + 1] = int32_t(std::clamp(right[frame], -.95f, .95f) * fullScale);
         }
     }
     for (size_t channel=0;channel<33;++channel)

@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace fx = opensampl_knob_fx;
 using Host = fx::ExternalFx;
@@ -27,7 +28,54 @@ float dryLevel(Process process) {
     return left.back();
 }
 
+// Run with --stutterz <card> using the ARM64 Stutterz 0.2.0 bundle.
+void verifyStutterz(const juce::File& card) {
+    constexpr auto id = fx::externalBase + 0x5374747a; // Sttz
+    Host host;
+    host.scan(card, 44100, frames);
+    require(host.hasKnobFxParameters(id), "Stutterz manifest or mapping did not load");
+    std::array<fx::Setting, fx::knobCount> settings {};
+    settings[0] = {id, fx::master, 0};
+    std::array<Host::KnobParameters, fx::knobCount> parameters {};
+    const SurfaceInput size {SurfaceInput::Kind::Control, uint8_t(SurfaceControl::K1), false, 0};
+    const SurfaceInput mix {SurfaceInput::Kind::Control, uint8_t(SurfaceControl::K2), false, 127};
+    const SurfaceInput octave {SurfaceInput::Kind::Control, uint8_t(SurfaceControl::K2), false, 64};
+    host.editKnobFxParameter(id, parameters[0], size, false);
+    host.editKnobFxParameter(id, parameters[0], mix, false);
+    host.editKnobFxParameter(id, parameters[0], octave, true);
+    const auto edits = parameters[0].read(id);
+    require(edits.edited && edits.values[0] == 0.f && edits.values[1] == 1.f &&
+            edits.values[4] == 64.f / 127.f && !parameters[1].read(id).edited &&
+            !parameters[0].read(fx::externalBase + uid).edited,
+            "Parameter banks, knob isolation or plugin isolation failed");
+
+    for (int turn = 0; turn < 5; ++turn) {
+        double output = 0;
+        for (int block = 0; block < 420; ++block) {
+            const bool wet = block >= 30 && block < 120;
+            const bool burst = block >= 14 && block < 26;
+            settings[0].amount = wet ? 127 : 0;
+            std::array<float, frames> left {}, right {};
+            if (burst)
+                for (int frame = 0; frame < frames; ++frame)
+                    left[frame] = right[frame] = .45f * std::sin((block * frames + frame) * (.081f + turn * .004f));
+            const auto input = left;
+            host.process(settings, parameters, left.data(), right.data(), frames, 120.f, false);
+            if (burst) require(left == input && right == input, "Zero mix changed the dry input");
+            if (wet) for (const auto value : left) output += std::abs(value);
+        }
+        require(output > 1.0, "Stutterz missed a transient while the performance mix was dry");
+    }
+    parameters[0].store(id, {});
+    require(!parameters[0].read(id).edited, "Restoring defaults retained edited parameters");
+    std::puts("Stutterz passed both parameter banks and five consecutive dry-to-wet captures");
+}
+
 int main(int argc, char** argv) {
+    if (argc == 3 && std::strcmp(argv[1], "--stutterz") == 0) {
+        verifyStutterz(juce::File(argv[2]));
+        return 0;
+    }
     if (argc != 2) return 2;
     const juce::File card(argv[1]);
     const auto source = card.getChildFile("VST2 Plugins");
@@ -93,8 +141,11 @@ int main(int argc, char** argv) {
 
     std::array<fx::Setting, fx::knobCount> knobs {};
     knobs[0] = {id, fx::master, 0};
+    std::array<Host::KnobParameters, fx::knobCount> parameters {};
     auto renderKnobFx = [&] {
-        return dryLevel([&](auto& l, auto& r) { host.process(knobs, l.data(), r.data(), frames, 120.f, true); });
+        return dryLevel([&](auto& l, auto& r) {
+            host.process(knobs, parameters, l.data(), r.data(), frames, 120.f, true);
+        });
     };
     require(renderKnobFx() == 1.f, "KnobFX at zero was not dry");
     knobs[0].amount = 127;

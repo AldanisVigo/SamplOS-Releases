@@ -37,6 +37,18 @@ public:
     struct InsertParameters {
         std::array<float, 6> values {};
         bool edited = false;
+        bool operator==(const InsertParameters& other) const noexcept {
+            return edited == other.edited && values == other.values;
+        }
+    };
+    // Each atomic word associates a normalized value with its plugin UID.
+    // An audio block using an older assignment can only read that effect's values.
+    struct KnobParameters {
+        InsertParameters read(int64_t effect) const noexcept;
+        void store(int64_t effect, const InsertParameters&) noexcept;
+
+    private:
+        std::array<std::atomic<uint64_t>, 6> slots {};
     };
     using InsertParameterStorage = std::array<std::atomic<float>, 20>;
     static InsertParameters readInsertParameters(const InsertParameterStorage&) noexcept;
@@ -86,6 +98,10 @@ public:
     bool handlePerformance(int type, size_t rack, size_t slot, const SurfaceEvent&, bool shift);
     bool consumeCapturedPadRelease(const SurfaceEvent&);
     void clearPerformanceFocus();
+
+    bool hasKnobFxParameters(int64_t effect) const noexcept;
+    bool knobFxParameterInfo(int64_t effect, size_t slot, juce::String& label, float& value) const;
+    void editKnobFxParameter(int64_t effect, KnobParameters&, const SurfaceInput&, bool shift) const;
     static constexpr size_t instrumentParameters = 35;
     struct InstrumentVoice;
     bool drawInstrumentPanel(juce::Graphics&, uint32_t uid, int sequence, const float* values, const SamplOSEditorFrameV1&) const;
@@ -123,7 +139,8 @@ public:
     void process(const Inserts&, float* left, float* right, int frames, float tempo, bool playing) noexcept;
 
     bool active(const std::array<Setting, knobCount>&) const noexcept;
-    void process(const std::array<Setting, knobCount>&, float* left, float* right,
+    void process(const std::array<Setting, knobCount>&,
+                 const std::array<KnobParameters, knobCount>&, float* left, float* right,
                  int frames, float tempo, bool playing) noexcept;
 
 private:
@@ -131,7 +148,7 @@ private:
     using EffectCatalog = std::vector<const Plugin*>;
     size_t scanPlugins(const juce::File& storageRoot, bool includeInstruments);
     const EffectCatalog& effects() const noexcept;
-    bool editMappedKnob(int type, InsertParameters&, const SurfaceInput&, bool shift) const;
+    bool editMappedKnob(int64_t effect, InsertParameters&, const SurfaceInput&, bool shift) const;
     const Plugin* find(int64_t effect) const noexcept;
     static AEffect* editorEffect(const RackState*, int type, size_t rack, size_t slot);
     const Plugin* findInstrument(uint32_t uid) const noexcept;

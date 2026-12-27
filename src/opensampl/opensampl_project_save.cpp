@@ -632,8 +632,20 @@ bool OpenSamplApp::saveProject(bool recovery, bool collect) {
     {
         namespace kfx = opensampl_knob_fx;
         std::array<kfx::Setting, kfx::knobCount> settings {};
-        for (size_t i = 0; i < settings.size(); ++i)
+        std::array<kfx::ExternalFx::InsertParameters, kfx::knobCount> parameters {};
+        for (size_t i = 0; i < settings.size(); ++i) {
             settings[i] = kfx::Setting::unpack(knobFxSettings[i].load());
+            parameters[i] = knobFxParameters[i].read(settings[i].effect);
+        }
+        if (std::any_of(parameters.begin(), parameters.end(), [](const auto& p) { return p.edited; })) {
+            out << "KNOB_FX_PARAMETERS_V1\n";
+            for (size_t i = 0; i < settings.size(); ++i) {
+                out << (parameters[i].edited ? settings[i].effect : int64_t(kfx::Off));
+                if (parameters[i].edited)
+                    for (const auto value : parameters[i].values) out << ' ' << value;
+                out << '\n';
+            }
+        }
         const auto takes = std::atomic_load(&knobFxPlayback);
         if (!takes->empty() || std::any_of(settings.begin(), settings.end(), [](const auto setting) {
             return setting.packed() != kfx::Setting{}.packed();

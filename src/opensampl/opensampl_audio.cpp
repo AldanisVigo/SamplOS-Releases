@@ -699,30 +699,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
     const float listeningVolume = master.load(std::memory_order_relaxed);
     const float volumeForBlock = exportForBlock ? 1.f : listeningVolume;
     namespace kfx = opensampl_knob_fx;
-    std::array<kfx::Setting, kfx::knobCount> knobFxForBlock {};
-    if (arrangerForBlock && playing.load(std::memory_order_relaxed)) {
-        const auto automation = std::atomic_load(&knobFxPlayback);
-        knobFxForBlock = kfx::at(*automation, midiAbsoluteTick.load(std::memory_order_relaxed));
-    }
-    if (knobFxOpen.load(std::memory_order_relaxed) && !knobFxEditing.load(std::memory_order_relaxed) &&
-        !exportForBlock) {
-        const auto touched = knobFxTouched.load(std::memory_order_relaxed);
-        for (size_t i = 0; i < knobFxForBlock.size(); ++i)
-            if ((touched & (1u << i)) || knobFxForBlock[i].effect == kfx::Off)
-                knobFxForBlock[i] = kfx::Setting::unpack(knobFxSettings[i].load(std::memory_order_relaxed));
-    }
-    for (size_t i = 0; i < knobFxForBlock.size(); ++i) {
-        auto& setting = knobFxForBlock[i];
-        if (setting.effect >= kfx::externalBase) setting.target = kfx::master;
-        if (setting.effect != kfx::Off) {
-            knobFxPrevious[i] = setting;
-            knobFxReleaseBlocks[i] = 16; // About 46 ms for the wet level to return to zero.
-        } else if (knobFxReleaseBlocks[i] > 0) {
-            --knobFxReleaseBlocks[i];
-            knobFxForBlock[i] = knobFxPrevious[i];
-            knobFxForBlock[i].amount = 0;
-        }
-    }
+    const auto knobFxForBlock = knobFxBlockSettings(
+        arrangerForBlock && playing.load(std::memory_order_relaxed),
+        midiAbsoluteTick.load(std::memory_order_relaxed), !exportForBlock);
     std::array<int, kfx::knobCount> knobFxPadTargets {{-1, -1, -1}};
     for (size_t i = 0; i < knobFxForBlock.size(); ++i) {
         const auto setting = knobFxForBlock[i];
@@ -1363,8 +1342,9 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
         if (externalMixerFx)
             externalKnobFx.process(externalMasterInserts, externalLeft.data(), externalRight.data(),
                                    audio_frames, effectTempo, playing.load(std::memory_order_relaxed));
-        externalKnobFx.process(knobFxForBlock, externalLeft.data(), externalRight.data(),
-                               audio_frames, effectTempo, playing.load(std::memory_order_relaxed));
+        externalKnobFx.process(knobFxForBlock, knobFxParameters, externalLeft.data(),
+                               externalRight.data(), audio_frames, effectTempo,
+                               playing.load(std::memory_order_relaxed));
         for (unsigned frame = 0; frame < audio_frames; ++frame)
             if (externalFrame[frame])
                 writeMasterFrame(frame, externalLeft[frame], externalRight[frame], externalClick[frame]);
@@ -1405,4 +1385,34 @@ void OpenSamplApp::render(const AudioBlock& input, AudioBlock& output) {
                                std::memory_order_relaxed);
     stageTimer.record(0, 2); // legacy UI meter/playhead publication
     pathCallbackCount[0].fetch_add(1, std::memory_order_relaxed);
+}
+
+std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount>
+OpenSamplApp::knobFxBlockSettings(bool playAutomation, int64_t tick, bool live) noexcept {
+    namespace kfx = opensampl_knob_fx;
+    std::array<kfx::Setting, kfx::knobCount> knobFxForBlock {};
+    if (playAutomation) {
+        const auto automation = std::atomic_load(&knobFxPlayback);
+        knobFxForBlock = kfx::at(*automation, tick);
+    }
+    if (knobFxOpen.load(std::memory_order_relaxed) && !knobFxEditing.load(std::memory_order_relaxed) &&
+        live) {
+        const auto touched = knobFxTouched.load(std::memory_order_relaxed);
+        for (size_t i = 0; i < knobFxForBlock.size(); ++i)
+            if ((touched & (1u << i)) || knobFxForBlock[i].effect == kfx::Off)
+                knobFxForBlock[i] = kfx::Setting::unpack(knobFxSettings[i].load(std::memory_order_relaxed));
+    }
+    for (size_t i = 0; i < knobFxForBlock.size(); ++i) {
+        auto& setting = knobFxForBlock[i];
+        if (setting.effect >= kfx::externalBase) setting.target = kfx::master;
+        if (setting.effect != kfx::Off) {
+            knobFxPrevious[i] = setting;
+            knobFxReleaseBlocks[i] = 16; // About 46 ms for the wet level to return to zero.
+        } else if (knobFxReleaseBlocks[i] > 0) {
+            --knobFxReleaseBlocks[i];
+            knobFxForBlock[i] = knobFxPrevious[i];
+            knobFxForBlock[i].amount = 0;
+        }
+    }
+    return knobFxForBlock;
 }

@@ -1848,6 +1848,8 @@ private:
     void selectKnobFxTake(int index);
     void publishKnobFx(opensampl_knob_fx::Timeline);
     void resetKnobFx();
+    std::array<opensampl_knob_fx::Setting, opensampl_knob_fx::knobCount>
+        knobFxBlockSettings(bool playAutomation, int64_t tick, bool live) noexcept;
     void finishKnobFxTake();
     void serviceKnobFxTake();
     bool knobFxSurface(const SurfaceEvent&);

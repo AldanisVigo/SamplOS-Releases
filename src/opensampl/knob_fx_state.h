@@ -14,9 +14,11 @@ struct KnobFxState {
     opensampl_knob_fx::ExternalFx externalKnobFx;
     std::array<std::atomic<int64_t>, opensampl_knob_fx::knobCount> knobFxSettings {{opensampl_knob_fx::master << 8,
         opensampl_knob_fx::master << 8, opensampl_knob_fx::master << 8}};
+    std::array<opensampl_knob_fx::ExternalFx::KnobParameters, opensampl_knob_fx::knobCount>
+        knobFxParameters {};
     std::shared_ptr<const opensampl_knob_fx::Timeline> knobFxPlayback =
         std::make_shared<const opensampl_knob_fx::Timeline>();
-    std::atomic<bool> knobFxOpen {false}, knobFxEditing {false};
+    std::atomic<bool> knobFxOpen {false}, knobFxEditing {false}, knobFxParamEditing {false};
     std::atomic<unsigned> knobFxTouched {0};
     opensampl_knob_fx::StereoBank knobFxMaster {}, knobFxPads {};
     std::array<opensampl_knob_fx::StereoBank, opensampl_routing::tracks> knobFxTrackPads {};

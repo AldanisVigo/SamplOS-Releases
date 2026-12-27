@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #include "opensampl/opensampl_plugin_manager.h"
 #include "opensampl/plugin_http.h"
+#include "opensampl/plugin_uid.h"
 
 #include <array>
 #include <cstdio>
@@ -139,11 +140,12 @@ Reply installArchive(const juce::File& card, const juce::File& archive, bool eff
         const auto format = manifest.getProperty("format", "vst2").toString();
         if (!format.equalsIgnoreCase("vst2") ||
             (kind.isNotEmpty() && !kind.equalsIgnoreCase("effect") && !kind.equalsIgnoreCase("instrument"))) continue;
-        const auto uid = manifest.getProperty("uid", {}).toString();
+        const auto uid = normalizeUid(manifest.getProperty("uid", {}).toString());
+        if (!validUid(uid)) continue;
         const auto name = manifest.getProperty("name", {}).toString().trim();
         const auto binary = manifest.getProperty(object->hasProperty("file64") || object->hasProperty("file32")
                                                     ? "file64" : "file", {}).toString();
-        if (!validUid(uid) || name.isEmpty() || !pathValid(binary)) continue;
+        if (name.isEmpty() || !pathValid(binary)) continue;
         const auto elf = files.find(prefix + binary);
         if (elf == files.end()) continue;
         auto executable = std::unique_ptr<juce::InputStream>(zip.createStreamForEntry(*elf->second));
