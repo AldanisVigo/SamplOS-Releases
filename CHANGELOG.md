@@ -2,6 +2,7 @@
 
 ## v0.1.0-beta.157-instruments.32
 
+- **One installer for both offline AI tools.** The ZIP includes the sample generator and its models in `SamplOS/AI/`, plus the four-stem worker, runtime and models in `SamplOS/StemRuntime/`. Copy or merge the supplied `SamplOS` folder at the microSD card root. No separate AI pack is needed. Powered by Stability AI.
 - **Shifted Sample Edit pad shortcuts.** Hold SHIFT in the Sample Edit tool grid and tap Pad 2 for Layers, Pad 3 for Mute Targets, Pad 4 for Link To, or Pad 5 for Mute Group, opening each panel directly without navigating through the Pad editor. Link To and Mute Group open the Pad editor with the corresponding field selected; B1 returns to the Pad editor. The shortcut preserves the source pad and its settings.
 
 ## v0.1.0-beta.157-instruments.31
