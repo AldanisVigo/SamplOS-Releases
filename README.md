@@ -4,7 +4,7 @@ SamplOS is a standalone sampling, sequencing, and arranging environment for the 
 
 [Latest GitHub release](https://github.com/AldanisVigo/SamplOS-Releases/releases/latest) · [SamplOS installer](https://mpcpluginlab.com/samplos) · [Plugin SDK ZIP](sdk/samplos-plugin-sdk-1.0%2Be80fbf2e.zip)
 
-Current installer **v0.1.0-beta.157-instruments.31**.
+Current installer **v0.1.0-beta.157-instruments.32**.
 
 [AI Sample Generation](#ai-sample-generation) · [External MIDI](#external-midi) · [Recording setup](#recording-and-input-setup) · [Expansions and Keygroups](#mpc-expansions-and-keygroups) · [Arranger](#arranger) · [Mixer](#mixers-and-routing) · [Insert FX](#inserts-and-effects)
 
@@ -49,6 +49,10 @@ During playback, Main and the sequence grid flash the pads hit by the selected s
 Q controls whether recording is quantized. TC shows whether a time-correction division is set. Full Level plays live pads at full velocity. CPU and MEM report device usage.
 
 ## Changelog
+
+### v0.1.0-beta.157-instruments.32
+
+- **Shifted Sample Edit pad shortcuts.** Hold SHIFT in the Sample Edit tool grid and tap Pad 2 for Layers, Pad 3 for Mute Targets, Pad 4 for Link To, or Pad 5 for Mute Group, opening each panel directly without navigating through the Pad editor. Link To and Mute Group open the Pad editor with the corresponding field selected; B1 returns to the Pad editor. The shortcut preserves the source pad and its settings.
 
 ### v0.1.0-beta.157-instruments.29
 
