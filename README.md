@@ -45,6 +45,16 @@ Press SAMPLE SELECT. Browse with the wheel, push to open a folder, tap a destina
 
 Press SEQ to open Piano Roll, then SHIFT + B1 to open Drum Grid. Push on empty drum cells to add hits or use SEQ REC and PLAY to record your pads. Press STOP. Open the Arranger with SHIFT + Pad 12 and press B1 to place the current sequence. Press PLAY to hear it.
 
+### Navigate the display
+
+The tab strip shows **Main**, **Seq**, **Arr**, **Mix**, **FX**, **Browse**, and **Setup**.
+In beta .33, press **Minus** or **Plus** from Main to slide between tabs.
+After editing, tap **SHIFT** twice quickly, then press **Minus** or **Plus**
+to resume cycling from the current tab. Turning a knob, tapping a pad, or
+pressing another button gives Minus and Plus back to the page controls.
+Close any open dialog or full-screen editor before using the shortcut.
+With pointer control enabled, click a tab to navigate.
+
 ### Main status
 Press SAMPLE to return to Main. Tap pads to choose and audition sounds. PAD BANK changes the active bank. Main shows the selected waveform, Time Signature, Full Level, Q, TC and the count-in icon.
 
