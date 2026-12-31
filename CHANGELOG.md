@@ -1,5 +1,11 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.33
+
+- **Tab cycling.** Slide between the seven tabs with Minus and Plus. Double-tap SHIFT after editing to resume cycling from the current tab.
+- **Insert previews.** The insert picker shows interface previews for built-in and compatible installed effects.
+- **On-board manual.** The illustrated guide includes the tab cycling shortcut.
+
 ## v0.1.0-beta.157-instruments.32
 
 - **One installer for both offline AI tools.** The ZIP includes the sample generator and its models in `SamplOS/AI/`, plus the four-stem worker, runtime and models in `SamplOS/StemRuntime/`. Copy or merge the supplied `SamplOS` folder at the microSD card root. No separate AI pack is needed. Powered by Stability AI.
