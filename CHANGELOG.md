@@ -1,5 +1,12 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.34
+
+- **Arranger clip notes.** Short and first notes near the clip edge are drawn at every zoom level.
+- **Safer project saves.** Card saves verify the remote size and project header, and stop an empty project from replacing the card copy.
+- **Desktop Studio recovery.** SamplOS Studio saves a recovery snapshot at quit and every 10 seconds while there are unsaved edits. Card sync keeps newer Mac projects and keeps replaced copies in `SamplOS/Recovery/Previous/`.
+- **Studio Controller.** Held pads stay pressed across pressure messages, and Note Repeat is available from the desktop app with the `N` key.
+
 ## v0.1.0-beta.157-instruments.33
 
 - **Tab cycling.** Slide between the seven tabs with Minus and Plus. Double-tap SHIFT after editing to resume cycling from the current tab.
