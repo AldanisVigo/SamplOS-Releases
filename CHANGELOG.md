@@ -1,25 +1,33 @@
 # SamplOS changelog
 
+## v0.1.0-beta.157-instruments.35
+
+- **Manual attribution addresses.** The Plugin Manager and Credits and attribution pages now show `Sample Mods (https://samplemods.com)` and `CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)` next to their links.
+
 ## v0.1.0-beta.157-instruments.34
 
-- **Arranger clip notes.** Short and first notes near the clip edge are drawn at every zoom level.
-- **Safer project saves.** Card saves verify the remote size and project header, and stop an empty project from replacing the card copy.
+- **Arranger clip notes.** Short and first notes near the clip edge are now drawn at every zoom level.
+- **Safer project saves.** Card saves now verify the remote size and project header, and stop an empty project from replacing the card copy.
 - **Desktop Studio recovery.** SamplOS Studio saves a recovery snapshot at quit and every 10 seconds while there are unsaved edits. Card sync keeps newer Mac projects and keeps replaced copies in `SamplOS/Recovery/Previous/`.
 - **Studio Controller.** Held pads stay pressed across pressure messages, and Note Repeat is available from the desktop app with the `N` key.
 
 ## v0.1.0-beta.157-instruments.33
 
-- **Tab cycling.** Slide between the seven tabs with Minus and Plus. Double-tap SHIFT after editing to resume cycling from the current tab.
+- **Tab cycling.** Press Minus or Plus from Main to slide between the seven tabs while the header stays fixed. Double-tap SHIFT after editing to resume cycling from the current tab.
 - **Insert previews.** The insert picker shows interface previews for built-in and compatible installed effects.
-- **On-board manual.** The illustrated guide includes the tab cycling shortcut.
-
-## v0.1.0-beta.157-instruments.32
-
-- **One installer for both offline AI tools.** The ZIP includes the sample generator and its models in `SamplOS/AI/`, plus the four-stem worker, runtime and models in `SamplOS/StemRuntime/`. Copy or merge the supplied `SamplOS` folder at the microSD card root. No separate AI pack is needed. Powered by Stability AI.
-- **Shifted Sample Edit pad shortcuts.** Hold SHIFT in the Sample Edit tool grid and tap Pad 2 for Layers, Pad 3 for Mute Targets, Pad 4 for Link To, or Pad 5 for Mute Group, opening each panel directly without navigating through the Pad editor. Link To and Mute Group open the Pad editor with the corresponding field selected; B1 returns to the Pad editor. The shortcut preserves the source pad and its settings.
+- **Feature index and user manual.** Added a feature-by-feature index to the manual, refreshed illustrations from the current renderer, documented overlooked workflows and compatibility limits, and improved formatting in the browser and on-device editions.
+- **Shifted Sample Edit shortcuts.** Hold SHIFT after opening Sample Edit with SHIFT + CHOP. Pads 2–5 open Layers, Mute Targets, Link To and Mute Group. Pad 1 opens the per-pad LFO.
+- **Display readability.** Clearer page tabs, larger Browser and Projects filenames, a selection-aware filename scroll, a brighter Main waveform, larger bar labels, and distinct Arranger playback and edit cursors.
+- **Display redraws.** Reuse the Main waveform and tab strip between frames. Read transport progress from the published timeline end, including nonzero loop starts.
+- **Arranger and project responsiveness.** Reduced repeated work in transport updates, waveform and automation drawing, MIDI event lookup and PCM publication. Larger projects reuse repeated sample loads and use indexed clip playback.
+- **Browser and playback.** Improved pad and project auditions, folder navigation and background waveform preview loading. Reduced WAV decoding work on large projects.
+- **Pad Layers labels.** The level range now uses a plain hyphen so the complete 0–200% legend renders on the hardware font.
 
 ## v0.1.0-beta.157-instruments.31
 
+- **Plugin Manager.** Browse Sample Mods, inspect artwork and supported destinations, and download compatible releases directly to the SD card using shared USB internet.
+- **Community plug-ins.** Use compatible bundles in live Knob FX or mixer inserts, route supported effects to pads, and load native SDK instruments from the instrument browser.
+- **Arrangement edits.** Explode drum tracks by pad, show child clip activity in collapsed folders, and nudge or erase selected clips together.
 - **Live Knob FX.** Assigned effects remain audible after closing the panel. Recorded Arranger clips still control their assigned knobs during playback.
 - **Built-in effect parameters.** Select a knob and press B2 Params to edit controls such as delay time, reverb decay, or Soft Clipper ceiling and output. B3 Defaults resets the selected effect. Save the project to keep the edits.
 - **Flatten Pad.** Bake the pad’s live Knob FX and effect tails into its new WAV. Flatten removes the pad from the affected knobs. Master assignments switch to all 127 other pads. Undo and redo restore the WAV assignment and routes together.
